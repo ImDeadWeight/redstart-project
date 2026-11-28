@@ -4,6 +4,15 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2026-11-28
+
+- **The docs caught up with testing done by hand.** Several things the docs called untested had been tried in the installed app, on Windows:
+  - **Updates, end to end:** Nest and Twig installs have been updated from one real release to the next with every release. macOS updates are still untried.
+  - **Approvals:** deletes have been approved through the real approval card many times, so that Known gap is gone.
+  - **Artifacts:** large artifacts with several pages (application and website mock-ups) have been made in real chats. Opening one in Twig or on a phone is still unrecorded.
+  - **The Hugging Face search and model selector:** every function works against the live Hub.
+  - **A real build:** Nest, with the Yellowscript agent, was used to build redstartdevelopment.com.
+
 ## 2026-11-27
 
 - **Give a task to the assistant** (tasks plan Phase 4). "The assistant" is now an assignee. Giving it a task starts a background job (`assignment-agent.mjs`), the same machinery as `/task`, as the person who gave it the task (their tools, their access), in a new chat of theirs, in the task's project when it has one, with the task's own title, notes and due date as the request. While it runs the task is In progress and its panel says so, with "Open its chat" for that person (only they get the chat's id: chats stay private). When the job ends the task goes back to them, To do after a finished job and Blocked otherwise, with a comment from the assistant: a person checks the work, and the assistant never marks it done. A job that cannot start hands the task straight back, Blocked, with the reason, and at start-up a run whose job ended or vanished while Nest was down is settled. `task-runner.mjs` gains `onTaskEnded()`. Only someone who can assign the task can give it to the assistant; the model's own tools cannot. Tests: 5 new cases in `test-assignments.mjs` (40), run without a model (a job waits for one, so it can be started and stopped).
@@ -102,7 +111,7 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
   - **Recommended publishers:** added LM Studio (`lmstudio-community`), which converts new releases quickly with one repo per model, and Qwen, the one major lab that ships its own ungated GGUFs. Considered and left out: mradermacher (huge, but split static/imatrix repos and many obscure fine-tunes), Google (its Gemma GGUFs are gated, which Nest cannot download), Mistral (few GGUFs of its own).
   - **The Images page uses the Model page's model list** (`components/ModelPickList.tsx`): In use / Use this / Delete, a scroll cap, the model in use cannot be deleted, "Kept in" names the folder, and the delete confirmation names the file and its size.
   - Tests: a new case in `test-image-models.mjs` (publisher + term, sort mapping and fallback, the limit cap, the family filter, invalid base models dropped, every recommended publisher a valid author).
-  - Rendered in a headless browser against faked data, wide and narrow. Not yet run against the live Hub (the family filter's `base_model:` tag in particular) or clicked in the running app.
+  - Rendered in a headless browser against faked data, wide and narrow. Not yet run against the live Hub (the family filter's `base_model:` tag in particular) or clicked in the running app. *Since confirmed (2026-11-28): the new Hugging Face search and the model selector have been used against the live Hub in the installed app, and every function works.*
 - **Roles add up, accounts hold several, and groups give roles.** The fixed Owner / Admin / User tier plus one restricting role per account became the industry-standard model (Open WebUI, Grafana, GitLab were the references):
   - **Roles are grants.** An account holds any number of roles, directly or through a **group**, and may do what any of them allows. Administration is permissions that roles give (`manageAccounts`, `manageRoles`, `managePromptBlocks`, `manageOrgWorkflows`, and the new `manageProjects`). Only the Owner keeps a tier.
   - **Built-in roles:** Administrator (everything, all administration), Full Access (everything, no administration; the default for new accounts) and Restricted.
