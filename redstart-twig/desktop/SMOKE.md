@@ -26,6 +26,8 @@ Verified on 2026-11-05 (Windows): `npm run build` makes a signed 31.75 MiB NSIS 
 `shell/target/release` started twigd on `resources\node\node.exe` from `resources\app\twigd`. The
 installer itself has not been run.
 
+Verified on 2026-11-30 (macOS, Apple Silicon MacBook): the packaged `.dmg` installs (Gatekeeper's *Open Anyway* once), updates from one release to the next, and Twig runs smoothly, including the macOS window chrome (6c), finding Nest, chat and artifact previews.
+
 - [ ] The packaged app launches and reaches the chat UI.
 - [ ] **The served UI is current.** Twig serves a chat-ui bundle built separately from it. Check
       that Settings → Server has an **Updates** block. If it does not, the bundle is stale: run

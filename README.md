@@ -140,7 +140,7 @@ The underlying inference is performed by `llama-server`, part of llama.cpp. Nest
 
 Redstart Twig is the companion chat client. It discovers Nest on the local network and connects without requiring users to enter a hostname or configure an API endpoint.
 
-The Windows desktop version works. On a Mac, Twig works when run from source, including finding Nest and showing artifacts, but its installer and updates have not been tested yet. The Android build is out of date and currently not working; a phone browser using Nest's built-in chat interface is the working alternative.
+The Windows and macOS (Apple Silicon) desktop versions work. The Android build is out of date and currently not working; a phone browser using Nest's built-in chat interface is the working alternative.
 
 Since llama-server provides an OpenAI-compatible API, other compatible applications can also connect to Nest without Redstart-specific code.
 
@@ -249,7 +249,7 @@ See [Security → What actually leaves the machine](docs/security.md#what-actual
 **Redstart Twig (desktop)**
 
 - Windows 10/11.
-- macOS on Apple Silicon is experimental and only partly tested.
+- macOS on Apple Silicon. Tested on one MacBook; see [Mac testing so far](#mac-testing-so-far).
 
 **Redstart Twig (Android)**
 
@@ -291,7 +291,7 @@ Twig updates itself by downloading new releases in the background and installing
 
 ### macOS (experimental)
 
-Releases also include `.dmg` installers for Apple Silicon. Nest has been installed, updated and used on an Apple Silicon MacBook. Twig has been run from source on a Mac, not yet installed from its `.dmg`. Treat both builds as experimental.
+Releases also include `.dmg` installers for Apple Silicon. Nest and Twig have both been installed, updated and used on an Apple Silicon MacBook. Testing so far is one machine, so treat the Mac builds as early.
 
 The applications are not notarized, so macOS may block the first launch. Additional platform-specific behavior and known testing gaps are documented in the [Mac testing notes](#mac-testing-so-far).
 
@@ -311,13 +311,12 @@ Tested by hand on an Apple Silicon MacBook (M5, macOS 26) on 2026-11-22 and 2026
 - The Hugging Face panel: whether a model runs on this Nest, Hugging Face's security scan, and a notice on models from publishers that are not on the recommended list.
 - Image generation on Metal, with no Build menu (a Mac always uses Metal). The chat model pauses while a picture is made and reloads by itself afterwards.
 - HTTPS with an automatic name, including the admin page at `admin.<name>`.
-- Twig, run from source: finding Nest on the network, chat, artifact previews in its window, and the artifact code view with coloured code.
+- Twig: installing from the `.dmg`, updating, its window and title bar, finding Nest on the network, chat, artifact previews in its window, and the artifact code view with coloured code.
 
 **Not yet tested on a Mac:**
 
 - Running Python in a chat (`run_python`) and installing an npm-based plugin. Both were fixed for macOS's `/private` temp paths and pass the automated tests on a Mac.
 - A Nest `.dmg` with the bundled llama.cpp on a Mac without Homebrew, and a fresh install's folders landing in `~/Redstart` with no Documents permission prompt.
-- Twig's installer and its updates, and its window controls.
 - Reaching Nest from other devices on the network (its plain `http://` address and `redstart.local`), *Start at login*, and benchmarks.
 
 Nest sets up firewall rules on Windows only. If the macOS firewall is turned on, macOS asks whether to allow incoming connections the first time Nest listens on the network.
