@@ -106,6 +106,11 @@ async function scanMac({ execFileAsync }, specs) {
   const logical = parseInt(await sysctl('hw.logicalcpu'), 10)
   if (physical > 0) specs.cpu.cores = physical
   if (logical > 0) specs.cpu.threads = logical
+  // Apple Silicon mixes performance and efficiency cores (an M5: 4 + 6).
+  // llama.cpp's own default on a Mac is the performance cores alone: threads
+  // on efficiency cores finish last and hold every step back. Absent on Intel.
+  const performance = parseInt(await sysctl('hw.perflevel0.physicalcpu'), 10)
+  if (performance > 0 && (!(physical > 0) || performance < physical)) specs.cpu.performanceCores = performance
   const memsize = Number(await sysctl('hw.memsize'))
   if (memsize > 0) specs.memory.total = memsize / GB
   const avail = parseVmStat(await run(execFileAsync, 'vm_stat', []))

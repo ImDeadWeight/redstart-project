@@ -145,17 +145,21 @@ export function ImagesSection({ config, documentsConfigured, onNavigate, hardwar
                 </button>
               )}
           </div>
-          <label className="mt-4 flex flex-wrap items-center gap-3 text-[13px] text-zinc-400">
-            Build
-            <select value={status.backend} onChange={e => run(api.capabilities.setImageGeneration({ backend: e.target.value as ImageGenerationStatus['backend'] }))}
-              className={`${inputCls.sm} w-auto`}>
-              <option value="auto">Automatic (CUDA with an NVIDIA GPU, otherwise Vulkan)</option>
-              <option value="cuda">CUDA (NVIDIA only, about 1 GB, fastest)</option>
-              <option value="vulkan">Vulkan (any GPU, 30 MB)</option>
-              <option value="metal">Metal (Apple Silicon)</option>
-            </select>
-          </label>
-          <p className="mt-2 text-[13px] text-zinc-500">On an RTX 3060, CUDA made a FLUX schnell picture in 17 s, Vulkan in 37 s.</p>
+          {/* Only Windows has a choice of build (sd-runtime.mjs chooseSdBuild):
+              a Mac always gets Metal and Linux Vulkan, whatever is picked, and
+              the engine line above already names it. */}
+          {status.engine.buildKey?.startsWith('win32') && <>
+            <label className="mt-4 flex flex-wrap items-center gap-3 text-[13px] text-zinc-400">
+              Build
+              <select value={status.backend} onChange={e => run(api.capabilities.setImageGeneration({ backend: e.target.value as ImageGenerationStatus['backend'] }))}
+                className={`${inputCls.sm} w-auto`}>
+                <option value="auto">Automatic (CUDA with an NVIDIA GPU, otherwise Vulkan)</option>
+                <option value="cuda">CUDA (NVIDIA only, about 1 GB, fastest)</option>
+                <option value="vulkan">Vulkan (any GPU, 30 MB)</option>
+              </select>
+            </label>
+            <p className="mt-2 text-[13px] text-zinc-500">On an RTX 3060, CUDA made a FLUX schnell picture in 17 s, Vulkan in 37 s.</p>
+          </>}
         </Card>
 
         <Modal open={finding} title="Find image models on Hugging Face" onClose={() => setFinding(false)} size="2xl" flush

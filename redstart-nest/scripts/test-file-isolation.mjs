@@ -31,9 +31,9 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 const dirs = {
-  userData: fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-file-iso-userdata-')),
-  docs: fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-file-iso-docs-')),
-  fs: fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-file-iso-fs-')),
+  userData: fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-file-iso-userdata-'))),
+  docs: fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-file-iso-docs-'))),
+  fs: fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-file-iso-fs-'))),
 }
 process.env.REDSTART_TEST_USERDATA_DIR = dirs.userData
 

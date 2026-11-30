@@ -247,7 +247,10 @@ export async function installNpmPackage({ id, packageName, version, constraints,
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(rootPkg, null, 2) + '\n', 'utf8')
 
   const spec = `${packageName}@${version}`
-  const args = buildNpmInstallArgs({ cliPath: npm.cliPath, spec, dir })
+  // npm keys its lockfile by path relative to the REAL prefix, so a prefix
+  // spelled through a symlink (macOS /var → /private/var, a linked data dir)
+  // writes "../../private/var/.../node_modules/x" instead of "node_modules/x".
+  const args = buildNpmInstallArgs({ cliPath: npm.cliPath, spec, dir: fs.realpathSync.native(dir) })
 
   onProgress?.({ state: 'installing', message: `Installing ${spec}...` })
 

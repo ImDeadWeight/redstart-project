@@ -12,6 +12,7 @@
 
 import * as path from 'path'
 import { scanHardware, appleGpuShareMb, parseVmStat, parseListDevices, probeLlamaDevices } from '../daemon/ipc/hardware.mjs'
+import { generateDefaultProfiles } from '../daemon/ipc/profiles.mjs'
 
 const results = []
 async function test(name, fn) {
@@ -71,6 +72,33 @@ await test('an M-series Mac reports its RAM and a unified-memory GPU, never 0', 
   assert(specs.gpu.vram > 20000 && specs.gpu.vram < 23000, `gpu.vram was ${specs.gpu.vram} MB`)
   assert(specs.gpu.cudaAvailable === false, 'CUDA reported on a Mac')
   return `${specs.memory.total} GB, GPU share ${specs.gpu.vram} MB`
+})
+
+await test('Apple Silicon threads default to the performance cores, not every core', async () => {
+  const specs = await scanHardware({
+    platform: 'darwin', arch: 'arm64',
+    execFileAsync: fakeExec({
+      'sysctl -n hw.physicalcpu': '10',
+      'sysctl -n hw.logicalcpu': '10',
+      'sysctl -n hw.perflevel0.physicalcpu': '4',
+      'sysctl -n hw.memsize': String(24 * GB),
+    }),
+  })
+  assert(specs.cpu.performanceCores === 4, `performanceCores was ${specs.cpu.performanceCores}`)
+  let store = { profiles: {} }
+  const [assistant, productivity] = generateDefaultProfiles(specs, { readProfiles: () => store, writeProfiles: (d) => { store = d } })
+  assert(assistant.threads === 4 && productivity.threads === 4, `profile threads were ${assistant.threads}/${productivity.threads}`)
+  return 'M5: 4 performance + 6 efficiency -> --threads 4'
+})
+
+await test('no performanceCores when every core is a performance core, or the probe fails', async () => {
+  const same = await scanHardware({
+    platform: 'darwin', arch: 'arm64',
+    execFileAsync: fakeExec({ 'sysctl -n hw.physicalcpu': '8', 'sysctl -n hw.perflevel0.physicalcpu': '8' }),
+  })
+  assert(same.cpu.performanceCores === undefined, 'set when it equals the core count')
+  const none = await scanHardware({ platform: 'darwin', arch: 'arm64', execFileAsync: fakeExec({ 'sysctl -n hw.physicalcpu': '8' }) })
+  assert(none.cpu.performanceCores === undefined, 'set without the probe')
 })
 
 await test('a raised iogpu.wired_limit_mb is honoured', async () => {

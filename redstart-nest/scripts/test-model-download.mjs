@@ -132,7 +132,7 @@ const { nodeFetch } = await import('../daemon/node-fetch-transport.mjs')
 
 const { fetchFollowingRedirects } = await import('../daemon/http-redirects.mjs')
 
-const base = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-model-dl-'))
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-model-dl-')))
 const modelsDir = path.join(base, 'Models')
 fs.mkdirSync(modelsDir, { recursive: true })
 

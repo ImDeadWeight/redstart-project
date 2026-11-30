@@ -15,7 +15,9 @@
 // daemon/ipc/hardware.mjs.
 export type HardwareDevice = { id: string; backend: string; name: string; totalMb: number; freeMb: number }
 export type HardwareSpecs = {
-  cpu: { name: string; cores: number; threads: number; architecture: string; supportsAVX: boolean }
+  // performanceCores: Apple Silicon only, when it has efficiency cores too.
+  // The thread count llama-server should use there.
+  cpu: { name: string; cores: number; threads: number; architecture: string; supportsAVX: boolean; performanceCores?: number }
   // unifiedMemory: Apple Silicon — the GPU shares system RAM, so vram is the
   // share of memory.total the GPU may use, not a separate pool.
   // name/vram/vramFree describe the largest device; devices lists all of them.
@@ -56,7 +58,22 @@ export type ModelArtifact = {
   verifiable: boolean
   /** The vision projector downloaded with this quant, or null for a text-only repo. Absent from an older daemon. */
   projector?: { rfilename: string; size: number | null; sha256: string | null } | null
+  /** Hugging Face's security scan flags one of its files; the daemon refuses the download. Absent from an older daemon. */
+  flagged?: boolean
 }
+
+/** model-compat.mjs classifyArchitecture(): will the bundled llama.cpp run it as a chat model? */
+export type ModelCompat = {
+  architecture: string | null
+  role: 'chat' | 'draft' | 'projector' | 'embedding'
+  support: 'supported' | 'unsupported' | 'unknown'
+  usable: boolean
+  tag: string | null
+  message: string | null
+}
+
+/** Hugging Face's own scan of the repo; null when it could not be asked. */
+export type RepoScan = { done: boolean; flagged: string[]; unattributed: number }
 
 export type ModelDetail = {
   repoId: string
@@ -73,6 +90,11 @@ export type ModelDetail = {
   chatTemplate: string | null
   experts: { total: number; active: number | null } | null
   artifacts: ModelArtifact[]
+  /** Absent from an older daemon. */
+  compat?: ModelCompat
+  createdAt?: string | null
+  recommendedPublisher?: boolean
+  scan?: RepoScan | null
 }
 
 // The prose the Hub's JSON has no field for, lifted out of a model card.
@@ -99,7 +121,12 @@ export type LocalModelFile = {
   extraShard?: boolean
   /** A vision projector (mmproj) — loaded with its model, not on its own. Absent from an older daemon. */
   projector?: boolean
+  /** A speculative-decoding head (MTP, DFlash, EAGLE): helps another model, never runs alone. */
   mtpHead?: boolean
+  /** general.architecture from the file's header, or null. Absent from an older daemon. */
+  architecture?: string | null
+  /** A caveat for a file that does load: an architecture the bundled llama.cpp lacks, or an embedding model. */
+  archWarning?: string | null
   /** The projector this model launches with (--mmproj), or null. Absent from an older daemon. */
   visionProjector?: string | null
 }

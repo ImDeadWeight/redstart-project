@@ -20,6 +20,7 @@
 // =============================================================================
 
 import { spawn } from 'child_process'
+import * as fs from 'fs'
 import * as path from 'path'
 import { logEvent } from './logger.mjs'
 import { CHILD_SCRIPT } from './python-runtime.mjs'
@@ -35,6 +36,14 @@ export function childArgs({ distDir, workspace, script = CHILD_SCRIPT }) {
   // Repeated flags, never comma-joined (1.0: a comma list silently denied the
   // script itself on Windows), each with the trailing wildcard form.
   const star = (p) => path.join(p, '*')
+  // Node's permission model checks the resolved path, so a grant spelled
+  // through a symlink matches nothing (macOS: /var and /tmp are links into
+  // /private, and the child died with ERR_ACCESS_DENIED before "ready").
+  // Grant, and hand the child, the canonical paths.
+  const real = (p) => { try { return fs.realpathSync.native(p) } catch { return p } }
+  distDir = real(distDir)
+  workspace = real(workspace)
+  script = real(script)
   return [
     '--permission',
     `--allow-fs-read=${star(distDir)}`,

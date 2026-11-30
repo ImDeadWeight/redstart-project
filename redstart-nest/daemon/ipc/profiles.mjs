@@ -56,9 +56,10 @@ export function generateDefaultProfiles(hardware, { readProfiles, writeProfiles 
   const { cpu } = hardware
 
   // Physical cores give better LLM throughput than logical (hyperthreads
-  // fight each other for cache on inference workloads)
-  const physCores    = cpu.cores   || Math.ceil((cpu.threads || 4) / 2)
-  const inferThreads = Math.max(4, Math.min(physCores, 12))
+  // fight each other for cache on inference workloads). On Apple Silicon,
+  // only the performance cores: efficiency cores hold every step back.
+  const physCores    = cpu.performanceCores || cpu.cores || Math.ceil((cpu.threads || 4) / 2)
+  const inferThreads = Math.max(cpu.performanceCores ? 1 : 4, Math.min(physCores, 12))
 
   // gpuLayers/nCpuMoe are left undefined here on purpose — omitting -ngl and
   // --n-cpu-moe lets llama-server's own --fit (on by default) decide both,
