@@ -303,6 +303,7 @@ Tested by hand on an Apple Silicon MacBook (M5, macOS 26) on 2026-11-22 and 2026
 
 - Installing Nest from the `.dmg`. macOS blocks the first launch until you choose *Open Anyway* in System Settings → Privacy & Security, as expected for an app that is not notarized.
 - Updating Nest from one release to the next.
+- A fresh install puts its models and tool folders in `~/Redstart`, with no Documents permission prompt.
 - The app icon, on its own dark plate.
 - The hardware panel: the chip, its memory as unified memory, and threads set to the performance cores.
 - Choosing a model from outside the models folder, including by pasting a path to a hidden folder.
@@ -311,14 +312,14 @@ Tested by hand on an Apple Silicon MacBook (M5, macOS 26) on 2026-11-22 and 2026
 - The Hugging Face panel: whether a model runs on this Nest, Hugging Face's security scan, and a notice on models from publishers that are not on the recommended list.
 - Running Python in a chat (`run_python`).
 - Image generation on Metal, with no Build menu (a Mac always uses Metal). The chat model pauses while a picture is made and reloads by itself afterwards.
+- Reaching Nest from other devices on the network.
 - HTTPS with an automatic name, including the admin page at `admin.<name>`.
 - Twig: installing from the `.dmg`, updating, its window and title bar, finding Nest on the network, chat, artifact previews in its window, and the artifact code view with coloured code.
 
 **Not yet tested on a Mac:**
 
 - Installing an npm-based plugin. It was fixed for macOS's `/private` temp paths and passes the automated tests on a Mac.
-- A fresh install's folders landing in `~/Redstart` with no Documents permission prompt.
-- Reaching Nest from other devices on the network (its plain `http://` address and `redstart.local`), *Start at login*, and benchmarks.
+- *Start at login*, and benchmarks.
 
 Nest sets up firewall rules on Windows only. If the macOS firewall is turned on, macOS asks whether to allow incoming connections the first time Nest listens on the network.
 
