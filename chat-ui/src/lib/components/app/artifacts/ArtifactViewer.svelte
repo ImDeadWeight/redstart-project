@@ -27,6 +27,7 @@
 	import { ROUTES } from '$lib/constants/routes';
 	import { artifactPanelStore } from '$lib/stores/artifact-panel.svelte';
 	import ArtifactShareDialog from './ArtifactShareDialog.svelte';
+	import SyntaxHighlightedCode from '$lib/components/app/content/SyntaxHighlightedCode.svelte';
 
 	interface Props {
 		id: string;
@@ -52,6 +53,8 @@
 	let showSource = $state(false);
 	let sourcePath = $state<string | null>(null);
 	let sourceText = $state('');
+	/** Only a file's own text is coloured; "Loading…" and errors stay plain. */
+	let sourceLoaded = $state(false);
 	let shareOpen = $state(false);
 	let renaming = $state(false);
 	let titleDraft = $state('');
@@ -123,11 +126,20 @@
 		await loadView();
 	}
 
+	/** highlight.js's name for a file, from its extension; 'plaintext' for none. */
+	function sourceLanguage(path: string): string {
+		const ext = /\.([A-Za-z0-9]+)$/.exec(path)?.[1]?.toLowerCase();
+		if (!ext || ext === 'txt') return 'plaintext';
+		return ext;
+	}
+
 	async function openSource(path: string) {
 		sourcePath = path;
 		sourceText = 'Loading…';
+		sourceLoaded = false;
 		try {
 			sourceText = await ArtifactService.source(id, path, viewing ?? undefined);
+			sourceLoaded = true;
 		} catch (e) {
 			sourceText = e instanceof Error ? e.message : 'Could not read it';
 		}
@@ -270,6 +282,7 @@
 			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={fork} disabled={busy} aria-label="Make a copy" title="Make a copy (fork)"><Copy class="h-3.5 w-3.5" /></button>
 			{#if canManage}
 				<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={() => (shareOpen = true)} aria-label="Share" title="Share"><Share2 class="h-3.5 w-3.5" /></button>
+				<button type="button" class="rounded-md p-1 hover:bg-accent hover:text-destructive {confirmDelete ? 'bg-accent text-destructive' : ''}" onclick={() => (confirmDelete = !confirmDelete)} aria-label="Delete" title="Delete"><Trash2 class="h-3.5 w-3.5" /></button>
 			{/if}
 			{#if mode === 'panel'}
 				<a class="rounded-md p-1 hover:bg-accent" href={RouterService.artifact(id)} aria-label="Its own page" title="Its own page"><History class="h-3.5 w-3.5" /></a>
@@ -278,6 +291,14 @@
 				<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={onClose} aria-label="Close"><X class="h-4 w-4" /></button>
 			{/if}
 		</div>
+
+		{#if confirmDelete && canManage}
+			<div class="flex items-center gap-2 border-b bg-destructive/10 px-3 py-1.5 text-xs" role="alert">
+				<span class="flex-1">Move “{detail?.title ?? 'this artifact'}” to the trash?</span>
+				<button type="button" class="font-medium text-destructive hover:underline" onclick={remove} disabled={busy}>{busy ? 'Deleting…' : 'Delete'}</button>
+				<button type="button" class="hover:underline" onclick={() => (confirmDelete = false)}>Cancel</button>
+			</div>
+		{/if}
 
 		{#if typeof viewing === 'number' && detail && viewing !== detail.head && canEdit}
 			<div class="flex items-center justify-between gap-2 border-b bg-amber-500/10 px-3 py-1.5 text-xs">
@@ -302,7 +323,13 @@
 					</ul>
 				</div>
 			{/if}
-			{#if showSource && sourcePath}
+			{#if showSource && sourcePath && sourceLoaded}
+				<!-- highlight.js escapes the text it colours, so a file's markup is
+				     shown, never parsed. The language is the file's extension (its
+				     aliases cover html, svg, mjs, md...); unknown ones are guessed. -->
+				<SyntaxHighlightedCode code={sourceText} language={sourceLanguage(sourcePath)}
+					class="min-w-0 flex-1 rounded-none border-0 bg-transparent p-3" maxHeight="none" />
+			{:else if showSource && sourcePath}
 				<pre class="min-w-0 flex-1 overflow-auto p-3 font-mono text-xs whitespace-pre">{sourceText}</pre>
 			{:else}
 				<div class="min-w-0 flex-1 overflow-auto {frameWidth ? 'bg-muted/40 p-4' : ''}">
@@ -340,19 +367,6 @@
 						{/each}
 					</ul>
 				</details>
-				{#if canManage}
-					<div class="mt-2 text-xs">
-						{#if confirmDelete}
-							<span>Move it to the trash?</span>
-							<button type="button" class="ml-2 text-destructive hover:underline" onclick={remove} disabled={busy}>Delete</button>
-							<button type="button" class="ml-2 hover:underline" onclick={() => (confirmDelete = false)}>Cancel</button>
-						{:else}
-							<button type="button" class="inline-flex items-center gap-1 text-muted-foreground hover:text-destructive" onclick={() => (confirmDelete = true)}>
-								<Trash2 class="h-3 w-3" /> Delete
-							</button>
-						{/if}
-					</div>
-				{/if}
 			</div>
 		{/if}
 

@@ -41,6 +41,8 @@ import {
   overLimitResult,
   normalizeToolCalls,
   wireSafeToolCalls,
+  STOPPED_RESULT,
+  STREAM_ERROR_RESULT,
 } from '../../shared/agent-core/tool-calls.mjs'
 import { DISMISSED_RESULT, formatAskAnswer, parseAskArguments } from '../../shared/agent-core/ask-user.mjs'
 import { formatPlanResult, parsePlanArguments, planTailNote } from '../../shared/agent-core/update-plan.mjs'
@@ -262,6 +264,47 @@ await test('an abort during the stream saves the partial turn and resolves witho
   assert(before(h.calls, 'onAssistantTurnComplete', 'onFlowComplete'), `order: ${h.calls}`)
   eq(h.saved[0].content, 'half an answer', 'partial content')
   eq(h.saved[0].timings?.predicted_n, 5, 'timings from the aborted turn')
+})
+
+// 2026-11-30: Stop 15,000 tokens into one artifact_create kept only the
+// reasoning; the call being written was dropped.
+for (const [how, end] of [['the stream throws', true], ['the stream ends quietly', false]]) {
+  await test(`Stop mid tool call (${how}) keeps the call, answers it, and runs nothing`, async () => {
+    const controller = new AbortController()
+    const partial = '{"title": "Picker", "files": [{"path": "index.html", "content": "<html><body'
+    const h = harness({
+      signal: controller.signal,
+      turns: [async (acc) => {
+        acc.reasoning += 'Step 1: create it.'
+        acc.toolCalls = [call('c1', 'artifact_create', partial)]
+        controller.abort()
+        if (end) throw new Error('aborted')
+      }],
+    })
+    await h.done
+    eq(h.saved.length, 1, 'one saved turn')
+    eq(h.saved[0].toolCalls?.[0]?.function?.arguments, partial, 'the half-written call is kept')
+    eq(h.toolResults.map((r) => [r.id, r.content]), [['c1', STOPPED_RESULT]], 'answered, so the transcript stays well formed')
+    assert(!h.calls.some((c) => c.startsWith('approve') || c.startsWith('execute')), `tools ran: ${h.calls}`)
+    eq(count(h.calls, 'onFlowComplete'), 1, 'completed once')
+    eq(count(h.calls, 'streamTurn'), 1, 'no next turn')
+    // Sent back later, the cut-off arguments go as "{}", not 15,000 tokens of code.
+    eq(wireSafeToolCalls(h.saved[0].toolCalls)[0].function.arguments, '{}', 'replayed as {}')
+  })
+}
+
+await test('a stream error mid tool call keeps the call, answers it, and rethrows', async () => {
+  const h = harness({
+    turns: [async (acc) => {
+      acc.toolCalls = [call('c1', 'artifact_write', '{"path": "a.js", "content": "let')]
+      throw new Error('connection reset')
+    }],
+  })
+  let thrown = null
+  try { await h.done } catch (e) { thrown = e }
+  eq(thrown?.message, 'connection reset', 'the error reaches the host')
+  eq(h.toolResults.map((r) => r.content), [STREAM_ERROR_RESULT], 'answered')
+  assert(!h.calls.some((c) => c.startsWith('execute')), `tools ran: ${h.calls}`)
 })
 
 await test('steering after a turn exits before its tools run, keeping the turn and its calls', async () => {

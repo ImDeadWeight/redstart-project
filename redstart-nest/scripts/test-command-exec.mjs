@@ -109,6 +109,9 @@ await test('the environment is built from nothing (D18)', async () => {
     assert(childEnv.HOME === tmp && childEnv.TEMP === tmp, 'HOME/TEMP not the given folder')
     const allowed = new Set(['PATH', 'HOME', 'TMPDIR', 'TEMP', 'TMP', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'PATHEXT', 'COMSPEC', 'LANG',
       'SYSTEMDRIVE', 'HOMEDRIVE', 'HOMEPATH', 'USERNAME', 'USERDOMAIN', 'LOGONSERVER'])
+    // macOS: CoreFoundation inside the child sets this in its own environment at
+    // startup, even under `env -i`. It is not inherited, so buildEnv cannot omit it.
+    if (process.platform === 'darwin') allowed.add('__CF_USER_TEXT_ENCODING')
     const extra = Object.keys(childEnv).filter((k) => !allowed.has(k.toUpperCase()))
     assert(extra.length === 0, `unexpected variables: ${extra.join(', ')}`)
     if (process.platform === 'win32') {

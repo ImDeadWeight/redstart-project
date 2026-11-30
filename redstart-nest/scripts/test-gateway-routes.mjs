@@ -1268,6 +1268,11 @@ async function main() {
       '/redstart/mcp-servers',
       '/files/download?path=x',
       '/v1/models',
+      // An artifact's source view names the file it reads; these went to
+      // llama-server as static assets until 2026-11-30.
+      '/artifacts/8d75ba4f-82f5-4a5e-b4c1-cb2722ba6427/source/index.html',
+      '/artifacts/8d75ba4f-82f5-4a5e-b4c1-cb2722ba6427/source/js/app.js',
+      '/artifacts/8d75ba4f-82f5-4a5e-b4c1-cb2722ba6427/source/styles.css',
     ]
     for (const p of probes) {
       const res = await fetch(`${gw}${p}`)

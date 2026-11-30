@@ -24,7 +24,8 @@ export {
 	isAbortError,
 	DENIED_RESULT,
 	INTERRUPTED_RESULT,
-	wireSafeToolCalls
+	wireSafeToolCalls,
+	CUT_OFF_ARGS_HINT
 } from '../../../shared/agent-core/tool-calls.mjs';
 export {
 	parseToolCallsFromText,

@@ -28,6 +28,13 @@ import { logEvent } from '../logger.mjs'
 import { serverPortRejection, serverBinaryName } from './validate.mjs'
 import { writePidFile, deletePidFile } from '../process-supervision.mjs'
 import { publish } from '../event-broker.mjs'
+import { readGgufGeneral } from '../gguf-meta.mjs'
+import { classifyArchitecture, explainLoadFailure, draftModelFromArgs, draftMismatch } from '../model-compat.mjs'
+import { isDraftHeadFile } from '../hf-catalog.mjs'
+
+// How much of llama-server's output is kept to explain a failed load
+// (explainLoadFailure). The cause is printed within the last few dozen lines.
+const FAILURE_TAIL_LINES = 80
 import { startRun, appendLine, endRun } from '../process-log.mjs'
 import { chooseChatTemplate } from '../chat-template-choice.mjs'
 import { resolveProjector } from '../projector.mjs'
@@ -190,9 +197,24 @@ function spawnLlama(config, deps, binaryPath, help = null) {
     publish('server:log', mmap.logLine)
   }
   appendLine(`[redstart] args: ${spawnArgs.join(' ')}`)
+  // What the model file says it is, against the bundled llama.cpp's list
+  // (model-compat.mjs). A line in the log, never a block here: the launch
+  // gate in doLaunchServer has already refused helpers.
+  const compat = classifyArchitecture(readGgufGeneral(config.modelPath)?.architecture)
+  const archLine = compat.architecture
+    ? `[redstart] architecture: ${compat.architecture} (${compat.support === 'supported' ? `known to llama.cpp ${compat.tag}` : compat.support === 'unsupported' ? `NOT known to llama.cpp ${compat.tag}` : 'not checked'})`
+    : '[redstart] architecture: not read from the file'
+  appendLine(archLine)
+  publish('server:log', archLine)
 
+  // The tail, for explainLoadFailure() at exit.
+  const tail = []
   const forwardLines = (chunk) => {
     for (const line of chunk.toString().split('\n')) {
+      if (line) {
+        tail.push(line)
+        if (tail.length > FAILURE_TAIL_LINES) tail.shift()
+      }
       const tps = parseEvalTokensPerSec(line)
       if (tps !== null) {
         serverState.ema = serverState.ema === 0 ? tps : EMA_ALPHA * tps + (1 - EMA_ALPHA) * serverState.ema
@@ -228,11 +250,25 @@ function spawnLlama(config, deps, binaryPath, help = null) {
       deletePidFile(userDataDir)
       return
     }
+    // Stopped on purpose: doStopServer() clears serverState.process before
+    // the kill, so the exit that follows is not a failure to explain.
+    const stoppedByUs = serverState.process !== child
+    let failure = null
     if (code !== 0) {
       const line = `Process exited with code ${code} (signal: ${signal})`
       serverState.lastError = line
       appendLine(line)
       publish('server:log', line)
+      if (!stoppedByUs) {
+        const why = explainLoadFailure(tail)
+        failure = why?.message ?? line
+        serverState.lastError = failure
+        if (why) {
+          appendLine(`[redstart] ${why.message}`)
+          publish('server:log', `[redstart] ${why.message}`)
+          logEvent('server', 'load_failed', { kind: why.kind, code, signal })
+        }
+      }
     }
     serverState.process = null
     serverState.ema = 0
@@ -242,7 +278,8 @@ function spawnLlama(config, deps, binaryPath, help = null) {
     serverState.startedAt = null
     endRun()
     deletePidFile(userDataDir)
-    publish('server:stopped')
+    // `error` only when it was not stopped on purpose: the launcher shows it.
+    publish('server:stopped', failure ? { error: failure } : undefined)
   })
 
   serverState.process = child
@@ -288,6 +325,28 @@ async function doLaunchServer(config, deps) {
   if (portRejection) {
     logEvent('security', 'launch_rejected', { reason: 'port_reserved', port: config?.port })
     return { success: false, error: portRejection }
+  }
+
+  // Not a chat model at all (a draft head, a vision projector): refused before
+  // anything starts, with the reason, rather than left to fail in llama.cpp
+  // with a tensor-shape error. See model-compat.mjs.
+  const compat = classifyArchitecture(config?.modelPath ? readGgufGeneral(config.modelPath)?.architecture : null)
+  if (!compat.usable) {
+    logEvent('server', 'launch_rejected', { reason: 'not_a_chat_model', architecture: compat.architecture, role: compat.role })
+    return { success: false, error: compat.message }
+  }
+  // A speed-up head left in Additional arguments from another model (the
+  // profile's model was changed, its -md was not): llama.cpp loads both and
+  // segfaults. Refused here with what to change. See draftMismatch().
+  const draftPath = draftModelFromArgs(config?.additionalArgs)
+  if (draftPath) {
+    const mismatch = draftMismatch(compat.architecture, readGgufGeneral(draftPath)?.architecture, {
+      draftIsHead: isDraftHeadFile(draftPath), draftName: path.basename(draftPath),
+    })
+    if (mismatch) {
+      logEvent('server', 'launch_rejected', { reason: 'draft_mismatch', architecture: compat.architecture })
+      return { success: false, error: mismatch }
+    }
   }
 
   const binaryPath = resolveBinary()

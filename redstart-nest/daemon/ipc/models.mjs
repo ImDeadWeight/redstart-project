@@ -18,10 +18,13 @@
 // wraps it see the exact same live download, not two independent trackers.
 import { hasRecycleBin, moveToRecycleBin } from '../desktop-integration.mjs'
 import { publish } from '../event-broker.mjs'
+import { logEvent } from '../logger.mjs'
 import * as fsp from 'fs/promises'
 import * as path from 'path'
 
-import { searchModels, getModelDetail, getModelDescription, TRUSTED_PUBLISHERS } from '../hf-catalog.mjs'
+import { searchModels, getModelDetail, getModelDescription, TRUSTED_PUBLISHERS, isDraftHeadFile, getRepoScan, artifactFlagged } from '../hf-catalog.mjs'
+import { readGgufGeneral } from '../gguf-meta.mjs'
+import { classifyArchitecture } from '../model-compat.mjs'
 import { downloadArtifact, diskSpaceFor, discardPartials, PART_SUFFIX } from '../model-download.mjs'
 import { EMBED_MODEL } from '../embed-model.mjs'
 import { isProjectorFile, readProjectorIndex, forgetProjectorPairing } from '../projector.mjs'
@@ -30,6 +33,17 @@ import { isProjectorFile, readProjectorIndex, forgetProjectorPairing } from '../
 // loadable path — llama-server finds the rest itself — so the others must not
 // be offered as a model to select.
 const LATER_SHARD = /-(\d{5})-of-\d{5}\.gguf$/i
+
+// general.architecture per file, keyed by path and invalidated by size and
+// mtime: the header read is up to 1 MB, and the list is fetched often.
+const archCache = new Map()
+function fileArchitecture(filePath, st) {
+  const hit = archCache.get(filePath)
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.architecture
+  const architecture = readGgufGeneral(filePath)?.architecture ?? null
+  archCache.set(filePath, { size: st.size, mtimeMs: st.mtimeMs, architecture })
+  return architecture
+}
 import { isPlainObject, isNonEmptyString, optional } from './validate.mjs'
 
 // Progress fires per chunk, which is thousands of times a second on a fast
@@ -87,21 +101,35 @@ export async function listLocalModels({ resolveModelsDir, ensureModelsDir }) {
       // occupying the disk and the user needs to see it to clean it up.
       if (!lower.endsWith('.gguf') && !lower.endsWith('.gguf' + PART_SUFFIX)) continue
       const st = await fsp.stat(path.join(dir, e.name))
+      const partial = lower.endsWith(PART_SUFFIX)
+      const extraShard = Number(LATER_SHARD.exec(e.name)?.[1] ?? 1) > 1
+      // What the file says it is (model-compat.mjs). Not for a partial file
+      // or a later shard: neither carries a header worth reading.
+      const compat = partial || extraShard
+        ? classifyArchitecture(null)
+        : classifyArchitecture(fileArchitecture(path.join(dir, e.name), st))
       files.push({
         name: e.name,
         path: path.join(dir, e.name),
         size: st.size,
         modified: st.mtimeMs,
-        partial: lower.endsWith(PART_SUFFIX),
+        partial,
         // Flags for the model selector, decided here because the daemon is
         // the authority on both: the embedding model is fetched by
         // embed-model.mjs for document search and is not a chat model, and a
         // later shard is not a loadable path.
         embedding: e.name === EMBED_MODEL.rfilename,
-        extraShard: Number(LATER_SHARD.exec(e.name)?.[1] ?? 1) > 1,
+        extraShard,
         // A vision projector is not a chat model; a model paired with one
         // launches with --mmproj (projector.mjs).
-        projector: isProjectorFile(e.name),
+        projector: isProjectorFile(e.name) || compat.role === 'projector',
+        // A speculative-decoding head (MTP, DFlash, EAGLE), by name or by its
+        // header: llama-server cannot run one as the model.
+        mtpHead: isDraftHeadFile(e.name) || compat.role === 'draft',
+        architecture: compat.architecture,
+        // Loads, but with a caveat worth showing beside it: an architecture
+        // the bundled llama.cpp does not know, or an embedding model.
+        archWarning: compat.usable ? compat.message : null,
         visionProjector: pairings[e.name] ?? null,
       })
     }
@@ -173,7 +201,7 @@ export async function deleteLocalModel(name, { resolveModelsDir }) {
 // contains the filename. What was missing was the edge check — a malformed
 // request got as far as `active` before failing, and a request with no
 // `files` array died on a bare property read several modules deep.
-export async function startModelDownload(req, { resolveModelsDir, sendProgress }) {
+export async function startModelDownload(req, { resolveModelsDir, sendProgress, scanRepo = getRepoScan }) {
   if (!isPlainObject(req)) return { ok: false, error: 'A download request must be an object.' }
   const { repoId, revision, artifact } = req
   if (!isNonEmptyString(repoId)) return { ok: false, error: 'A download needs a repository id.' }
@@ -183,6 +211,22 @@ export async function startModelDownload(req, { resolveModelsDir, sendProgress }
   }
   if (!artifact.files.every(isPlainObject)) {
     return { ok: false, error: 'Every artifact file must be an object.' }
+  }
+  // The Hub's security scan, asked here rather than trusted from the client:
+  // the artifact in the request is the browser's copy. A file it flags is
+  // never downloaded. A scan that cannot be reached does not block (the
+  // download comes from the same Hub, and the sha256 check still holds); it
+  // is logged. Before the `active` check, with no await between that check
+  // and the claim below, so two requests cannot both pass it.
+  let scan = null
+  try {
+    scan = await scanRepo(repoId)
+  } catch (err) {
+    logEvent('models', 'scan_unavailable', { repoId, message: err.message })
+  }
+  if (artifactFlagged(artifact, scan)) {
+    logEvent('security', 'download_refused', { reason: 'hub_scan_flagged', repoId, artifactId: artifact.id ?? null })
+    return { ok: false, error: 'Hugging Face’s security scan flagged a file in this download, so Redstart will not fetch it. Choose another model or publisher.' }
   }
   if (active) {
     return { ok: false, error: 'A download is already in progress.' }

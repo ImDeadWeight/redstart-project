@@ -81,8 +81,8 @@ export function ModelSection({
   useEffect(() => { openTab() }, [openTab])
 
   const modelPath = config.modelPath
-  const usable = localFiles.filter(f => !f.partial && !f.embedding && !f.extraShard && !f.projector).sort((a, b) => a.name.localeCompare(b.name))
-  const others = localFiles.filter(f => f.partial || f.embedding || f.extraShard || f.projector)
+  const usable = localFiles.filter(f => !f.partial && !f.embedding && !f.extraShard && !f.projector && !f.mtpHead).sort((a, b) => a.name.localeCompare(b.name))
+  const others = localFiles.filter(f => f.partial || f.embedding || f.extraShard || f.projector || f.mtpHead)
   const inUse = usable.find(f => modelPath && samePath(f.path, modelPath))
   const set = <K extends keyof LlamaConfig>(k: K, v: LlamaConfig[K]) => setConfig(prev => ({ ...prev, [k]: v }))
   const ctxIsPreset = CONTEXT_PRESETS.some(p => p.value === config.ctxSize)
@@ -139,7 +139,8 @@ export function ModelSection({
           rows={usable.map(f => ({
             key: f.path,
             title: f.name,
-            detail: <>{gb(f.size)}{f.visionProjector && <span data-tip={`Loads with ${f.visionProjector}, so it can see images`}> · sees images</span>}</>,
+            detail: <>{gb(f.size)}{f.visionProjector && <span data-tip={`Loads with ${f.visionProjector}, so it can see images`}> · sees images</span>}
+              {f.archWarning && <span className="block text-amber-300">{f.archWarning}</span>}</>,
             active: !!modelPath && samePath(f.path, modelPath),
             onUse: () => applyModelPath(f.path),
             onDelete: () => setConfirmDelete(f),
@@ -147,12 +148,12 @@ export function ModelSection({
 
         {others.length > 0 && (
           <details className="mt-3">
-            <summary className="flex items-center gap-2 text-[13px] text-zinc-400"><span className="chev">›</span>{others.length} other file{others.length === 1 ? '' : 's'} (incomplete downloads, extra parts, vision projectors, the search model)</summary>
+            <summary className="flex items-center gap-2 text-[13px] text-zinc-400"><span className="chev">›</span>{others.length} other file{others.length === 1 ? '' : 's'} (incomplete downloads, extra parts, vision projectors, speed-up helpers, the search model)</summary>
             <ul className="mt-2 space-y-1">
               {others.map(f => (
                 <li key={f.name} className="flex items-center gap-3 text-[13px]">
                   <span className={`min-w-0 flex-1 break-all ${f.partial ? 'text-amber-300' : 'text-zinc-400'}`}>
-                    {f.name}{f.partial ? ' — incomplete download' : f.embedding ? ' — used by document and tool search' : f.projector ? ' — vision projector, loaded with its model' : ' — part of a split model'}
+                    {f.name}{f.partial ? ' — incomplete download' : f.embedding ? ' — used by document and tool search' : f.projector ? ' — vision projector, loaded with its model' : f.mtpHead ? ' — speed-up helper for another model, not a model on its own' : ' — part of a split model'}
                   </span>
                   <span className="text-zinc-500">{gb(f.size)}</span>
                   {f.partial && <button type="button" onClick={() => deleteLocal(f.name)} className={btnCls.subtle}>Delete</button>}
@@ -210,6 +211,11 @@ export function ModelSection({
               </Field>
               <Field label="Batch size" className="w-28">
                 <input type="number" value={config.batchSize} onChange={e => set('batchSize', parseInt(e.target.value) || 0)} className={`${inputCls.sm} font-mono`} />
+              </Field>
+              <Field label="Reply limit (tokens)" hint="Longest one reply may run. Blank is 16384; 0 is no limit." className="w-52">
+                <input type="number" value={config.maxReplyTokens ?? ''} placeholder="16384"
+                  onChange={e => { const v = parseInt(e.target.value); set('maxReplyTokens', isNaN(v) ? undefined : Math.max(0, v)) }}
+                  className={`${inputCls.sm} font-mono`} />
               </Field>
               <Field label="Threads" className="w-24">
                 <input type="number" value={config.threads} onChange={e => set('threads', parseInt(e.target.value) || 0)} className={`${inputCls.sm} font-mono`} />

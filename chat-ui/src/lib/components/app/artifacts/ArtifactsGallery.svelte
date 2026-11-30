@@ -7,9 +7,9 @@
 	 * no thumbnails yet (plan §15).
 	 */
 	import { toast } from 'svelte-sonner';
-	import { AppWindow, FileText, Image as ImageIcon, Loader, Plus, Search } from '@lucide/svelte';
+	import { AppWindow, FileText, Image as ImageIcon, Loader, Plus, Search, Trash2 } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
-	import { ArtifactService, type Artifact } from '$lib/services/artifact.service';
+	import { ArtifactService, canManageArtifact, type Artifact } from '$lib/services/artifact.service';
 	import { RouterService } from '$lib/services/router.service';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -30,6 +30,24 @@
 	let items = $state<Artifact[] | null>(null);
 	let error = $state('');
 	let creating = $state(false);
+
+	/** The card asking "delete?", and whether that delete is under way. */
+	let confirming = $state<string | null>(null);
+	let deleting = $state(false);
+
+	async function remove(a: Artifact) {
+		deleting = true;
+		try {
+			await ArtifactService.remove(a.id);
+			items = items?.filter((x) => x.id !== a.id) ?? null;
+			toast.success(`Moved “${a.title}” to the trash`);
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : 'Could not delete it');
+		} finally {
+			deleting = false;
+			confirming = null;
+		}
+	}
 
 	async function load() {
 		error = '';
@@ -126,7 +144,7 @@
 	{:else}
 		<ul class="grid gap-2 {compact ? '' : 'sm:grid-cols-2 lg:grid-cols-3'}">
 			{#each items as a (a.id)}
-				<li>
+				<li class="group relative">
 					<a href={RouterService.artifact(a.id)} class="flex items-start gap-3 rounded-xl border bg-card px-3 py-2.5 hover:border-primary/50">
 						<div class="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-muted">
 							{#if a.kind === 'svg'}<ImageIcon class="h-4 w-4" />{:else if a.kind === 'document'}<FileText class="h-4 w-4" />{:else}<AppWindow class="h-4 w-4" />{/if}
@@ -138,6 +156,25 @@
 							</div>
 						</div>
 					</a>
+					{#if canManageArtifact(a)}
+						{#if confirming === a.id}
+							<div class="absolute inset-0 flex items-center justify-end gap-2 rounded-xl border border-destructive/50 bg-card px-3 text-xs" role="alert">
+								<span class="mr-auto truncate">Delete “{a.title}”?</span>
+								<button type="button" class="font-medium text-destructive hover:underline" onclick={() => remove(a)} disabled={deleting}>{deleting ? 'Deleting…' : 'Delete'}</button>
+								<button type="button" class="hover:underline" onclick={() => (confirming = null)}>Cancel</button>
+							</div>
+						{:else}
+							<button
+								type="button"
+								class="absolute top-2 right-2 rounded-md p-1 text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-destructive max-md:opacity-100"
+								onclick={() => (confirming = a.id)}
+								aria-label="Delete {a.title}"
+								title="Delete"
+							>
+								<Trash2 class="h-3.5 w-3.5" />
+							</button>
+						{/if}
+					{/if}
 				</li>
 			{/each}
 		</ul>

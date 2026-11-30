@@ -34,7 +34,7 @@ import { initPaths } from '../daemon/platform-paths.mjs'
 // them is wanted.
 initPaths({ config: 'unused-by-buildArgs/config', capabilityBase: 'unused-by-buildArgs/data', isPackaged: false })
 
-const { buildArgs, buildEmbedArgs } = await import('../daemon/llama-args.mjs')
+const { buildArgs, buildEmbedArgs, DEFAULT_MAX_REPLY_TOKENS } = await import('../daemon/llama-args.mjs')
 const { EMBED_PORT } = await import('../daemon/ports.mjs')
 
 // ---------------------------------------------------------------------------
@@ -123,6 +123,18 @@ await test('base config always includes --jinja (native tool-calling) and the mo
   const args = buildArgs(baseConfig)
   assert(args.includes('--jinja'), 'missing --jinja')
   assert(flagValue(args, '-m') === '"C:\\models\\model.gguf"', `unexpected -m value: ${flagValue(args, '-m')}`)
+})
+
+// The per-reply limit (-n): every profile gets one unless it says 0, so a model
+// stuck inside a tool call stops on its own (2026-11-30: 29 minutes, 35,000 tokens).
+await test('a profile with no reply limit gets the default -n; 0 means none; a number is used', async () => {
+  assert(flagValue(buildArgs(baseConfig), '-n') === String(DEFAULT_MAX_REPLY_TOKENS), 'no default -n')
+  assert(count(buildArgs({ ...baseConfig, maxReplyTokens: 0 }), '-n') === 0, '0 still limited')
+  assert(flagValue(buildArgs({ ...baseConfig, maxReplyTokens: 40000 }), '-n') === '40000', 'custom limit ignored')
+  assert(flagValue(buildArgs({ ...baseConfig, maxReplyTokens: 'junk' }), '-n') === String(DEFAULT_MAX_REPLY_TOKENS), 'junk not defaulted')
+  // A hand-typed -n in the extra flags comes later, so it still wins.
+  const args = buildArgs({ ...baseConfig, additionalArgs: '-n 999' })
+  assert(args.lastIndexOf('-n') > args.indexOf('-n') && args[args.lastIndexOf('-n') + 1] === '999', 'extra flags cannot override')
 })
 
 // additionalArgs (the advanced-user free-text field) passes through, EXCEPT a

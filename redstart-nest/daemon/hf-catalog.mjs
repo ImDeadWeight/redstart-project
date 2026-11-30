@@ -15,6 +15,7 @@
 
 import { fetchFollowingRedirects } from './http-redirects.mjs'
 import { isProjectorFile, pickProjector } from './projector.mjs'
+import { classifyArchitecture } from './model-compat.mjs'
 
 const API_ORIGIN = 'https://huggingface.co'
 const USER_AGENT = 'Redstart/1.0 (local AI assistant)'
@@ -123,6 +124,28 @@ export function parseQuant(rfilename) {
 // ---------------------------------------------------------------------------
 // Shard grouping
 // ---------------------------------------------------------------------------
+// A multi-token-prediction head (`mtp-<model>-<quant>.gguf`) is a speculative
+// decoding helper, not a model: llama-server refuses it on its own ("<arch>
+// requires ctx_other to be set") and aborts. It parses as an ordinary quant and
+// is far smaller than the model it serves, so the smallest-first list put it at
+// the top, labelled as the model. Excluded like a projector.
+//
+// Other speculative-decoding heads ship the same way and fail the same way:
+// DFlash ("dflash", and "dspark-<model>" as found on a Mac on 2026-11-30, a
+// 318M dflash head named like Inkling 2 Mini) and EAGLE ("eagle", "eagle3").
+// The name is the only clue the search results give; the local header check
+// (model-compat.mjs) catches the ones named like their model. Whole tokens
+// only, so "smtpd" or "beagle" are not caught. Not "draft": small models
+// published as "-draft" are ordinary models that also chat.
+export function isDraftHeadFile(name) {
+  if (typeof name !== 'string') return false
+  return /(^|[-_.])(mtp|dflash|dspark|eagle3?)([-_.]|$)/i.test(name.split(/[/\\]/).pop() || '')
+}
+
+/** The name callers had before DFlash and EAGLE heads were caught too. */
+export const isMtpHeadFile = isDraftHeadFile
+
+// ---------------------------------------------------------------------------
 // A split GGUF is ONE artifact. Downloading part 1 of 2 produces a file that
 // llama-server cannot load, so the set is the unit of choice and of transfer —
 // modelling these as independent files is how a browser ships a broken model.
@@ -195,7 +218,7 @@ export async function searchModels({ query = '', publisher = '', limit = 24, sor
     const allGguf = (m.siblings || [])
       .map(s => s?.rfilename)
       .filter(f => typeof f === 'string' && f.toLowerCase().endsWith('.gguf'))
-    const ggufFiles = allGguf.filter(f => !isProjectorFile(f))
+    const ggufFiles = allGguf.filter(f => !isProjectorFile(f) && !isDraftHeadFile(f))
     // Distinct quant labels, so a row can say "Q3_K_XL, Q4_K_M, Q8_0" without
     // the caller re-deriving it.
     const quants = [...new Set(ggufFiles.map(parseQuant).filter(Boolean))]
@@ -218,7 +241,14 @@ export async function searchModels({ query = '', publisher = '', limit = 24, sor
 // without it the response carries filenames only.
 export async function getModelDetail(repoId) {
   assertValidRepoId(repoId)
-  const raw = await apiGet(`/api/models/${repoId}?blobs=true`)
+  // The scan beside the detail, never in its way: a scan that fails or is
+  // slow leaves `scan` null ("not checked"), and the sizes still show.
+  const [raw, scan] = await Promise.all([
+    apiGet(`/api/models/${repoId}?blobs=true`),
+    getRepoScan(repoId).catch(() => null),
+  ])
+  const artifacts = buildArtifacts(raw.siblings || [])
+  for (const a of artifacts) a.flagged = artifactFlagged(a, scan)
 
   const license = (raw.tags || [])
     .find(t => typeof t === 'string' && t.startsWith('license:'))
@@ -238,6 +268,13 @@ export async function getModelDetail(repoId) {
     // gguf.* is the Hub's own parse of the GGUF header — structured, not
     // guessed from the filename.
     architecture: raw.gguf?.architecture || raw.config?.model_type || null,
+    // Whether the bundled llama.cpp runs it (model-compat.mjs), from the
+    // Hub's GGUF parse only: config.model_type is the transformers name for
+    // the family and does not match llama.cpp's architecture names.
+    compat: classifyArchitecture(raw.gguf?.architecture ?? null),
+    createdAt: raw.createdAt || null,
+    recommendedPublisher: isRecommendedPublisher(raw.author || String(repoId).split('/')[0]),
+    scan,
     paramCount: typeof raw.gguf?.total === 'number' ? raw.gguf.total : null,
     contextLength: typeof raw.gguf?.context_length === 'number' ? raw.gguf.context_length : null,
     chatTemplate: raw.gguf?.chat_template || null,
@@ -254,8 +291,62 @@ export async function getModelDetail(repoId) {
     // The repo this one was quantized FROM. See baseModelOf() — this is the
     // pointer that makes a useful description reachable at all.
     baseModel: baseModelOf(raw.cardData),
-    artifacts: buildArtifacts(raw.siblings || []),
+    artifacts,
   }
+}
+
+/** Whether `author` is one of TRUSTED_PUBLISHERS (the Hub's ids are case-insensitive). */
+export function isRecommendedPublisher(author) {
+  const a = String(author || '').toLowerCase()
+  return TRUSTED_PUBLISHERS.some(p => p.id.toLowerCase() === a)
+}
+
+// ---------------------------------------------------------------------------
+// The Hub's own security scan
+// ---------------------------------------------------------------------------
+// Verified against the live API 2026-11-30: GET /api/models/{repo}/scan
+// answers { scansDone, filesWithIssues: [] } for the whole repo in one cheap
+// call. Per file, /tree/main?expand=true carries securityFileStatus (the
+// Hub's summary over VirusTotal, JFrog's GGUF chat-template check and Protect
+// AI): its top-level status is what to trust. A sub-scanner's message can read
+// "vulnerable" under a status of "safe".
+//
+// A clean repo's filesWithIssues is empty, so the shape of an entry was not
+// observable: a string, or an object naming the file by path/rfilename/name/
+// file, are all accepted. An entry that names no file still counts, as an
+// issue somewhere in the repo.
+
+/**
+ * @returns {{ done: boolean, flagged: string[], unattributed: number } | null}
+ */
+export function parseScan(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const list = Array.isArray(raw.filesWithIssues) ? raw.filesWithIssues : []
+  const flagged = []
+  let unattributed = 0
+  for (const f of list) {
+    const name = typeof f === 'string' ? f : [f?.path, f?.rfilename, f?.name, f?.file].find(v => typeof v === 'string' && v)
+    if (name) flagged.push(name)
+    else unattributed++
+  }
+  return { done: raw.scansDone === true, flagged: [...new Set(flagged)], unattributed }
+}
+
+export async function getRepoScan(repoId) {
+  assertValidRepoId(repoId)
+  return parseScan(await apiGet(`/api/models/${repoId}/scan`))
+}
+
+/**
+ * Whether the scan flags any file an artifact would download: its parts or
+ * its projector. Matched on the repo path, and on the bare file name in case
+ * the scan reports one without its folder.
+ */
+export function artifactFlagged(artifact, scan) {
+  if (!scan || scan.flagged.length === 0) return false
+  const names = [...(artifact?.files ?? []).map(f => f?.rfilename), artifact?.projector?.rfilename].filter(n => typeof n === 'string')
+  const base = (n) => n.split('/').pop()
+  return names.some(n => scan.flagged.some(f => f === n || base(f) === base(n)))
 }
 
 // ---------------------------------------------------------------------------
@@ -473,7 +564,7 @@ export function buildArtifacts(siblings) {
   for (const s of siblings) {
     const rfilename = s?.rfilename
     if (typeof rfilename !== 'string' || !rfilename.toLowerCase().endsWith('.gguf')) continue
-    if (isProjectorFile(rfilename)) continue
+    if (isProjectorFile(rfilename) || isDraftHeadFile(rfilename)) continue
 
     const shard = shardKey(rfilename)
     // Group by the shard base when split, otherwise by the file's own path, so

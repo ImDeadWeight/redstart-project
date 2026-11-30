@@ -100,7 +100,7 @@
 </script>
 
 <div
-	class="{INPUT_CLASSES} mb-2 overflow-hidden rounded-3xl px-4 py-3 backdrop-blur-md"
+	class="{INPUT_CLASSES} mb-2 overflow-hidden rounded-3xl px-4 py-3"
 	data-testid="ask-card"
 >
 	{#if several}

@@ -17,7 +17,7 @@
 
 import { useState } from 'react'
 import type { ModelCatalogHook } from '../hooks/useModelCatalog'
-import type { HardwareSpecs, ModelArtifact } from '../types'
+import type { HardwareSpecs, ModelArtifact, ModelDetail } from '../types'
 import { btnCls } from '../components/ui'
 import {
   DownloadTray, FactChips, HubLayout, HubSearchBar, MemoryBar, MemoryScale, PaneMessage, ResultHeader, ResultRow,
@@ -142,6 +142,7 @@ export function HuggingFaceBrowser({ catalog, hardware, onDone }: { catalog: Mod
               Gated: it needs a Hugging Face account, which Redstart does not use. Download it yourself and put it in the models folder.
             </p>
           )}
+          <ModelChecks detail={detail} />
         </div>
         <div className="flex items-baseline gap-2 px-4 pb-1.5 pt-3">
           <h4 className="flex-1 text-[13px] font-semibold text-zinc-100">Choose a size</h4>
@@ -152,8 +153,12 @@ export function HuggingFaceBrowser({ catalog, hardware, onDone }: { catalog: Mod
           {detail.artifacts.map(a => (
             <ArtifactRow key={a.id} artifact={a} hardware={hardware}
               already={a.files.some(f => localNames.has((f.rfilename.split('/').pop() || '').toLowerCase()))}
-              blocked={downloading || detail.gated || !a.complete}
-              blockedTip={detail.gated ? 'Gated models need a Hugging Face account' : !a.complete ? 'Part of this file set is missing on Hugging Face' : downloading ? 'One download at a time' : undefined}
+              blocked={downloading || detail.gated || !a.complete || !!a.flagged || detail.compat?.usable === false}
+              blockedTip={detail.gated ? 'Gated models need a Hugging Face account'
+                : a.flagged ? 'Hugging Face’s security scan flagged a file in this download'
+                : detail.compat?.usable === false ? 'Not a model you can chat with on its own'
+                : !a.complete ? 'Part of this file set is missing on Hugging Face'
+                : downloading ? 'One download at a time' : undefined}
               active={downloading && progress?.repoId === detail.repoId && progress?.artifactId === a.id}
               onDownload={() => download(a)} />
           ))}
@@ -217,4 +222,58 @@ function ArtifactRow({ artifact, hardware, already, blocked, blockedTip, active,
       <MemoryBar bytes={total} hardware={hardware} />
     </div>
   )
+}
+
+// What Redstart can tell before a download: whether the bundled llama.cpp
+// runs this architecture (model-compat.mjs, from the Hub's own GGUF parse),
+// whether a recommended publisher made it, and what Hugging Face's security
+// scan says. Warnings, not verdicts: an "unknown" is shown as such.
+function ModelChecks({ detail }: { detail: ModelDetail }) {
+  const compat = detail.compat
+  const scan = detail.scan
+  const notes: { tone: 'ok' | 'warn' | 'bad'; text: string }[] = []
+
+  if (compat && !compat.usable) notes.push({ tone: 'bad', text: compat.message ?? 'Not a model you can chat with on its own.' })
+  else if (compat?.support === 'unsupported') notes.push({ tone: 'warn', text: compat.message ?? 'The llama.cpp bundled with Nest does not support this architecture yet.' })
+  else if (compat?.message) notes.push({ tone: 'warn', text: compat.message })
+  else if (compat?.support === 'supported') notes.push({ tone: 'ok', text: `Runs on this Nest: llama.cpp ${compat.tag} supports the “${compat.architecture}” architecture.` })
+  else if (compat && !compat.architecture) notes.push({ tone: 'warn', text: 'Hugging Face has not read this model’s architecture, so Redstart cannot tell whether it runs here until it is loaded.' })
+
+  if (detail.recommendedPublisher === false) {
+    const age = detail.createdAt ? ageOf(detail.createdAt) : null
+    notes.push({
+      tone: 'warn',
+      text: `Not from a recommended publisher. Anyone can upload to Hugging Face: check who made it first. `
+        + `${detail.downloads.toLocaleString()} downloads${age ? `, first published ${age}` : ''}.`,
+    })
+  }
+
+  if (scan === null) notes.push({ tone: 'warn', text: 'Hugging Face’s security scan could not be checked.' })
+  else if (scan) {
+    if (scan.flagged.length) notes.push({ tone: 'bad', text: `Hugging Face’s security scan flagged ${scan.flagged.length === 1 ? 'a file' : `${scan.flagged.length} files`} in this repository. Flagged files cannot be downloaded.` })
+    else if (scan.unattributed) notes.push({ tone: 'warn', text: 'Hugging Face’s security scan reported an issue in this repository without naming the file. Be careful with it.' })
+    else if (!scan.done) notes.push({ tone: 'warn', text: 'Hugging Face is still scanning this repository for security issues.' })
+    else notes.push({ tone: 'ok', text: 'Hugging Face’s security scan found no issues.' })
+  }
+
+  if (!notes.length) return null
+  const cls = { ok: 'text-emerald-300', warn: 'bg-amber-950/50 text-amber-200', bad: 'bg-red-950/60 text-red-200' }
+  return (
+    <ul className="mt-2.5 space-y-1.5 text-[12.5px]">
+      {notes.map(n => (
+        <li key={n.text} className={`rounded-lg ${n.tone === 'ok' ? 'px-0.5' : 'px-3 py-2'} ${cls[n.tone]}`}>{n.tone === 'ok' ? '✓ ' : ''}{n.text}</li>
+      ))}
+    </ul>
+  )
+}
+
+function ageOf(iso: string): string | null {
+  const t = Date.parse(iso)
+  if (Number.isNaN(t)) return null
+  const days = Math.floor((Date.now() - t) / 86_400_000)
+  if (days < 1) return 'today'
+  if (days < 60) return `${days} day${days === 1 ? '' : 's'} ago`
+  const months = Math.floor(days / 30)
+  if (months < 24) return `${months} months ago`
+  return `${Math.floor(months / 12)} years ago`
 }

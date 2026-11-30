@@ -41,14 +41,13 @@
 		};
 	});
 
-	type Filter = 'mine' | 'groups' | 'created';
+	type Filter = 'mine' | 'groups' | 'created' | 'completed';
 
 	let filter = $state<Filter>('mine');
 	let mine = $state<Assignment[]>([]);
 	let created = $state<Assignment[]>([]);
 	let loading = $state(true);
 	let error = $state('');
-	let showDone = $state(false);
 	let draft = $state('');
 	let adding = $state(false);
 
@@ -67,6 +66,7 @@
 	// "Assigned to me" is mine plus nothing-yet-taken group tasks only when
 	// "My groups" is not its own filter: with sign-in off it is every task.
 	const visible = $derived.by(() => {
+		if (filter === 'completed') return [];
 		if (filter === 'created') return created;
 		if (filter === 'groups') return mine.filter((t) => t.assignee?.type === 'group');
 		return signedIn
@@ -103,11 +103,20 @@
 			{ key: 'none', label: 'No due date', urgent: false, items: open.filter((t) => !t.dueDate) }
 		];
 	});
-	const doneItems = $derived(visible.filter((t) => t.status === 'done'));
+	// Completed: everything finished that this page lists anywhere (yours,
+	// your groups', what you gave out), newest first.
+	const doneItems = $derived.by(() => {
+		const byId = new Map<string, Assignment>();
+		for (const t of [...mine, ...created]) if (t.status === 'done') byId.set(t.id, t);
+		return [...byId.values()].sort(
+			(a, b) => (b.completedAt ?? b.updatedAt) - (a.completedAt ?? a.updatedAt)
+		);
+	});
 
+	// Finished tasks are fetched only for the Completed tab.
 	$effect(() => {
 		void assignmentsStore.version;
-		void load(showDone);
+		void load(filter === 'completed');
 	});
 
 	async function load(includeDone: boolean) {
@@ -162,7 +171,8 @@
 	const filters: { value: Filter; label: string }[] = [
 		{ value: 'mine', label: 'Assigned to me' },
 		{ value: 'groups', label: 'My groups' },
-		{ value: 'created', label: 'Given out by me' }
+		{ value: 'created', label: 'Given out by me' },
+		{ value: 'completed', label: 'Completed' }
 	];
 </script>
 
@@ -191,23 +201,23 @@
 		</Button>
 	</div>
 
+	<div class="flex flex-wrap gap-1" role="tablist">
+		{#each signedIn ? filters : filters.filter((f) => f.value === 'mine' || f.value === 'completed') as f (f.value)}
+			<Button
+				size="sm"
+				variant={filter === f.value ? 'secondary' : 'ghost'}
+				role="tab"
+				aria-selected={filter === f.value}
+				onclick={() => (filter = f.value)}
+			>
+				{signedIn || f.value !== 'mine' ? f.label : 'To do'}
+				{#if f.value === 'groups' && groupCount > 0}
+					<span class="ml-1 rounded-full bg-primary/15 px-1.5 text-xs">{groupCount}</span>
+				{/if}
+			</Button>
+		{/each}
+	</div>
 	{#if signedIn}
-		<div class="flex flex-wrap gap-1" role="tablist">
-			{#each filters as f (f.value)}
-				<Button
-					size="sm"
-					variant={filter === f.value ? 'secondary' : 'ghost'}
-					role="tab"
-					aria-selected={filter === f.value}
-					onclick={() => (filter = f.value)}
-				>
-					{f.label}
-					{#if f.value === 'groups' && groupCount > 0}
-						<span class="ml-1 rounded-full bg-primary/15 px-1.5 text-xs">{groupCount}</span>
-					{/if}
-				</Button>
-			{/each}
-		</div>
 		{#if filter === 'groups'}
 			<p class="text-xs text-muted-foreground">
 				Given to a group you are in and not yet taken. Open one and choose Take it.
@@ -219,15 +229,17 @@
 		{/if}
 	{/if}
 
-	<Input
-		bind:value={draft}
-		placeholder={signedIn
-			? 'Add a task for yourself and press Enter'
-			: 'Add a task and press Enter'}
-		maxlength={200}
-		disabled={adding}
-		onkeydown={(e: KeyboardEvent) => e.key === 'Enter' && quickAdd()}
-	/>
+	{#if filter !== 'completed'}
+		<Input
+			bind:value={draft}
+			placeholder={signedIn
+				? 'Add a task for yourself and press Enter'
+				: 'Add a task and press Enter'}
+			maxlength={200}
+			disabled={adding}
+			onkeydown={(e: KeyboardEvent) => e.key === 'Enter' && quickAdd()}
+		/>
+	{/if}
 
 	{#if loading}
 		<div class="flex justify-center"><Loader class="h-5 w-5 animate-spin" /></div>
@@ -235,7 +247,7 @@
 		<div class="text-sm text-destructive">{error}</div>
 	{:else}
 		{@const total = sections.reduce((n, s) => n + s.items.length, 0)}
-		{#if total === 0}
+		{#if total === 0 && filter !== 'completed'}
 			<div class="text-sm text-muted-foreground italic">
 				{filter === 'created'
 					? 'You have not given anyone a task outside a project.'
@@ -263,27 +275,16 @@
 			{/if}
 		{/each}
 
-		<button
-			class="text-xs text-muted-foreground hover:underline"
-			onclick={() => (showDone = !showDone)}
-		>
-			{showDone ? 'Hide done' : 'Show done'}
-		</button>
-		{#if showDone && doneItems.length > 0}
-			<section class="space-y-1">
-				<h2 class="text-xs font-medium text-muted-foreground">Done · {doneItems.length}</h2>
+		{#if filter === 'completed'}
+			{#if doneItems.length === 0}
+				<div class="text-sm text-muted-foreground italic">Nothing completed yet.</div>
+			{:else}
 				<ul class="divide-y rounded-lg border">
 					{#each doneItems as task (task.id)}
-						<AssignmentRow
-							{task}
-							hideOwnAssignee
-							isNew={isNew(task)}
-							onOpen={openTask}
-							onToggleDone={toggleDone}
-						/>
+						<AssignmentRow {task} hideOwnAssignee onOpen={openTask} onToggleDone={toggleDone} />
 					{/each}
 				</ul>
-			</section>
+			{/if}
 		{/if}
 	{/if}
 </div>

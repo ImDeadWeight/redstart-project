@@ -141,6 +141,9 @@ jobs:
       - name: "Disable memory-mapping maps to the flag the binary accepts"
         run: node scripts/test-server-help.mjs
 
+      - name: "Models: architecture support, helper files, load-failure wording, Hub scan"
+        run: node scripts/test-model-compat.mjs
+
       - name: "Chat template override only applied to the model family it fits"
         run: node scripts/test-chat-template-choice.mjs
 

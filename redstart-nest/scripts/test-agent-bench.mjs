@@ -830,6 +830,11 @@ if (bench) {
       [true, 3, 2, 2, 2], 'pass, calls, invalid, retries, errors')
     const first = r.events.find((e) => e.type === 'tool_result')
     assert(/^Error: Failed to parse tool arguments as JSON/.test(first.text), `chat-ui's message, got ${first.text}`)
+    // '{"path": "data.txt"' is an object that never closes: what a reply cut
+    // off at the length limit leaves, so the error says how to get under it.
+    assert(first.text.includes('cut off at the length limit'), `no cut-off hint, got ${first.text}`)
+    const second = r.events.filter((e) => e.type === 'tool_result')[1]
+    assert(!second.text.includes('cut off'), `a complete but wrong call got the hint: ${second.text}`)
   })
 
   await test('a narrated call is recovered by the fallback parser and run', async () => {

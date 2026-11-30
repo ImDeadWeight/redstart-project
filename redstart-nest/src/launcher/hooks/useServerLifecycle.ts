@@ -108,7 +108,7 @@ export function useServerLifecycle(opts: {
     a.events.onServerSuspended(() => setHealth('suspended'))
     a.events.onServerResumed(() => { setHealth('ok'); setImageProgress(null) })
     a.events.onImageProgress((p) => setImageProgress(p.phase === 'done' ? null : p))
-    a.events.onServerStopped(() => {
+    a.events.onServerStopped((info) => {
       setServerState('stopped')
       setHealth(null)
       setTokensPerMin(0)
@@ -119,6 +119,10 @@ export function useServerLifecycle(opts: {
       if (isUserStopRef.current) {
         isUserStopRef.current = false
         showStatus('Server stopped.')
+      } else if (info?.error) {
+        // It stopped by itself: usually a model that failed to load. The
+        // daemon has already put the cause into words; the log has the rest.
+        showStatus(`The model stopped: ${info.error}`, 0)
       }
     })
 

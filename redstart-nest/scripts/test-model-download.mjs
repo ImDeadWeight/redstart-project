@@ -116,7 +116,7 @@ const sha256 = (buf) => createHash('sha256').update(buf).digest('hex')
 
 const {
   isHuggingFaceUrl, isValidRepoId, isValidRevision, parseQuant,
-  buildArtifacts, buildDownloadUrl, baseModelOf, extractDescription,
+  buildArtifacts, buildDownloadUrl, baseModelOf, extractDescription, isMtpHeadFile,
 } = await import('../daemon/hf-catalog.mjs')
 
 const {
@@ -132,7 +132,7 @@ const { nodeFetch } = await import('../daemon/node-fetch-transport.mjs')
 
 const { fetchFollowingRedirects } = await import('../daemon/http-redirects.mjs')
 
-const base = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-model-dl-'))
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-model-dl-')))
 const modelsDir = path.join(base, 'Models')
 fs.mkdirSync(modelsDir, { recursive: true })
 
@@ -794,6 +794,19 @@ await test('non-GGUF siblings are ignored', () => {
     { rfilename: 'm-Q4_K_M.gguf', size: 30, lfs: { sha256: 'c' } },
   ])
   assert(arts.length === 1, `expected only the GGUF, got ${arts.length}`)
+})
+
+await test('an MTP head is never offered as the model', () => {
+  const arts = buildArtifacts([
+    { rfilename: 'mtp-Qwen3.8-Flash-Next-shared-Q4_K_M.gguf', size: 1_900, lfs: { sha256: 'a' } },
+    { rfilename: 'mtp-gemma-4-12b-it-BF16.gguf', size: 860, lfs: { sha256: 'b' } },
+    { rfilename: 'Qwen3.8-Flash-Next-Q4_K_M.gguf', size: 20_000, lfs: { sha256: 'c' } },
+  ])
+  assert(arts.length === 1, `expected only the model, got ${arts.map(a => a.id).join(', ')}`)
+  assert(arts[0].id === 'Qwen3.8-Flash-Next-Q4_K_M.gguf', `wrong artifact: ${arts[0].id}`)
+  assert(isMtpHeadFile('BF16/mtp-m-BF16.gguf'), 'missed an MTP head in a folder')
+  assert(!isMtpHeadFile('Qwen3-30B-A3B-Q4_K_M.gguf'), 'flagged an ordinary model')
+  assert(!isMtpHeadFile('smtpd-7B-Q4_K_M.gguf'), 'flagged a name that merely contains "mtp"')
 })
 
 // ---------------------------------------------------------------------------

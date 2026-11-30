@@ -30,6 +30,23 @@ import { fileURLToPath } from 'url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+/** The per-reply token limit a profile that sets none gets (see buildArgs). */
+export const DEFAULT_MAX_REPLY_TOKENS = 16384
+
+/**
+ * A profile's per-reply limit: unset or invalid is the default, 0 (or less)
+ * is none, anything else is that many tokens.
+ *
+ * @param {unknown} value
+ * @returns {number} 0 for no limit
+ */
+export function replyTokenLimit(value) {
+  if (value === undefined || value === null || value === '') return DEFAULT_MAX_REPLY_TOKENS
+  const n = Number(value)
+  if (!Number.isFinite(n)) return DEFAULT_MAX_REPLY_TOKENS
+  return n <= 0 ? 0 : Math.floor(n)
+}
+
 // KV-cache presets live in kv-cache.mjs, which maps a profile's kvCache preset
 // to the -ctk/-ctv types the binary that will run accepts (upstream llama.cpp
 // or a TurboQuant+ build).
@@ -114,6 +131,15 @@ export function buildArgs(config, raw = false) {
   if (kv?.k && kv?.v && SAFE_CACHE_TYPE.test(kv.k) && SAFE_CACHE_TYPE.test(kv.v)) {
     args.push('-ctk', kv.k, '-ctv', kv.v)
   }
+  // The per-reply token limit (-n): llama-server's default max_tokens for a
+  // request that sends none, which is every chat-ui and task request unless
+  // the person set "Max tokens". Without one, a model stuck inside a tool call
+  // writes until someone notices (2026-11-30: 9 and 29 minutes, 15,000 and
+  // 35,000 tokens). A cut-off call is answered with how to send it in pieces
+  // (CUT_OFF_ARGS_HINT) and the task goes on, so this bounds a reply, never a
+  // task. Unset: the default. 0: no limit, for long single writes.
+  const replyLimit = replyTokenLimit(config.maxReplyTokens)
+  if (replyLimit > 0) args.push('-n', String(replyLimit))
   if (config.additionalArgs?.trim()) {
     args.push(...sanitizeAdditionalArgs(config.additionalArgs.trim().split(/\s+/)))
   }

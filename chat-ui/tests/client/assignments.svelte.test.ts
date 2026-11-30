@@ -98,7 +98,7 @@ describe('My tasks', () => {
 		await expect.element(screen.getByText('Return the forms')).toBeInTheDocument();
 	});
 
-	it('ticking a task sends only its status', async () => {
+	it('completing a task sends only its status', async () => {
 		const sent = record();
 		setOverride('/assignments/count', () => jsonResponse({ open: 1, overdue: 0 }));
 		setOverride('/assignments/created', () => jsonResponse({ items: [] }));
@@ -110,7 +110,8 @@ describe('My tasks', () => {
 			})
 		);
 		const screen = await render(MyAssignmentsPage);
-		await screen.getByRole('checkbox', { name: 'Mark "Book the interpreter" done' }).click();
+		// A Complete button, not a tick box, since 3d58b7e.
+		await screen.getByRole('button', { name: 'Complete "Book the interpreter"' }).click();
 		await expect
 			.poll(() => sent.find((s) => s.method === 'PATCH')?.body)
 			.toEqual({ status: 'done' });
@@ -123,7 +124,7 @@ describe("A project's tasks", () => {
 		setOverride('/assignments?projectId=p1', () => jsonResponse({ items, limits: {} }));
 	}
 
-	it('a viewer gets no New task and no add line, and can tick only what Nest allows', async () => {
+	it('a viewer gets no New task and no add line, and can complete only what Nest allows', async () => {
 		serve([
 			task({ id: 'a', title: 'Mine to finish', projectId: 'p1', can: STATUS_ONLY }),
 			task({ id: 'b', title: "Someone else's", projectId: 'p1', can: NOTHING })
@@ -135,11 +136,13 @@ describe("A project's tasks", () => {
 			.element(screen.getByPlaceholder('Add a task and press Enter'))
 			.not.toBeInTheDocument();
 		await expect
-			.element(screen.getByRole('checkbox', { name: 'Mark "Mine to finish" done' }))
+			.element(screen.getByRole('button', { name: 'Complete "Mine to finish"' }))
 			.toBeEnabled();
+		// Where Nest's `can` gives no status change, there is no Complete button
+		// at all (it was a disabled tick box before 3d58b7e).
 		await expect
-			.element(screen.getByRole('checkbox', { name: 'Mark "Someone else\'s" done' }))
-			.toBeDisabled();
+			.element(screen.getByRole('button', { name: 'Complete "Someone else\'s"' }))
+			.not.toBeInTheDocument();
 	});
 
 	it('an editor adds one from the line, in this project', async () => {
