@@ -82,6 +82,20 @@ export type Viewport = keyof typeof VIEWPORTS;
 
 const enc = encodeURIComponent;
 
+/**
+ * A source file's path for the URL, every dot encoded too (`index%2Ehtml`).
+ * Nest's gateway before 2026-11-30 (abeccfe) took any GET path ending in
+ * `.html`, `.js`, `.css`... for one of the app's static files, before reading
+ * it as an artifact route: it skipped sign-in and sent it to llama-server,
+ * which 404'd ("Could not read index.html (404)"). That test runs on the raw
+ * path, while the artifact route decodes the file name, so an encoded dot
+ * reaches the route on an old Nest and a new one alike. Twig connects to
+ * whichever Nest is on the network, so it cannot assume the new one.
+ */
+export function sourcePathForUrl(path: string): string {
+	return path.split('/').map((s) => enc(s).replace(/\./g, '%2E')).join('/');
+}
+
 export class ArtifactService {
 	static async list(opts: { scope?: 'mine' | 'shared' | 'project'; projectId?: string; query?: string } = {}): Promise<Artifact[]> {
 		const q = new URLSearchParams();
@@ -141,7 +155,7 @@ export class ArtifactService {
 	/** One file's text, for the source view. Served as text/plain, never rendered. */
 	static async source(id: string, path: string, revision?: number | 'draft'): Promise<string> {
 		const q = revision === undefined ? '' : `?revision=${enc(String(revision))}`;
-		const res = await fetch(resolveApiPath(`/artifacts/${enc(id)}/source/${path.split('/').map(enc).join('/')}${q}`), { headers: getAuthHeaders() });
+		const res = await fetch(resolveApiPath(`/artifacts/${enc(id)}/source/${sourcePathForUrl(path)}${q}`), { headers: getAuthHeaders() });
 		if (!res.ok) throw new Error(`Could not read ${path} (${res.status})`);
 		return res.text();
 	}

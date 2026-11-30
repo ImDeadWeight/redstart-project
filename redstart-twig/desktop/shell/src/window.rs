@@ -7,7 +7,8 @@
 //! height and colour agreement between two codebases is gone with it.
 //! macOS: native traffic lights over the page's top bar.
 //!
-//! Containment: navigation off the `twig` origin is denied. A link the page
+//! Containment: navigation off the `twig` origin is denied, except into an
+//! artifact preview (`is_artifact_view`). A link the page
 //! opens in a new window (a chat answer's citation, say) goes to the system
 //! browser if it is http(s) or mailto, and is dropped otherwise. Electron let
 //! those open as new app windows with the preload in them.
@@ -33,6 +34,34 @@ const BACKGROUND: Color = Color(6, 6, 6, 255);
 
 pub fn same_origin(a: &Url, b: &Url) -> bool {
     a.scheme() == b.scheme() && a.host_str() == b.host_str() && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// An artifact preview: Nest's content listener, `/a/<view token>/<file>`,
+/// over http(s) on whichever host and port Nest named. The viewer's iframe
+/// loads one.
+///
+/// It has to pass `on_navigation`: on macOS wry asks the navigation handler
+/// about EVERY frame, iframes included, and gives it only the URL. So the
+/// guard cancelled each preview ("navigation_denied", scheme https), and Twig
+/// showed none, while the same artifact rendered in a browser (found
+/// 2026-11-30). WebView2 on Windows asks about the top frame only.
+///
+/// What letting it through gives such a page: nothing of Twig's. The
+/// capability (capabilities/main.json) has no `remote` entry, so Tauri's IPC
+/// answers only the local `twig` origin; the viewer frames it with `sandbox`
+/// and no allow-top-navigation; Nest serves it under its own sandbox CSP. The
+/// token's shape is the content listener's own route (artifact-content.mjs:
+/// two base64url parts joined by a dot), so no other page on any host passes.
+pub fn is_artifact_view(url: &Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return false;
+    }
+    let mut parts = url.path().splitn(4, '/');
+    let (Some(""), Some("a"), Some(token)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let b64url = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
+    matches!(token.split_once('.'), Some((body, sig)) if b64url(body) && b64url(sig))
 }
 
 /// Which links leave for the system browser.
@@ -72,7 +101,7 @@ pub fn open_or_focus(app: &AppHandle) {
             NewWindowResponse::Deny
         })
         .on_navigation(move |to| {
-            let ok = same_origin(to, &nav_origin);
+            let ok = same_origin(to, &nav_origin) || is_artifact_view(to);
             if !ok {
                 log::event("security", "navigation_denied", json!({ "scheme": to.scheme() }));
             }
@@ -99,6 +128,35 @@ mod tests {
         assert!(same_origin(&o.join("/settings?x=1").unwrap(), &o));
         assert!(!same_origin(&Url::parse("http://192.168.1.20:19080/").unwrap(), &o));
         assert!(!same_origin(&Url::parse("https://example.com/").unwrap(), &o));
+    }
+
+    #[test]
+    fn artifact_previews_are_navigable_and_nothing_else_off_origin_is() {
+        let yes = [
+            "https://admin.63vf62.nest.redstartdevelopment.com:8444/a/eyJhIjoiYiJ9.c2ln/index.html",
+            "http://192.168.1.20:19084/a/eyJh_-0.sig-_9/",
+            "http://192.168.1.20:19084/a/abc.def",
+            "https://art.box.nest.example.com/a/abc.def/js/app.js?x=1",
+        ];
+        for u in yes {
+            assert!(is_artifact_view(&Url::parse(u).unwrap()), "{u}");
+        }
+        let no = [
+            "https://example.com/",
+            "https://example.com/a/",
+            "https://example.com/a/notatoken/index.html",
+            "https://example.com/a/.sig/index.html",
+            "https://example.com/a/abc./index.html",
+            "https://example.com/a/ab%2Fc.def/x",
+            "https://example.com/b/abc.def/index.html",
+            "https://example.com/x/a/abc.def/index.html",
+            "file:///a/abc.def/index.html",
+            "twig://localhost/a/abc.def",
+            "javascript:alert(1)",
+        ];
+        for u in no {
+            assert!(!is_artifact_view(&Url::parse(u).unwrap()), "{u}");
+        }
     }
 
     #[test]

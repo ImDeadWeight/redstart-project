@@ -27,14 +27,23 @@ use tauri::http::{header, Response, StatusCode};
 
 pub const SCHEME: &str = "twig";
 
-/// Electron Twig's CSP, as it was. connect-src stays open to any http/ws
-/// address, because the user can point Twig at any machine on their network
-/// and that address is unknown at build time.
+/// Electron Twig's CSP, plus frame-src. connect-src stays open to any
+/// http/ws address, because the user can point Twig at any machine on their
+/// network and that address is unknown at build time.
+///
+/// frame-src, for the same reason: an artifact's preview is an iframe on
+/// Nest's content origin (http://<nest>:<content port>/a/<token>/..., or its
+/// HTTPS name). Without it, default-src 'self' blocked every preview before
+/// Nest was asked (found 2026-11-30, Twig on a Mac against Nest on a PC). The
+/// frame is still contained by the chat UI's sandbox attribute (no
+/// allow-same-origin, allow-top-navigation or allow-popups) and by Nest's own
+/// CSP on the content, whose frame-ancestors names twig://localhost.
 pub const CSP: &str = "default-src 'self'; \
 script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; \
 style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: blob:; \
 connect-src 'self' http: https: ws: wss: ipc: http://ipc.localhost; \
+frame-src http: https:; \
 font-src 'self' data:; \
 worker-src 'self' blob:";
 
@@ -147,6 +156,15 @@ mod tests {
         fs::write(root.join("_app").join("start.js"), "x").unwrap();
         fs::write(base.join("secret.txt"), "outside").unwrap();
         (base, root)
+    }
+
+    #[test]
+    fn csp_lets_artifact_previews_frame_nest_and_nothing_else_loosens() {
+        // The preview iframe is on Nest's content origin, unknown at build time.
+        assert!(CSP.contains("frame-src http: https:;"));
+        // Scripts still only from Twig itself.
+        assert!(CSP.contains("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';"));
+        assert!(!CSP.contains("frame-src *") && !CSP.contains("frame-ancestors"));
     }
 
     #[test]

@@ -27,6 +27,7 @@
 	import { ROUTES } from '$lib/constants/routes';
 	import { artifactPanelStore } from '$lib/stores/artifact-panel.svelte';
 	import ArtifactShareDialog from './ArtifactShareDialog.svelte';
+	import SyntaxHighlightedCode from '$lib/components/app/content/SyntaxHighlightedCode.svelte';
 
 	interface Props {
 		id: string;
@@ -52,6 +53,8 @@
 	let showSource = $state(false);
 	let sourcePath = $state<string | null>(null);
 	let sourceText = $state('');
+	/** Only a file's own text is coloured; "Loading…" and errors stay plain. */
+	let sourceLoaded = $state(false);
 	let shareOpen = $state(false);
 	let renaming = $state(false);
 	let titleDraft = $state('');
@@ -123,11 +126,20 @@
 		await loadView();
 	}
 
+	/** highlight.js's name for a file, from its extension; 'plaintext' for none. */
+	function sourceLanguage(path: string): string {
+		const ext = /\.([A-Za-z0-9]+)$/.exec(path)?.[1]?.toLowerCase();
+		if (!ext || ext === 'txt') return 'plaintext';
+		return ext;
+	}
+
 	async function openSource(path: string) {
 		sourcePath = path;
 		sourceText = 'Loading…';
+		sourceLoaded = false;
 		try {
 			sourceText = await ArtifactService.source(id, path, viewing ?? undefined);
+			sourceLoaded = true;
 		} catch (e) {
 			sourceText = e instanceof Error ? e.message : 'Could not read it';
 		}
@@ -311,7 +323,13 @@
 					</ul>
 				</div>
 			{/if}
-			{#if showSource && sourcePath}
+			{#if showSource && sourcePath && sourceLoaded}
+				<!-- highlight.js escapes the text it colours, so a file's markup is
+				     shown, never parsed. The language is the file's extension (its
+				     aliases cover html, svg, mjs, md...); unknown ones are guessed. -->
+				<SyntaxHighlightedCode code={sourceText} language={sourceLanguage(sourcePath)}
+					class="min-w-0 flex-1 rounded-none border-0 bg-transparent p-3" maxHeight="none" />
+			{:else if showSource && sourcePath}
 				<pre class="min-w-0 flex-1 overflow-auto p-3 font-mono text-xs whitespace-pre">{sourceText}</pre>
 			{:else}
 				<div class="min-w-0 flex-1 overflow-auto {frameWidth ? 'bg-muted/40 p-4' : ''}">
