@@ -24,7 +24,13 @@ import {
 	createTurnStats,
 	foldTurnTimings
 } from './timings.mjs';
-import { normalizeToolCalls, runToolCalls } from './tool-calls.mjs';
+import {
+	answerRemaining,
+	normalizeToolCalls,
+	runToolCalls,
+	STOPPED_RESULT,
+	STREAM_ERROR_RESULT
+} from './tool-calls.mjs';
 import { createApiToolCalls, parseToolCallsFromTurn } from './tool-call-parser.mjs';
 import { completionNudge, endsInQuestion, openSteps, planTailNote } from './update-plan.mjs';
 
@@ -125,6 +131,31 @@ export async function runAgentLoop(params) {
 		onFlowComplete?.(buildFinalTimings(captured, agenticTimings));
 	};
 
+	/**
+	 * A turn ended by Stop or a stream error. Save what it wrote, INCLUDING
+	 * any tool call still being written: before 2026-11-30 those calls were
+	 * dropped, so a model 15,000 tokens into one artifact_create left nothing
+	 * behind. Each saved call is answered (a call with no result is a
+	 * malformed transcript), and wireSafeToolCalls sends cut-off arguments
+	 * back as "{}", so the half-written content is kept for the person
+	 * without being replayed to the model.
+	 *
+	 * @param {TurnAccumulator} acc
+	 * @param {string} resultText
+	 */
+	const finishInterrupted = async (acc, resultText) => {
+		const calls = acc.toolCalls.length > 0 ? normalizeToolCalls(acc.toolCalls) : [];
+		if (calls.length === 0) return finishFlow(acc.captured, { acc });
+		await onAssistantTurnComplete?.(
+			acc.content,
+			acc.reasoning || undefined,
+			buildFinalTimings(acc.captured, agenticTimings),
+			calls
+		);
+		await answerRemaining(calls, 0, resultText, messages, callbacks.createToolResultMessage);
+		onFlowComplete?.(buildFinalTimings(acc.captured, agenticTimings));
+	};
+
 	/** @type {Timings | undefined} */
 	let capturedTimings;
 	let totalToolCallCount = 0;
@@ -183,10 +214,15 @@ export async function runAgentLoop(params) {
 			// Keep the partial output either way; on an error the host reports
 			// it separately.
 			const aborted = signal?.aborted;
-			await finishFlow(acc.captured, { acc });
+			await finishInterrupted(acc, aborted ? STOPPED_RESULT : STREAM_ERROR_RESULT);
 			if (aborted) return;
 			throw error instanceof Error ? error : new Error('LLM stream error');
 		}
+
+		// A reader may end quietly on abort rather than throw: the same Stop.
+		// Without this, a call still being written was saved with no result
+		// (a malformed transcript) and its arguments counted as an answer.
+		if (signal?.aborted) return finishInterrupted(acc, STOPPED_RESULT);
 
 		foldTurnTimings(acc.timings, agenticTimings, turnStats);
 

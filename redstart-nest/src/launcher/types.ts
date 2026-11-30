@@ -317,6 +317,8 @@ export type LlamaConfig = {
   noMmap?: boolean
   kvCache?: 'off' | 'conservative' | 'balanced' | 'aggressive'
   additionalArgs?: string
+  // Tokens one model reply may run to (llama-server -n). Unset: 16384. 0: no limit.
+  maxReplyTokens?: number
   tools?: ProfileTools
   // NOTE: control-plane exposure deliberately does NOT live here. A profile
   // describes how the MODEL runs; where the admin listener binds is a property

@@ -5,6 +5,8 @@
  * state.
  */
 
+import { CUT_OFF_ARGS_HINT } from '$lib/agent-core';
+
 /**
  * Normalize a JSON-Schema `properties` tree so every property has an explicit
  * `type` (inferred from `default` when missing) and nested objects/arrays are
@@ -77,7 +79,9 @@ export function parseToolArguments(
 
 			return parsed as Record<string, unknown>;
 		} catch (error) {
-			throw new Error(`Failed to parse tool arguments as JSON: ${(error as Error).message}`);
+			// An object that never closes is usually a reply cut off at the length limit.
+			const hint = trimmed.startsWith('{') && error instanceof SyntaxError ? ` ${CUT_OFF_ARGS_HINT}` : '';
+			throw new Error(`Failed to parse tool arguments as JSON: ${(error as Error).message}.${hint}`);
 		}
 	}
 

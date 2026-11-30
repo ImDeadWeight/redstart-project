@@ -20,7 +20,7 @@
 import * as crypto from 'node:crypto'
 import { linkedImagePaths, linkedImageParts } from './linked-images.mjs'
 import { readChatStream } from '../../shared/agent-core/chat-stream.mjs'
-import { wireSafeToolCalls } from '../../shared/agent-core/tool-calls.mjs'
+import { wireSafeToolCalls, CUT_OFF_ARGS_HINT } from '../../shared/agent-core/tool-calls.mjs'
 import { formatMcpToolResult } from '../../shared/agent-core/tool-result.mjs'
 import { currentBranch, branchToWire } from '../../shared/agent-core/stored-messages.mjs'
 import {
@@ -103,7 +103,9 @@ export function parseArgs(text) {
       throw new Error(`Tool arguments must be an object, got ${Array.isArray(parsed) ? 'array' : typeof parsed}`)
     }
   } catch (err) {
-    throw new Error(`Failed to parse tool arguments as JSON: ${err.message}`)
+    // An object that never closes is usually a reply cut off at the length limit.
+    const hint = trimmed.startsWith('{') && err instanceof SyntaxError ? ` ${CUT_OFF_ARGS_HINT}` : ''
+    throw new Error(`Failed to parse tool arguments as JSON: ${err.message}.${hint}`)
   }
   return parsed
 }

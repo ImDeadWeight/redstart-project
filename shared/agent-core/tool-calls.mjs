@@ -44,6 +44,24 @@ import { runAskUser, runUpdatePlan } from './host-tools.mjs';
 /** @typedef {import('./types').ToolCallsOutcome} ToolCallsOutcome */
 
 export const INTERRUPTED_RESULT = 'Tool execution was interrupted by a new user message.';
+
+/**
+ * Added to the hosts' "Failed to parse tool arguments as JSON" error. The
+ * usual cause of arguments that start as an object and never close is the
+ * reply hitting the per-reply token limit mid-call (a model writing a whole
+ * program into one artifact_create), so the error says how to get under the
+ * limit. Found 2026-11-30: Gemma 4 12B spent 9 and then 29 minutes writing
+ * one call, which Stop then discarded.
+ */
+export const CUT_OFF_ARGS_HINT =
+	'If your reply was cut off at the length limit while writing them, send large content in pieces: create the file with a short first version, then add the rest with several smaller edits or writes.';
+
+/** The answer to a call that was still being written when the person pressed Stop. */
+export const STOPPED_RESULT = 'Not run: the person stopped the reply while this call was still being written.';
+
+/** The answer to a call that was still being written when the model's stream failed. */
+export const STREAM_ERROR_RESULT = 'Not run: the reply failed while this call was still being written.';
+
 // Says what a denial means for the rest of the task, not only that it
 // happened. Until 2026-11-12 it was "Tool execution was denied by the user."
 // and in the live test Ornith, denied one of three deletes, skipped the third
@@ -159,7 +177,7 @@ function macrotask() {
  * @param {AgentMessage[]} messages
  * @param {((toolCallId: string, content: string) => Promise<unknown>) | undefined} createToolResultMessage
  */
-async function answerRemaining(calls, from, text, messages, createToolResultMessage) {
+export async function answerRemaining(calls, from, text, messages, createToolResultMessage) {
 	for (let j = from; j < calls.length; j++) {
 		if (createToolResultMessage) await createToolResultMessage(calls[j].id, text);
 		messages.push({ role: 'tool', tool_call_id: calls[j].id, content: text });

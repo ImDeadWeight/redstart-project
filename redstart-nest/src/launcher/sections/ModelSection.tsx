@@ -211,6 +211,11 @@ export function ModelSection({
               <Field label="Batch size" className="w-28">
                 <input type="number" value={config.batchSize} onChange={e => set('batchSize', parseInt(e.target.value) || 0)} className={`${inputCls.sm} font-mono`} />
               </Field>
+              <Field label="Reply limit (tokens)" hint="Longest one reply may run. Blank is 16384; 0 is no limit." className="w-52">
+                <input type="number" value={config.maxReplyTokens ?? ''} placeholder="16384"
+                  onChange={e => { const v = parseInt(e.target.value); set('maxReplyTokens', isNaN(v) ? undefined : Math.max(0, v)) }}
+                  className={`${inputCls.sm} font-mono`} />
+              </Field>
               <Field label="Threads" className="w-24">
                 <input type="number" value={config.threads} onChange={e => set('threads', parseInt(e.target.value) || 0)} className={`${inputCls.sm} font-mono`} />
               </Field>

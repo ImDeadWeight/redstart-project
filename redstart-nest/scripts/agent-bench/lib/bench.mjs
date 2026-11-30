@@ -31,7 +31,7 @@
 import * as crypto from 'node:crypto'
 import { runAgentLoop } from '../../../../shared/agent-core/loop.mjs'
 import { readChatStream } from '../../../../shared/agent-core/chat-stream.mjs'
-import { wireSafeToolCalls, MAX_TOOL_CALLS_PER_REPLY, DENIED_RESULT } from '../../../../shared/agent-core/tool-calls.mjs'
+import { wireSafeToolCalls, MAX_TOOL_CALLS_PER_REPLY, DENIED_RESULT, CUT_OFF_ARGS_HINT } from '../../../../shared/agent-core/tool-calls.mjs'
 import { attachmentNote } from '../../../../shared/agent-core/attachment-note.mjs'
 import { formatAskAnswer } from '../../../../shared/agent-core/ask-user.mjs'
 import { callToolTarget } from '../../../../shared/agent-core/approval.mjs'
@@ -104,7 +104,8 @@ function parseArgs(text) {
       throw new Error(`Tool arguments must be an object, got ${Array.isArray(parsed) ? 'array' : typeof parsed}`)
     }
   } catch (err) {
-    throw new Error(`Failed to parse tool arguments as JSON: ${err.message}`)
+    const hint = trimmed.startsWith('{') && err instanceof SyntaxError ? ` ${CUT_OFF_ARGS_HINT}` : ''
+    throw new Error(`Failed to parse tool arguments as JSON: ${err.message}.${hint}`)
   }
   return parsed
 }
