@@ -40,7 +40,10 @@ env:
   # Mac binary needs nothing outside macOS and bin/. To move the pin: change
   # the tag, re-hash all three assets (sha256sum on the downloaded files, or
   # the digest GitHub publishes on the release page), and re-check
-  # THIRD-PARTY-NOTICES.md — a new CUDA major renames the DLLs.
+  # THIRD-PARTY-NOTICES.md — a new CUDA major renames the DLLs. Then run
+  # `node redstart-nest/scripts/gen-llama-archs.mjs` and commit
+  # daemon/llama-archs.json (the architectures this build knows; CI's
+  # test-model-compat.mjs fails while its tag differs from LLAMA_TAG).
   LLAMA_REPO: ggml-org/llama.cpp
   LLAMA_TAG: b12651
   LLAMA_WIN_ASSET: llama-b12651-bin-win-cuda-12.4-x64.zip

@@ -139,7 +139,8 @@ export function ModelSection({
           rows={usable.map(f => ({
             key: f.path,
             title: f.name,
-            detail: <>{gb(f.size)}{f.visionProjector && <span data-tip={`Loads with ${f.visionProjector}, so it can see images`}> · sees images</span>}</>,
+            detail: <>{gb(f.size)}{f.visionProjector && <span data-tip={`Loads with ${f.visionProjector}, so it can see images`}> · sees images</span>}
+              {f.archWarning && <span className="block text-amber-300">{f.archWarning}</span>}</>,
             active: !!modelPath && samePath(f.path, modelPath),
             onUse: () => applyModelPath(f.path),
             onDelete: () => setConfirmDelete(f),
@@ -152,7 +153,7 @@ export function ModelSection({
               {others.map(f => (
                 <li key={f.name} className="flex items-center gap-3 text-[13px]">
                   <span className={`min-w-0 flex-1 break-all ${f.partial ? 'text-amber-300' : 'text-zinc-400'}`}>
-                    {f.name}{f.partial ? ' — incomplete download' : f.embedding ? ' — used by document and tool search' : f.projector ? ' — vision projector, loaded with its model' : f.mtpHead ? ' — speed-up helper (MTP), not a model on its own' : ' — part of a split model'}
+                    {f.name}{f.partial ? ' — incomplete download' : f.embedding ? ' — used by document and tool search' : f.projector ? ' — vision projector, loaded with its model' : f.mtpHead ? ' — speed-up helper for another model, not a model on its own' : ' — part of a split model'}
                   </span>
                   <span className="text-zinc-500">{gb(f.size)}</span>
                   {f.partial && <button type="button" onClick={() => deleteLocal(f.name)} className={btnCls.subtle}>Delete</button>}

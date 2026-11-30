@@ -309,7 +309,9 @@ export type RedstartAPI = {
     offTokensPerMinute: () => void
     onServerLog: (cb: (line: string) => void) => void
     offServerLog: () => void
-    onServerStopped: (cb: () => void) => void
+    // `error`: why it stopped, when nobody asked it to (a model that failed
+    // to load, in plain words; model-compat.mjs explainLoadFailure).
+    onServerStopped: (cb: (info?: { error?: string }) => void) => void
     offServerStopped: () => void
     // Broadcast to every SSE subscriber on a successful launch, from
     // whichever client launched it — see useServerLifecycle.ts, which is
