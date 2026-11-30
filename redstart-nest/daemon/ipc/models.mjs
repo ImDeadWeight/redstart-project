@@ -21,7 +21,7 @@ import { publish } from '../event-broker.mjs'
 import * as fsp from 'fs/promises'
 import * as path from 'path'
 
-import { searchModels, getModelDetail, getModelDescription, TRUSTED_PUBLISHERS } from '../hf-catalog.mjs'
+import { searchModels, getModelDetail, getModelDescription, TRUSTED_PUBLISHERS, isMtpHeadFile } from '../hf-catalog.mjs'
 import { downloadArtifact, diskSpaceFor, discardPartials, PART_SUFFIX } from '../model-download.mjs'
 import { EMBED_MODEL } from '../embed-model.mjs'
 import { isProjectorFile, readProjectorIndex, forgetProjectorPairing } from '../projector.mjs'
@@ -102,6 +102,8 @@ export async function listLocalModels({ resolveModelsDir, ensureModelsDir }) {
         // A vision projector is not a chat model; a model paired with one
         // launches with --mmproj (projector.mjs).
         projector: isProjectorFile(e.name),
+        // A multi-token-prediction head: llama-server aborts if it is the model.
+        mtpHead: isMtpHeadFile(e.name),
         visionProjector: pairings[e.name] ?? null,
       })
     }

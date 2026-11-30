@@ -99,6 +99,7 @@ export type LocalModelFile = {
   extraShard?: boolean
   /** A vision projector (mmproj) — loaded with its model, not on its own. Absent from an older daemon. */
   projector?: boolean
+  mtpHead?: boolean
   /** The projector this model launches with (--mmproj), or null. Absent from an older daemon. */
   visionProjector?: string | null
 }

@@ -123,6 +123,17 @@ export function parseQuant(rfilename) {
 // ---------------------------------------------------------------------------
 // Shard grouping
 // ---------------------------------------------------------------------------
+// A multi-token-prediction head (`mtp-<model>-<quant>.gguf`) is a speculative
+// decoding helper, not a model: llama-server refuses it on its own ("<arch>
+// requires ctx_other to be set") and aborts. It parses as an ordinary quant and
+// is far smaller than the model it serves, so the smallest-first list put it at
+// the top, labelled as the model. Excluded like a projector.
+export function isMtpHeadFile(name) {
+  if (typeof name !== 'string') return false
+  return /(^|[-_.])mtp([-_.]|$)/i.test(name.split(/[/\\]/).pop() || '')
+}
+
+// ---------------------------------------------------------------------------
 // A split GGUF is ONE artifact. Downloading part 1 of 2 produces a file that
 // llama-server cannot load, so the set is the unit of choice and of transfer —
 // modelling these as independent files is how a browser ships a broken model.
@@ -195,7 +206,7 @@ export async function searchModels({ query = '', publisher = '', limit = 24, sor
     const allGguf = (m.siblings || [])
       .map(s => s?.rfilename)
       .filter(f => typeof f === 'string' && f.toLowerCase().endsWith('.gguf'))
-    const ggufFiles = allGguf.filter(f => !isProjectorFile(f))
+    const ggufFiles = allGguf.filter(f => !isProjectorFile(f) && !isMtpHeadFile(f))
     // Distinct quant labels, so a row can say "Q3_K_XL, Q4_K_M, Q8_0" without
     // the caller re-deriving it.
     const quants = [...new Set(ggufFiles.map(parseQuant).filter(Boolean))]
@@ -473,7 +484,7 @@ export function buildArtifacts(siblings) {
   for (const s of siblings) {
     const rfilename = s?.rfilename
     if (typeof rfilename !== 'string' || !rfilename.toLowerCase().endsWith('.gguf')) continue
-    if (isProjectorFile(rfilename)) continue
+    if (isProjectorFile(rfilename) || isMtpHeadFile(rfilename)) continue
 
     const shard = shardKey(rfilename)
     // Group by the shard base when split, otherwise by the file's own path, so
