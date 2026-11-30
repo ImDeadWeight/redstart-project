@@ -140,7 +140,7 @@ The underlying inference is performed by `llama-server`, part of llama.cpp. Nest
 
 Redstart Twig is the companion chat client. It discovers Nest on the local network and connects without requiring users to enter a hostname or configure an API endpoint.
 
-The Windows desktop version works. The macOS build has not yet been tested on a Mac. The Android build is out of date and currently not working; a phone browser using Nest's built-in chat interface is the working alternative.
+The Windows desktop version works. On a Mac, Twig has been run from source against a Nest on Windows, but its installer and updates have not been tested yet. The Android build is out of date and currently not working; a phone browser using Nest's built-in chat interface is the working alternative.
 
 Since llama-server provides an OpenAI-compatible API, other compatible applications can also connect to Nest without Redstart-specific code.
 
@@ -249,7 +249,7 @@ See [Security → What actually leaves the machine](docs/security.md#what-actual
 **Redstart Twig (desktop)**
 
 - Windows 10/11.
-- macOS on Apple Silicon is experimental and not yet fully tested.
+- macOS on Apple Silicon is experimental and only partly tested.
 
 **Redstart Twig (Android)**
 
@@ -291,15 +291,34 @@ Twig updates itself by downloading new releases in the background and installing
 
 ### macOS (experimental)
 
-Releases also include `.dmg` installers for Apple Silicon. Nest has been run on an Apple Silicon MacBook, but testing is incomplete. Twig has not yet been tested on a Mac. Treat both builds as experimental.
+Releases also include `.dmg` installers for Apple Silicon. Nest has been installed, updated and used on an Apple Silicon MacBook. Twig has only been run from source on a Mac. Treat both builds as experimental.
 
 The applications are not notarized, so macOS may block the first launch. Additional platform-specific behavior and known testing gaps are documented in the [Mac testing notes](#mac-testing-so-far).
 
 #### Mac testing so far
 
-The first hands-on test found several issues involving hardware reporting, model selection, application icons and network discovery. Fixes have been made in code but are waiting for another hands-on Mac test.
+Tested by hand on an Apple Silicon MacBook (M5, macOS 26) on 2026-11-22 and 2026-11-30.
 
-Not yet tested on a Mac: model loading and inference using Metal, image generation, network mode and HTTPS, automatic updates, and Twig.
+**Works on a Mac:**
+
+- Installing Nest from the `.dmg`. macOS blocks the first launch until you choose *Open Anyway* in System Settings → Privacy & Security, as expected for an app that is not notarized.
+- Updating Nest from one release to the next.
+- The app icon, on its own dark plate.
+- Loading and running models on Metal, including Gemma 4 12B and Inkling 2 Mini.
+- Image generation on Metal. The chat model pauses while a picture is made and reloads by itself afterwards.
+- HTTPS with an automatic name, including the admin page at `admin.<name>`.
+- Twig, run from source and connected to a Nest on Windows: chat, and an artifact's code view.
+
+**Fixed, waiting for a re-test:**
+
+- Artifact previews inside the Twig window. macOS blocked them, while the same artifact opened fine in a browser.
+- Hardware figures in the app. The first test showed 0 GB of memory; run on its own, the hardware scan now reports the right figures on an M5.
+- Choosing a model from outside the models folder.
+- Twig finding Nest on the network.
+
+**Not yet tested on a Mac:** Twig's installer and its updates, reaching Nest from other devices on the network (its plain `http://` address and `redstart.local`), *Start at login*, and benchmarks.
+
+Nest sets up firewall rules on Windows only. If the macOS firewall is turned on, macOS asks whether to allow incoming connections the first time Nest listens on the network.
 
 ---
 
@@ -357,7 +376,7 @@ Redstart is still alpha software. Some important limitations are:
 
 - **Twig for Android is out of date and not working.** Use the browser chat interface instead.
 - **Unsigned installers.** Windows installers can trigger SmartScreen warnings. macOS builds are not notarized.
-- **Windows is the only supported server platform.** macOS testing has started, but remains incomplete. Linux deployment artifacts have not been tested on real hardware.
+- **Windows is the only supported server platform.** On a Mac, Nest installs, updates, runs models and makes images, but testing is not complete ([Mac testing so far](#mac-testing-so-far)). Linux deployment artifacts have not been tested on real hardware.
 - **Deployment artifacts are an early draft.** The systemd, Windows service and Caddy deployment configurations have been written and reviewed, but not fully executed in production environments.
 - **HTTPS is optional and relatively new.** Without it, LAN traffic, including passwords, is plain HTTP. HTTPS has not yet been validated across a wide range of home networks.
 - **External MCP servers requiring API keys or OAuth have limitations.** Saved API keys are currently used for Nest's connection test, and OAuth is not supported in the chat integration.

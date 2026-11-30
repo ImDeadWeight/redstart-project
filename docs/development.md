@@ -98,9 +98,11 @@ node ../tooling/stage-node.mjs    # the pinned Node 26 (into the repo root's dep
 npm run dev
 ```
 
-This starts Vite (React launcher UI), the SvelteKit chat-ui dev server, and the Tauri shell in debug (`cargo run` in `shell/`, via `scripts/dev-shell.mjs`), whose window loads Vite. It needs a Rust toolchain (`rustup`, stable). A debug shell runs this checkout's `bin/nestd.mjs`, uses your real `%APPDATA%\redstart` unless `REDSTART_CONFIG_DIR` points elsewhere, and never touches the login item or the updater. (`npm install` in `redstart-nest` does **not** install the chat-ui's dependencies — `npm run dev` launches the chat-ui dev server via `--prefix ../chat-ui`, so its `node_modules` must exist first.)
+This starts Vite (React launcher UI), the SvelteKit chat-ui dev server, and the Tauri shell in debug (`cargo run` in `shell/`, via `scripts/dev-shell.mjs`), whose window loads Vite. It needs a Rust toolchain (`rustup`, stable). A debug shell runs this checkout's `bin/nestd.mjs`, uses your real `%APPDATA%\redstart` (`~/Library/Application Support/redstart` on macOS) unless `REDSTART_CONFIG_DIR` points elsewhere, and never touches the login item or the updater. (`npm install` in `redstart-nest` does **not** install the chat-ui's dependencies — `npm run dev` launches the chat-ui dev server via `--prefix ../chat-ui`, so its `node_modules` must exist first.)
 
 > **Note:** In dev mode the chat-ui runs on its own port (`:5174`). The `--path` flag that serves it through llama-server only applies in production builds.
+
+> **The admin page over the network, in dev:** the admin listener (and so `https://admin.<name>` with HTTPS on) serves the launcher from `redstart-nest/dist`, read once when Nest starts. A fresh checkout has no `dist`, so every path, `/` included, answers `{"error":"Unauthorized"}`. Run `npx vite build` in `redstart-nest`, then restart Nest. Packaged builds include it. Found on a Mac, 2026-11-30.
 
 > **Starting a model in dev:** the launcher UI runs fine without the inference binary, but **Start Server** needs `llama-server.exe`. In dev it's looked up at `redstart-nest/llama-cpp/build/bin/Release/llama-server.exe` (the old `llama-cpp-turboquant/` folder name still works), or point at a custom path in Settings. See [Building the llama-server binary](#building-from-source--llama-server-binary) to produce it.
 

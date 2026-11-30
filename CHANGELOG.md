@@ -20,6 +20,7 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 - **The image Build choice shows only on Windows**, the one platform with a choice. A Mac always gets Metal and Linux Vulkan, and the engine line already says so. It had offered CUDA and Vulkan on a Mac and described Automatic as "CUDA … otherwise Vulkan".
 - **macOS paths through symlinks.** `/var` and `/tmp` are links into `/private` on a Mac. Node's permission model checks the resolved path, so the Python kernel's grants now use canonical paths (it died with `ERR_ACCESS_DENIED` before "ready"), and npm plugin installs use the real prefix for their lockfile. Three suites resolve their temp folders the same way, and `test-command-exec.mjs` allows `__CF_USER_TEXT_ENCODING`, which CoreFoundation sets inside the child.
 - **Mac testing:** on an Apple Silicon MacBook (M5), the `.dmg` installs (Gatekeeper's *Open Anyway* once, as expected), updates from one release to the next, the dark icon plate shows, image generation runs on Metal (the chat model pauses and reloads around it), and HTTPS works, including the admin page on `admin.<name>`.
+- **Docs caught up with the Mac testing.** The README's *Mac testing so far* now lists what works on a Mac, what is fixed and awaiting a re-test, and what is untested. The roadmap, Security's known gaps (macOS builds, updates, the image engine) and Models tested say the same. Development notes that a dev checkout's admin page over the network answers 401 until `redstart-nest/dist` is built.
 
 ## 2026-11-28
 
