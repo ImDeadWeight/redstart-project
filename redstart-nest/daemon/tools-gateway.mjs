@@ -350,6 +350,11 @@ function systemChars(messages) {
 // through to authenticate(). llama-server's API routes never end in a
 // file-extension, so the extension test below can't accidentally expose them.
 function isPublicAsset(urlPath) {
+  // The one API route that carries a file name in its path: an artifact's
+  // source (/artifacts/<id>/source/index.html). Before 2026-11-30 its
+  // extension made it "static", so it skipped sign-in and went to
+  // llama-server, which 404'd every web artifact's code view.
+  if (urlPath.startsWith('/artifacts/')) return false
   return (
     urlPath === '/' ||
     urlPath === '/index.html' ||
