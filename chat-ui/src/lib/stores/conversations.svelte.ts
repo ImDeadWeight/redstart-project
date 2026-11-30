@@ -391,7 +391,11 @@ class ConversationsStore {
 		this.activeConversation = conversation;
 		this.activeMessages = [];
 
-		await goto(RouterService.chat(conversation.id));
+		// Replace, not push, when this chat began on the new-chat page: that page
+		// clears the active chat on mount, so Back onto it emptied the chat the
+		// user had just started. Back now goes to wherever they were before.
+		const fromNewChat = browser && RouterService.isNewChatHash(window.location.hash);
+		await goto(RouterService.chat(conversation.id), { replaceState: fromNewChat });
 
 		return conversation.id;
 	}
