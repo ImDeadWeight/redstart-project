@@ -113,3 +113,6 @@ redstart-twig/desktop/shell/target/
 redstart-twig/desktop/shell/gen/
 redstart-twig/desktop/shell/bundle/
 redstart-twig/desktop/licenses/
+
+# GitHub profile pictures rendered from redstart.svg (local only)
+redstart-nest/assets/avatar/
