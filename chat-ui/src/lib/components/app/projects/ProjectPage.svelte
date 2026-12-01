@@ -26,7 +26,9 @@
 		Pencil,
 		Share2,
 		Eye,
-		AppWindow
+		AppWindow,
+		AlertTriangle,
+		Check
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
@@ -196,6 +198,16 @@
 			await loadMemories();
 		} catch (e) {
 			toast.error(e instanceof Error ? e.message : 'Could not save that memory');
+		}
+	}
+
+	/** An editor vouches for what the assistant saved here (or saved while reading the web). */
+	async function keep(memory: Memory) {
+		try {
+			const kept = await MemoryService.keep(memory.id, id);
+			memories = memories.map((m) => (m.id === memory.id ? kept : m));
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : 'Could not keep it');
 		}
 	}
 
@@ -438,7 +450,28 @@
 				<ul class="space-y-1">
 					{#each memories as memory (memory.id)}
 						<li class="flex items-start gap-2 rounded px-2 py-1 text-sm hover:bg-accent/30">
-							<span class="flex-1">{memory.text}</span>
+							<span class="flex-1">
+								{memory.text}
+								{#if memory.fromWebTurn || memory.unconfirmed}
+									<span
+										class="ml-1 inline-flex items-center gap-1 text-xs text-amber-500"
+										title="Saved by the assistant{memory.fromWebTurn ? ' while reading the web' : ''}, and not confirmed. The assistant is told to check before acting on it, and it is never brought up on its own."
+									>
+										<AlertTriangle class="h-3 w-3" />
+										{memory.fromWebTurn ? 'saved while reading the web' : 'not confirmed'}
+									</span>
+								{/if}
+							</span>
+							{#if canEdit && (memory.fromWebTurn || memory.unconfirmed)}
+								<button
+									class="text-muted-foreground hover:text-foreground"
+									onclick={() => keep(memory)}
+									aria-label="Keep"
+									title="It is right: keep it"
+								>
+									<Check class="h-3.5 w-3.5" />
+								</button>
+							{/if}
 							{#if canEdit}
 								<button
 									class="text-muted-foreground hover:text-foreground"

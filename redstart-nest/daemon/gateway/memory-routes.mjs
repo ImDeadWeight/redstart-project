@@ -21,7 +21,7 @@
 // NARROWED config, which the gateway passes in.
 // =============================================================================
 
-import { listMemories, saveMemory, updateMemory, deleteMemory } from '../memory-storage.mjs'
+import { listMemories, saveMemory, updateMemory, deleteMemory, confirmMemory } from '../memory-storage.mjs'
 import { getProject, canWrite as canWriteProject } from '../projects-storage.mjs'
 import * as reviewStore from '../memory-review-store.mjs'
 import { reviewConversation, applyOp } from '../memory-review.mjs'
@@ -31,7 +31,7 @@ import { logEvent } from '../logger.mjs'
 const SUGGESTION = /^\/memories\/suggestions\/([A-Za-z0-9-]{1,64})(\/accept)?$/
 
 export function isMemoryRoute(urlPath) {
-  return urlPath === '/memories' || /^\/memories\/[A-Za-z0-9-]{1,64}$/.test(urlPath) || SUGGESTION.test(urlPath)
+  return urlPath === '/memories' || /^\/memories\/[A-Za-z0-9-]{1,64}(\/keep)?$/.test(urlPath) || SUGGESTION.test(urlPath)
 }
 
 const NOT_FOUND = { error: { message: 'Not found', type: 'not_found' } }
@@ -85,7 +85,8 @@ async function handleAutomatic(req, res, urlPath, account, config) {
       if (!enabled) { sendJson(res, 403, MEMORY_OFF); return true }
       const suggestion = reviewStore.getSuggestion(account, id)
       if (!suggestion) { sendJson(res, 404, NOT_FOUND); return true }
-      const saved = applyOp(account, suggestion, { conversationId: suggestion.conversationId, via: 'review' })
+      // The user pressed Save on text they read: an update is their edit.
+      const saved = applyOp(account, suggestion, { conversationId: suggestion.conversationId, via: 'review', byUser: true })
       reviewStore.takeSuggestion(account, id)
       if (!saved) {
         // Its project or its target memory is gone, or it is now a duplicate.
@@ -142,7 +143,7 @@ export async function handleMemoryRoute(req, res, urlPath, account, { config } =
     if (/^\/memories\/(settings|suggestions|review)$/.test(urlPath) || SUGGESTION.test(urlPath)) return false
 
     const isCollection = urlPath === '/memories'
-    const m = isCollection ? null : /^\/memories\/([A-Za-z0-9-]{1,64})$/.exec(urlPath)
+    const m = isCollection ? null : /^\/memories\/([A-Za-z0-9-]{1,64})(\/keep)?$/.exec(urlPath)
     if (!isCollection && !m) return false
 
     const scope = scopeOf(req, account)
@@ -165,7 +166,14 @@ export async function handleMemoryRoute(req, res, urlPath, account, { config } =
       // kind and why (Phase 8, D35): the user may save any kind, guidance
       // included (D37: only the assistant is barred from guidance). asOf is
       // never read from the body; the server dates a state memory.
-      const r = saveMemory(account, body?.text, { conversationId, fromWebTurn: false, projectId, kind: body?.kind, why: body?.why })
+      // Undo puts a memory back with the marks it had (chat-ui undoReviewed):
+      // a body may ADD the web mark or the unconfirmed mark, never remove
+      // one, so this cannot raise trust in anything.
+      const r = saveMemory(account, body?.text, {
+        conversationId, projectId, kind: body?.kind, why: body?.why,
+        fromWebTurn: body?.fromWebTurn === true,
+        by: body?.unconfirmed === true ? 'assistant' : 'user',
+      })
       if (!r.ok) {
         sendJson(res, 400, { error: { message: r.error, type: 'invalid_request_error' } })
         return true
@@ -174,6 +182,18 @@ export async function handleMemoryRoute(req, res, urlPath, account, { config } =
       // 200 for a duplicate: nothing was created, and the client shows the
       // same "remembered" toast either way.
       sendJson(res, r.duplicate ? 200 : 201, { ...r.memory, duplicate: r.duplicate === true })
+      return true
+    }
+    if (m && m[2]) {
+      // POST /memories/:id/keep — the user vouches for a memory the assistant
+      // saved, or one saved while reading the web (memory-storage
+      // "Provenance"). Allowed with memory off, like edit and delete: it only
+      // ever makes the store say less about the model's own writing.
+      if (req.method !== 'POST') return false
+      const r = confirmMemory(account, m[1], { projectId })
+      if (!r.ok) { sendJson(res, 404, NOT_FOUND); return true }
+      logEvent('memory', 'kept_by_user', { project: !!projectId })
+      sendJson(res, 200, r.memory)
       return true
     }
     if (m) {
@@ -186,7 +206,9 @@ export async function handleMemoryRoute(req, res, urlPath, account, { config } =
       }
       if (req.method === 'PUT') {
         const body = await readJsonBody(req)
-        const r = updateMemory(account, id, body?.text, { projectId, kind: body?.kind, why: body?.why })
+        // `restore: true` is Undo putting back the text a review replaced: not
+        // the user vouching for it, so the marks stay (only ever keeps them).
+        const r = updateMemory(account, id, body?.text, { projectId, kind: body?.kind, why: body?.why, byUser: body?.restore !== true })
         if (!r.ok) {
           sendJson(res, r.error === 'not found' ? 404 : 400, { error: { message: r.error, type: r.error === 'not found' ? 'not_found' : 'invalid_request_error' } })
           return true

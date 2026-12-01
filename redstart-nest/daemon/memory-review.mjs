@@ -405,8 +405,13 @@ export function filterOps(answer, { userMemories = [], projectMemories = [], pro
   const remembered = new Set([...userMemories, ...projectMemories].map((m) => m.text.toLowerCase()))
   // The user's own words besides their messages, for the context rule: the
   // project's name (they named it: "Garden club website" was refused when
-  // only the assistant had said "club") and the memories already kept.
-  const ownWords = [...(project?.name ? [project.name] : []), ...userMemories.map((m) => m.text), ...projectMemories.map((m) => m.text)]
+  // only the assistant had said "club") and the memories already kept, but
+  // only those the user vouched for. An assistant's unconfirmed save, or one
+  // made while reading the web, may be a page's words; counting them as the
+  // user's would let an injection launder itself through the review
+  // (memory-storage "Provenance").
+  const vouched = (m) => !memory.isMarked(m)
+  const ownWords = [...(project?.name ? [project.name] : []), ...userMemories.filter(vouched).map((m) => m.text), ...projectMemories.filter(vouched).map((m) => m.text)]
   const out = []
   const seen = new Set()
   const scoped = (scope) => (scope === 'project' ? { projectId: project.id } : {})
@@ -691,7 +696,11 @@ export async function reviewConversation({ account, conversationId, config, now 
  *   forget  { op, memory (as it was), scope, projectId? }
  * or null when it no longer applies.
  */
-export function applyOp(account, op, { conversationId = null, via = 'review' } = {}) {
+//
+// `byUser`: the user accepted this op (a suggestion's Save), so an update is
+// their edit and takes marks off. Applied in Automatic mode it is not: the
+// rewritten memory keeps the marks of everything it came from.
+export function applyOp(account, op, { conversationId = null, via = 'review', byUser = false } = {}) {
   let projectId = null
   if (op.scope === 'project') {
     const project = op.projectId ? getProject(account, op.projectId) : null
@@ -710,7 +719,8 @@ export function applyOp(account, op, { conversationId = null, via = 'review' } =
   if (op.op === 'update') {
     const before = memory.getMemory(account, op.targetId, { projectId })
     if (!before) return null
-    const r = memory.updateMemory(account, op.targetId, op.text, { projectId, kind: op.kind, why: op.why ?? undefined })
+    const merged = (op.replaces ?? []).map((id) => memory.getMemory(account, id, { projectId })).filter(Boolean)
+    const r = memory.updateMemory(account, op.targetId, op.text, { projectId, kind: op.kind, why: op.why ?? undefined, byUser, carryMarks: merged })
     if (!r.ok) return null
     // A merge: the others go once the merged text is saved. Each is returned
     // whole, so Undo can put it back.
