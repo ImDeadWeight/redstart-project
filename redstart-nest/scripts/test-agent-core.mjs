@@ -1837,6 +1837,33 @@ await test('run state: a denied call is not a failure, and a denied write is not
   eq(sentTails.length, 0, 'no stagnation note and no working state from denials alone')
 })
 
+await test('run state: an answered ask_user is new evidence (p1-two-unknowns, a run that passed, 2026-12-01)', async () => {
+  // Its shape: empty searches, a question answered, an empty search, a second
+  // question answered, another search. Before the fix, "no progress in 6
+  // rounds" fired on a run that was doing what the task asked.
+  const queries = ['hourly rate', 'rate price fee billing', 'rate', 'billing rate', 'fee']
+  let n = 0
+  const searching = async (acc) => { acc.toolCalls = [call(`s${n}`, 'memory_search', JSON.stringify({ query: queries[n++] }))] }
+  const asking = (id) => async (acc) => { acc.toolCalls = [call(id, 'ask_user', JSON.stringify({ question: 'What rate?' }))] }
+  const recoveries = []
+  const h = harness({
+    maxTurns: 10,
+    turns: [searching, searching, searching, asking('q1'), searching, asking('q2'), searching, async () => {}],
+    execute: async () => ({ text: 'Nothing has been remembered about this user yet.', isError: false }),
+    ask: () => ({ text: '$92.50' }),
+    runState: runStatePort({ onRecovery: (r) => recoveries.push(r.detector) }),
+  })
+  await h.done
+  eq(recoveries, [], 'no firing')
+  // Control: the same number of rounds with no answers does fire.
+  let m = 0
+  const searchingOnly = async (acc) => { acc.toolCalls = [call(`t${m}`, 'memory_search', JSON.stringify({ query: `q${m++}` }))] }
+  const control = []
+  const c = harness({ maxTurns: 10, turns: Array.from({ length: 7 }, () => searchingOnly), execute: async () => ({ text: 'Nothing.', isError: false }), runState: runStatePort({ onRecovery: (r) => control.push(r.detector) }) })
+  await c.done
+  eq(control, ['no-progress'], 'control fires')
+})
+
 console.log('\n-- run state: the streaming detectors --')
 
 const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' })

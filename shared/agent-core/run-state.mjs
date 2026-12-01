@@ -168,6 +168,11 @@ export function createRunState(options) {
 			return owed(monitor.toolArguments(index, chunk, kind));
 		},
 
+		/** The person answered an ask_user question: new evidence. */
+		heard() {
+			monitor.heard();
+		},
+
 		/** The person chose to go on after a level 3 stop. @param {{ evidence: string }} recovery */
 		continued(recovery) {
 			pendingNote = continueAfterStuckNote(recovery.evidence);

@@ -281,6 +281,7 @@ export async function runToolCalls(params) {
 			if (asked.stopped) return stopped();
 			result = asked.result;
 			toolSuccess = asked.success;
+			if (asked.answered) runState?.heard();
 			// The time the person took to answer is not tool time.
 			if (asked.answered) toolStartTime = now();
 		} else if (planning) {

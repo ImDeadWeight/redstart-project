@@ -739,6 +739,18 @@ export function createStagnationMonitor(overrides = {}, options = {}) {
 			return recovery;
 		},
 
+		/**
+		 * The person answered a question the run asked them (ask_user): new
+		 * evidence, as a new read is, and it lifts a level 2 refusal. A host
+		 * answers ask_user itself, so record() never sees it; without this, a
+		 * run that searched, found nothing and then asked was "making no
+		 * progress" (Ornith, p1-two-unknowns, a run that passed, 2026-12-01).
+		 */
+		heard() {
+			progress();
+			blocked = null;
+		},
+
 		/** Every recovery so far, oldest first (the run log, the benchmark record). */
 		get firings() {
 			return [...firings];
