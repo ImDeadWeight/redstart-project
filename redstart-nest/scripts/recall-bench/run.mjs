@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url'
 import { findCaseFiles, loadCase, caseWorld } from './lib/case-file.mjs'
 import { promptMemories, selectionVerdict, useVerdict } from './lib/select.mjs'
 import { composePrompt } from '../../daemon/system-prompt.mjs'
+import { placeRecallNote } from '../../daemon/completion-prompt.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const MODEL_TIMEOUT_MS = 180000
@@ -56,8 +57,8 @@ export function parseArgs(argv) {
 
 /**
  * The chat-completions body for the use layer: the composed system prompt
- * with the selected memories, the chat, and (Phase 2) the recall note right
- * after the latest user message (plan D11), as the gateway will place it.
+ * with the selected memories, the chat, and the recall note at the end of
+ * the latest user message (plan D11), placed by the gateway's own code.
  */
 export function buildAnswerRequest(world, picked, { think = 'off' } = {}) {
   const { prompt } = composePrompt({
@@ -70,10 +71,7 @@ export function buildAnswerRequest(world, picked, { think = 'off' } = {}) {
     toolNames: [],
     now: world.now,
   })
-  const messages = [{ role: 'system', content: prompt }, ...world.messages]
-  if (typeof picked.recallNote === 'string' && picked.recallNote) {
-    messages.push({ role: 'user', content: picked.recallNote })
-  }
+  const messages = placeRecallNote([{ role: 'system', content: prompt }, ...world.messages.map((m) => ({ ...m }))], picked.recallNote)
   const on = think === 'on'
   return {
     messages,

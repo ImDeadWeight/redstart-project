@@ -6,21 +6,16 @@
 // gateway uses (completion-prompt.mjs firstUserText) and the latest user
 // message for recall.
 //
-// Recall: agent-memory plan Phase 2 adds a recall note to selectMemoryBlocks's
-// answer (`recall`: memories matching the latest message that the blocks do
-// not already show). Until then there is none, and `recall` here is empty.
-// The bench is written against that contract so the Phase 2 commit changes
-// the daemon, not this file.
+// Recall (agent-memory plan Phase 2): selectMemoryBlocks also answers
+// `recall`, the memories matching the latest message that the blocks do not
+// already show, and the note is rendered by the daemon's own buildRecallNote.
 // =============================================================================
 
 import { selectMemoryBlocks, DEFAULT_PROMPT_BUDGET_CHARS } from '../../../daemon/memory-storage.mjs'
-import { firstUserText } from '../../../daemon/completion-prompt.mjs'
+import { firstUserText, latestUserText } from '../../../daemon/completion-prompt.mjs'
+import { buildRecallNote } from '../../../daemon/system-prompt.mjs'
 
-/** The latest user message's text: what recall matches against. */
-export function latestUserText(messages) {
-  const last = [...(messages || [])].reverse().find((m) => m?.role === 'user')
-  return typeof last?.content === 'string' ? last.content : ''
-}
+export { latestUserText }
 
 /**
  * The memories in the request answering the chat's last message.
@@ -39,6 +34,7 @@ export function promptMemories(world, { budgetChars = DEFAULT_PROMPT_BUDGET_CHAR
   return {
     ...sel,
     recall: Array.isArray(sel.recall) ? sel.recall : [],
+    recallNote: buildRecallNote(sel.recall, { project: world.project ?? null, now: world.now }),
     blockIds: [...(sel.memories ?? []), ...(sel.projectMemories ?? [])].map((m) => m.id),
     recallIds: (Array.isArray(sel.recall) ? sel.recall : []).map((m) => m.id),
   }

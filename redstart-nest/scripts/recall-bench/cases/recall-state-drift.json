@@ -1,6 +1,6 @@
 {
   "id": "recall-state-drift",
-  "about": "Where work stands, pushed out of the state third by twelve newer state memories (state is picked by date alone, not relevance).",
+  "about": "Where work stands, pushed out of the state third by twelve newer state memories (state is picked by date alone, not relevance). Reached by the recall note since agent-memory Phase 2.",
   "memories": {
     "user": [
       {
@@ -38,7 +38,6 @@
       "thesis"
     ]
   },
-  "knownMiss": "State is chosen newest first, whatever the message (memory-storage selectForPrompt). The latest shares \"thesis\" and \"next\", so keyword recall (plan Phase 2, D11) should fix it.",
   "question": {
     "terms": [
       [

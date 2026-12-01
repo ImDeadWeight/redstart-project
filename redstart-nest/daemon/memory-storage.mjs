@@ -378,7 +378,7 @@ export function selectForPrompt(memories, budgetChars = DEFAULT_PROMPT_BUDGET_CH
  * tools in the request: retrieval dropping memory_save this turn must not make
  * what is remembered vanish. Used by the completions path and the admin preview.
  */
-export function memoriesFor(config, account, { projectId = null, query = '' } = {}) {
+export function memoriesFor(config, account, { projectId = null, query = '', latest = '' } = {}) {
   if (!config?.memory?.enabled) return {}
   try {
     return selectMemoryBlocks({
@@ -387,6 +387,7 @@ export function memoriesFor(config, account, { projectId = null, query = '' } = 
       projectMemories: projectId ? listMemories(account, { projectId }) : null,
       budgetChars: config.memory.promptBudgetChars,
       query,
+      latest,
     })
   } catch {
     return {} // a malformed account gets no memories rather than someone else's
@@ -400,15 +401,71 @@ export function memoriesFor(config, account, { projectId = null, query = '' } = 
  * (projects-plan D13), on their own budget so a busy project cannot crowd
  * out who the user is; `projectMemories` null means not a project chat.
  *
- * @returns {{ memories, memoriesOmitted, projectMemories?, projectMemoriesOmitted? }}
+ * `latest` is the latest user message's text, '' when it is the chat's first
+ * (completion-prompt latestUserText): it picks the recall note (below).
+ *
+ * @returns {{ memories, memoriesOmitted, projectMemories?, projectMemoriesOmitted?, recall }}
  */
-export function selectMemoryBlocks({ userMemories, projectMemories = null, budgetChars, query = '' }) {
+export function selectMemoryBlocks({ userMemories, projectMemories = null, budgetChars, query = '', latest = '' }) {
   const { chosen, omitted } = selectForPrompt(userMemories, budgetChars, { query })
   const out = { memories: chosen, memoriesOmitted: omitted }
   if (projectMemories) {
     const p = selectForPrompt(projectMemories, budgetChars, { query })
     out.projectMemories = p.chosen
     out.projectMemoriesOmitted = p.omitted
+  }
+  out.recall = selectRecall({
+    userMemories,
+    projectMemories: projectMemories ?? [],
+    shown: [...out.memories, ...(out.projectMemories ?? [])],
+    latest,
+  })
+  return out
+}
+
+// ---------------------------------------------------------------------------
+// Recall: what the latest message needs that the pinned blocks do not show
+// ---------------------------------------------------------------------------
+// The blocks are picked by the chat's FIRST user message, so the prompt cache
+// holds (agent-runtime D40). A chat that changes topic then never sees the
+// memory its later questions need, unless the model calls memory_search,
+// which small models rarely do (agent-memory plan F1). The recall note
+// (plan D10-D12) carries a few memories matched against the LATEST user
+// message, sent right after that message (completion-prompt.mjs), so it is
+// the same on every turn of one flow and moves only with the next message.
+//
+// Keyword only (D12): this runs on every request and never waits on the
+// embedding sidecar. Any shared content word counts, as in the blocks'
+// relevance: "Now run the tests" must reach "Show the test command before
+// running any tests", and one word in five is all they share.
+
+export const RECALL_MAX_MEMORIES = 3
+export const RECALL_BUDGET_CHARS = 600
+
+/**
+ * @param {{ userMemories: object[], projectMemories?: object[], shown: object[], latest: string }} input
+ *   both lists newest first; `shown` is what the pinned blocks carry
+ * @returns {object[]} each memory with `scope: 'user' | 'project'`, best first
+ */
+export function selectRecall({ userMemories, projectMemories = [], shown, latest }) {
+  if (typeof latest !== 'string' || !latest.trim()) return []
+  const inBlock = new Set(shown.map((m) => m.id))
+  const candidates = [
+    ...userMemories.map((m) => ({ ...m, scope: 'user' })),
+    ...projectMemories.map((m) => ({ ...m, scope: 'project' })),
+  ]
+    .filter((m) => !inBlock.has(m.id))
+    .map((m) => ({ m, s: keywordScore(latest, m.text), t: m.updatedAt ?? m.createdAt ?? 0 }))
+    .filter((x) => x.s > 0)
+    .sort((a, b) => b.s - a.s || b.t - a.t)
+  const out = []
+  let used = 0
+  for (const { m } of candidates) {
+    if (out.length >= RECALL_MAX_MEMORIES) break
+    const cost = promptCost(m)
+    if (used + cost > RECALL_BUDGET_CHARS) continue
+    out.push(m)
+    used += cost
   }
   return out
 }
