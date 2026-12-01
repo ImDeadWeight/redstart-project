@@ -4,6 +4,7 @@ import { parseToolResultWithImages, ARTIFACT_LINE_REGEX } from '$lib/utils/agent
 import { artifactPanelStore } from '$lib/stores/artifact-panel.svelte';
 import { parseArtifactLines, formatArtifactLine } from '$lib/agent-core';
 import { DEFAULT_MCP_CONFIG } from '$lib/constants/mcp';
+import { clientToolsForServerRun } from '$lib/stores/tools/server-run-tools';
 
 // artifacts plan §9-§10. What reaches the model and the transcript from an
 // artifact, and what the browser trusts from a sandboxed frame.
@@ -102,4 +103,31 @@ describe('the panel', () => {
 it('chat-ui declares artifact_check as a host tool it answers', () => {
 	const names = (DEFAULT_MCP_CONFIG.capabilities.experimental as Record<string, { names: string[] }>)['redstart/hostTools'].names;
 	expect(names).toContain('artifact_check');
+});
+
+describe('a run on the server is offered artifact_check (found 2026-11-30)', () => {
+	const def = (name: string) => ({
+		type: 'function' as const,
+		function: { name, description: `${name} tool`, parameters: { type: 'object', properties: {} } }
+	});
+	const nest = new Set(['artifact_create', 'artifact_check', 'read_document', 'ask_user']);
+	const isNest = (n: string) => nest.has(n);
+
+	// Four real builds on Qwen 3.6 (server-run) never checked a page: the task
+	// runner does not offer artifact_check, and this list dropped it as Nest's.
+	it('artifact_check goes as a client tool; the rest of Nest, ask_user and update_plan do not', () => {
+		const defs = ['artifact_create', 'artifact_check', 'read_document', 'ask_user', 'update_plan', 'fs_read_file'].map(def);
+		expect(clientToolsForServerRun(defs, isNest).map((t) => t.name)).toEqual(['artifact_check', 'fs_read_file']);
+	});
+
+	it('not when Nest does not offer it to this browser (an account without artifacts)', () => {
+		expect(clientToolsForServerRun([def('artifact_check')], () => false)).toEqual([]);
+	});
+
+	it('the definition goes as the model would see it, at most 64 tools', () => {
+		const [t] = clientToolsForServerRun([def('artifact_check')], isNest);
+		expect(t).toEqual({ name: 'artifact_check', description: 'artifact_check tool', inputSchema: { type: 'object', properties: {} } });
+		const many = Array.from({ length: 70 }, (_, i) => def(`client_${i}`));
+		expect(clientToolsForServerRun(many, () => false)).toHaveLength(64);
+	});
 });
