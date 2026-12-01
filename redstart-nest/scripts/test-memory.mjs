@@ -512,6 +512,39 @@ await test('search with cached vectors embeds the query alone; an uncached memor
   eq(hits.map((h) => h.memory.id), ['v1'], 'hits')
 })
 
+console.log('\n-- recall by meaning (agent-memory plan D12, Phase 3.3) --')
+
+await test('recall reaches a memory with no shared word through its cached vector, above the floor only', () => {
+  const pg = { id: 'pg', text: 'Uses Postgres 16 at work', kind: 'fact', createdAt: 1 }
+  const hike = { id: 'hike', text: 'Enjoys hiking in spring', kind: 'fact', createdAt: 2 }
+  const latest = 'How do I back up my database?'
+  const base = { userMemories: [hike, pg], shown: [], latest }
+  eq(store.selectRecall(base).map((m) => m.id), [], 'keyword alone reached something')
+  const q = fakeVector('database')
+  const vectors = new Map([['pg', fakeVector('database postgres')], ['hike', fakeVector('hiking spring')]])
+  eq(store.selectRecall({ ...base, queryVector: q, vectors }).map((m) => m.id), ['pg'], 'by meaning')
+  const weak = new Map([['pg', fakeVector('database postgres work version server')]])
+  assert(store.cosineSimilarity(q, weak.get('pg')) < store.RECALL_COSINE_FLOOR, 'fixture: weak is under the floor')
+  eq(store.selectRecall({ ...base, queryVector: q, vectors: weak }).map((m) => m.id), [], 'under the floor')
+  const marked = { ...pg, unconfirmed: true }
+  eq(store.selectRecall({ ...base, userMemories: [hike, marked], queryVector: q, vectors }).map((m) => m.id), [], 'a marked memory came in by meaning')
+})
+
+await test('the recall query is decided once per message: a vector or null, kept, shared by concurrent asks', async () => {
+  vec._resetVectors()
+  let up = false
+  const asked = []
+  vec.configureVectorFill({ embed: () => (up ? async (t) => { asked.push(t[0]); return t.map(fakeVector) } : null) })
+  eq(await vec.recallQueryVector('first message while down'), null, 'down')
+  up = true
+  eq(await vec.recallQueryVector('first message while down'), null, 'a later sidecar changed a decided message')
+  const [a, b] = await Promise.all([vec.recallQueryVector('back up my database'), vec.recallQueryVector('back up my database')])
+  assert(a && a === b, 'concurrent asks differ')
+  eq(asked, ['back up my database'], 'asked the sidecar')
+  eq(await vec.recallQueryVector('   '), null, 'blank')
+  vec.configureVectorFill({ embed: () => null })
+})
+
 const failed = results.filter((r) => !r.pass)
 console.log(`\n${results.length - failed.length}/${results.length} passed`)
 try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}

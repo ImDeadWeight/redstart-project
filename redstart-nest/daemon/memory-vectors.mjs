@@ -190,9 +190,53 @@ export async function warmAllScopes() {
   return n
 }
 
-/** Tests: forget the cached file and any pending fills. */
+// ---------------------------------------------------------------------------
+// The recall query (agent-memory D12, implementation doc R3)
+// ---------------------------------------------------------------------------
+// The recall note must be the same on every turn of one flow, or the prompt
+// cache breaks at the latest user message on every tool turn (D3). So the
+// latest message's vector is decided ONCE: the first request that needs it
+// asks the sidecar with a short timeout, and the outcome, a vector or null,
+// is kept by the message's text. A sidecar that answers on the second turn
+// cannot change what the first one decided. Concurrent requests share the
+// one ask.
+
+export const RECALL_QUERY_TIMEOUT_MS = 300
+const QUERY_MEMO_MAX = 500
+/** @type {Map<string, Promise<Float32Array | null>>} */
+const queryMemo = new Map()
+
+/**
+ * The latest user message's vector for recall, or null (no sidecar, a slow
+ * one, an empty message). Never throws; at most one short wait per message.
+ *
+ * @param {string} latest
+ * @returns {Promise<Float32Array | null>}
+ */
+export function recallQueryVector(latest) {
+  if (typeof latest !== 'string' || !latest.trim()) return Promise.resolve(null)
+  const h = vectorHash(latest)
+  const known = queryMemo.get(h)
+  if (known) return known
+  const embed = embedder()
+  const p = (async () => {
+    if (!embed) return null
+    try {
+      const r = await embed([latest], { timeoutMs: RECALL_QUERY_TIMEOUT_MS })
+      return Array.isArray(r) && r[0]?.length === EMBED_MODEL.dimensions ? Float32Array.from(r[0]) : null
+    } catch {
+      return null
+    }
+  })()
+  queryMemo.set(h, p)
+  if (queryMemo.size > QUERY_MEMO_MAX) queryMemo.delete(queryMemo.keys().next().value)
+  return p
+}
+
+/** Tests: forget the cached file, pending fills and decided queries. */
 export function _resetVectors() {
   for (const t of timers.values()) clearTimeout(t)
   timers.clear()
+  queryMemo.clear()
   cache = null
 }

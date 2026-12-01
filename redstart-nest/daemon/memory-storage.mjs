@@ -634,16 +634,29 @@ export function memoryBudgetChars(config) {
   return Math.max(floor, Math.min(BUDGET_CAP_CHARS, Math.round(ctx * CHARS_PER_TOKEN * BUDGET_CONTEXT_RATIO)))
 }
 
-export function memoriesFor(config, account, { projectId = null, query = '', latest = '' } = {}) {
+//
+// `queryVector` (the latest message's, memory-vectors recallQueryVector) and
+// `vectorsFor(scopeKey, memories)` (the cache) let recall match by meaning
+// too (D12). Either missing: keyword only, as before.
+export function memoriesFor(config, account, { projectId = null, query = '', latest = '', queryVector = null, vectorsFor = null } = {}) {
   if (!config?.memory?.enabled) return {}
   try {
+    const userMemories = listMemories(account)
+    // projectId is one the caller already verified (getProject).
+    const projectMemories = projectId ? listMemories(account, { projectId }) : null
+    let vectors = null
+    if (queryVector && vectorsFor) {
+      vectors = new Map(vectorsFor(scopeKey(account), userMemories))
+      if (projectMemories) for (const [id, v] of vectorsFor(scopeKey(account, projectId), projectMemories)) vectors.set(id, v)
+    }
     return selectMemoryBlocks({
-      userMemories: listMemories(account),
-      // projectId is one the caller already verified (getProject).
-      projectMemories: projectId ? listMemories(account, { projectId }) : null,
+      userMemories,
+      projectMemories,
       budgetChars: memoryBudgetChars(config),
       query,
       latest,
+      queryVector,
+      vectors,
     })
   } catch {
     return {} // a malformed account gets no memories rather than someone else's
@@ -662,7 +675,7 @@ export function memoriesFor(config, account, { projectId = null, query = '', lat
  *
  * @returns {{ memories, memoriesOmitted, projectMemories?, projectMemoriesOmitted?, recall }}
  */
-export function selectMemoryBlocks({ userMemories, projectMemories = null, budgetChars, query = '', latest = '' }) {
+export function selectMemoryBlocks({ userMemories, projectMemories = null, budgetChars, query = '', latest = '', queryVector = null, vectors = null }) {
   const { chosen, omitted } = selectForPrompt(userMemories, budgetChars, { query })
   const out = { memories: chosen, memoriesOmitted: omitted }
   if (projectMemories) {
@@ -675,6 +688,8 @@ export function selectMemoryBlocks({ userMemories, projectMemories = null, budge
     projectMemories: projectMemories ?? [],
     shown: [...out.memories, ...(out.projectMemories ?? [])],
     latest,
+    queryVector,
+    vectors,
   })
   return out
 }
@@ -690,8 +705,10 @@ export function selectMemoryBlocks({ userMemories, projectMemories = null, budge
 // message, sent right after that message (completion-prompt.mjs), so it is
 // the same on every turn of one flow and moves only with the next message.
 //
-// Keyword only (D12): this runs on every request and never waits on the
-// embedding sidecar. Any shared content word counts, as in the blocks'
+// Keyword always, cached vectors when present (D12): this runs on every
+// request and never waits on the embedding sidecar beyond the one short,
+// remembered ask for the latest message's vector (memory-vectors
+// recallQueryVector). Any shared content word counts, as in the blocks'
 // relevance: "Now run the tests" must reach "Show the test command before
 // running any tests", and one word in five is all they share.
 //
@@ -708,21 +725,36 @@ export function selectMemoryBlocks({ userMemories, projectMemories = null, budge
 
 export const RECALL_MAX_MEMORIES = 3
 export const RECALL_BUDGET_CHARS = 600
+// By meaning (D12, Phase 3.3): a cached vector this close to the latest
+// message's counts as a match with no shared word ("back up my database" and
+// "Uses Postgres 16"). Stricter than memory_search's 0.55: the note is
+// unasked for, and a wrong memory beside the question is noise the model
+// may act on. From the recall bench with bge-small (2026-12-01, --embed):
+// the memories only meaning reaches scored 0.666 (drift-database) and up;
+// the highest unrelated filler 0.601, most 0.42-0.51. The floor sits
+// between, nearer the noise.
+export const RECALL_COSINE_FLOOR = 0.63
 
 /**
- * @param {{ userMemories: object[], projectMemories?: object[], shown: object[], latest: string }} input
+ * @param {{ userMemories: object[], projectMemories?: object[], shown: object[], latest: string, queryVector?: Float32Array | null, vectors?: Map<string, Float32Array> | null }} input
  *   both lists newest first; `shown` is what the pinned blocks carry
  * @returns {object[]} each memory with `scope: 'user' | 'project'`, best first
  */
-export function selectRecall({ userMemories, projectMemories = [], shown, latest }) {
+export function selectRecall({ userMemories, projectMemories = [], shown, latest, queryVector = null, vectors = null }) {
   if (typeof latest !== 'string' || !latest.trim()) return []
   const inBlock = new Set(shown.map((m) => m.id))
+  const semantic = (m) => {
+    const v = queryVector && vectors ? vectors.get(m.id) : null
+    if (!v) return 0
+    const c = cosineSimilarity(queryVector, v)
+    return c >= RECALL_COSINE_FLOOR ? c : 0
+  }
   const candidates = [
     ...userMemories.map((m) => ({ ...m, scope: 'user' })),
     ...projectMemories.map((m) => ({ ...m, scope: 'project' })),
   ]
     .filter((m) => !inBlock.has(m.id) && !isMarked(m))
-    .map((m) => ({ m, s: keywordScore(latest, m.text), t: m.updatedAt ?? m.createdAt ?? 0 }))
+    .map((m) => ({ m, s: Math.max(keywordScore(latest, m.text), semantic(m)), t: m.updatedAt ?? m.createdAt ?? 0 }))
     .filter((x) => x.s > 0)
     .sort((a, b) => b.s - a.s || b.t - a.t)
   const out = []
