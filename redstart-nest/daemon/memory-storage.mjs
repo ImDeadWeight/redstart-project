@@ -24,6 +24,7 @@
 // =============================================================================
 
 import * as crypto from 'crypto'
+import * as fs from 'fs'
 import * as path from 'path'
 import { configDir } from './platform-paths.mjs'
 import { readJsonOr, writeJsonAtomic } from './json-store.mjs'
@@ -33,28 +34,82 @@ export const MAX_MEMORIES_PER_ACCOUNT = 200
 export const ANONYMOUS_KEY = '_local'
 
 function file() { return path.join(configDir(), 'memories.json') }
+
+// ---------------------------------------------------------------------------
+// The file, read once per change (agent-memory plan D19)
+// ---------------------------------------------------------------------------
+// A request reads memories several times (the blocks, the recall note, the
+// tool), and each read used to parse the whole file, every account in it.
+// The parsed file is kept here, checked against the file's mtime, size and
+// inode on every read, so an edit from outside (a test, a restore) is still
+// seen. Records in the cache are frozen: a caller that changes one in place
+// would change what every later reader sees, and in strict mode it throws
+// instead. A write works on a copy and the copy becomes the cache.
+
+let cache = null   // { file, stamp, data }
+
+function stampOf(f) {
+  try {
+    const s = fs.statSync(f)
+    return `${s.mtimeMs}:${s.size}:${s.ino}`
+  } catch {
+    return 'absent'
+  }
+}
+
+function deepFreeze(o) {
+  if (o && typeof o === 'object' && !Object.isFrozen(o)) {
+    Object.freeze(o)
+    for (const v of Object.values(o)) deepFreeze(v)
+  }
+  return o
+}
+
+/** The parsed file, shared and frozen: for reading only. */
+function readShared() {
+  const f = file()
+  const stamp = stampOf(f)
+  if (cache && cache.file === f && cache.stamp === stamp) return cache.data
+  const data = readJsonOr(f, { accounts: {} })
+  if (!data.accounts || typeof data.accounts !== 'object') data.accounts = {}
+  cache = { file: f, stamp, data: deepFreeze(data) }
+  return cache.data
+}
+
+/** A private copy to change and pass to write(). */
+function read() { return structuredClone(readShared()) }
+
+function write(data) {
+  const f = file()
+  writeJsonAtomic(f, data)
+  cache = { file: f, stamp: stampOf(f), data: deepFreeze(data) }
+}
+
 // Before 2026-11-24 a project's memories lived under its owner's key,
 // `<owner>#project:<id>`. Projects are shared now, so they live under the
-// project alone, `#project:<id>`; old keys are renamed the first time the file
-// is read, merging if both somehow exist.
+// project alone, `#project:<id>`. Renamed once at daemon startup, merging if
+// both somehow exist; before D19 this ran inside every read, so a read could
+// write.
 const LEGACY_PROJECT_KEY = /^[^#]+#project:([A-Za-z0-9-]{1,64})$/
 
-function read() {
-  const data = readJsonOr(file(), { accounts: {} })
-  if (!data.accounts || typeof data.accounts !== 'object') data.accounts = {}
-  let moved = false
+/** Rename owner-keyed project memories to the project's key. Returns how many keys moved. */
+export function migrateLegacyMemoryKeys() {
+  const data = read()
+  let moved = 0
   for (const key of Object.keys(data.accounts)) {
     const m = LEGACY_PROJECT_KEY.exec(key)
     if (!m) continue
     const next = `#project:${m[1]}`
     data.accounts[next] = [...(data.accounts[next] || []), ...(data.accounts[key] || [])]
     delete data.accounts[key]
-    moved = true
+    moved++
   }
   if (moved) write(data)
-  return data
+  return moved
 }
-function write(data) { writeJsonAtomic(file(), data) }
+
+/** Tests: drop the cached file. */
+export function _resetMemoryCache() { cache = null }
 
 /** The storage key for an account: its id, or the shared auth-off key. */
 export function memoryKey(account) {
@@ -153,12 +208,12 @@ export function scopeKey(account, projectId = null) {
 
 /** Newest first. Every record carries a kind (old ones read as `fact`). */
 export function listMemories(account, { projectId = null } = {}) {
-  const list = read().accounts[scopeKey(account, projectId)] || []
+  const list = readShared().accounts[scopeKey(account, projectId)] || []
   return [...list].sort((a, b) => b.createdAt - a.createdAt).map(withKind)
 }
 
 export function getMemory(account, id, { projectId = null } = {}) {
-  return withKind((read().accounts[scopeKey(account, projectId)] || []).find((m) => m.id === id) || null)
+  return withKind((readShared().accounts[scopeKey(account, projectId)] || []).find((m) => m.id === id) || null)
 }
 
 /**
@@ -302,10 +357,10 @@ export function deleteMemory(account, id, { projectId = null } = {}) {
 
 /** A deleted project's memories go with it (plan D13). Returns how many. */
 export function deleteProjectMemories(account, projectId) {
-  const data = read()
   const key = scopeKey(account, projectId)
+  if (!(key in readShared().accounts)) return 0
+  const data = read()
   const count = (data.accounts[key] || []).length
-  if (!(key in data.accounts)) return 0
   delete data.accounts[key]
   write(data)
   return count

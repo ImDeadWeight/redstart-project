@@ -47,6 +47,7 @@ import { buildAdminApi } from './admin/api-table.mjs'
 import { setAdminApi } from './admin/api-routes.mjs'
 import { getPrimaryLanIp, startRouteProbe, stopRouteProbe } from './net-interfaces.mjs'
 import { cleanupOldConversations, allConversationIds } from './conversations-storage.mjs'
+import { migrateLegacyMemoryKeys } from './memory-storage.mjs'
 import { resumeTasks, suspendAllTasks } from './task-runner.mjs'
 import { initAssignmentAgent } from './assignment-agent.mjs'
 import { sweepOrphanWorkspaces } from './conversation-workspace.mjs'
@@ -518,6 +519,9 @@ export async function startDaemon(entrypoint = {}) {
   // And an image job (sd-cli) left running the same way, by its own pidfile:
   // it would hold the GPU the next model needs.
   await reapStaleProcess(configDir(), { name: SD_PID_FILE })
+  // Owner-keyed project memories to the project's key (agent-memory plan
+  // D19: once here, so reading memories never writes). Best-effort.
+  try { migrateLegacyMemoryKeys() } catch (err) { console.warn('Memory key migration failed:', err.message) }
   const cleanedConversations = cleanupOldConversations()
   if (cleanedConversations > 0) console.log(`Cleaned ${cleanedConversations} conversations older than 30 days`)
   // Background tasks that had not ended when the daemon last stopped (agent-

@@ -389,6 +389,45 @@ await test('the memory budget scales with the launched context: floor, 2.5%, cap
   assert(at(65536) > 3 * at(4096), `64k carried ${at(65536)} memories, 4k ${at(4096)}`)
 })
 
+console.log('\n-- the store reads the file once per change (agent-memory plan D19) --')
+
+await test('reads share one parsed file until it changes; an outside write is seen', () => {
+  const DORA = { id: 'dora-4', username: 'dora' }
+  const r = store.saveMemory(DORA, 'Keeps bees on the allotment')
+  const a = store.getMemory(DORA, r.memory.id)
+  assert(store.getMemory(DORA, r.memory.id) === a, 'a second read parsed the file again')
+  const data = JSON.parse(fs.readFileSync(memFile(), 'utf8'))
+  data.accounts[DORA.id][0].text = 'Keeps bees and hens on the allotment'
+  fs.writeFileSync(memFile(), JSON.stringify(data))
+  eq(store.getMemory(DORA, r.memory.id).text, 'Keeps bees and hens on the allotment', 'an outside edit was not seen')
+})
+
+await test('a record a reader gets cannot be changed in place', () => {
+  const DORA = { id: 'dora-4', username: 'dora' }
+  const m = store.listMemories(DORA)[0]
+  let threw = false
+  try { m.text = 'changed' } catch { threw = true }
+  assert(threw, 'a shared record was writable')
+  let threwNested = false
+  try { m.source.conversationId = 'x' } catch { threwNested = true }
+  assert(threwNested, 'a shared record\'s source was writable')
+  const u = store.updateMemory(DORA, m.id, 'Keeps three hives on the allotment')
+  assert(u.ok && store.getMemory(DORA, m.id).text === 'Keeps three hives on the allotment', 'a write after a frozen read failed')
+})
+
+await test('reading never writes: an owner-keyed project key waits for the startup migration', () => {
+  const data = JSON.parse(fs.readFileSync(memFile(), 'utf8'))
+  data.accounts['dora-4#project:old-1'] = [{ id: 'm-legacy', text: 'From before projects were shared', createdAt: 1 }]
+  fs.writeFileSync(memFile(), JSON.stringify(data))
+  const before = fs.readFileSync(memFile(), 'utf8')
+  store.listMemories({ id: 'dora-4' }, { projectId: 'old-1' })
+  store.listMemories({ id: 'dora-4' })
+  eq(fs.readFileSync(memFile(), 'utf8'), before, 'a read wrote the file')
+  eq(store.migrateLegacyMemoryKeys(), 1, 'keys moved')
+  assert(store.listMemories({ id: 'dora-4' }, { projectId: 'old-1' }).some((m) => m.id === 'm-legacy'), 'the legacy memory was lost')
+  eq(store.migrateLegacyMemoryKeys(), 0, 'a second run moved something')
+})
+
 const failed = results.filter((r) => !r.pass)
 console.log(`\n${results.length - failed.length}/${results.length} passed`)
 try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
