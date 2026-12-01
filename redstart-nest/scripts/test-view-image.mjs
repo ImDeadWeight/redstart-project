@@ -33,7 +33,7 @@ async function test(name, fn) {
 function assert(cond, msg) { if (!cond) throw new Error(msg) }
 
 const { sniffImageType, imageSize, inspectImageFile } = await import('../daemon/image-info.mjs')
-const { callTool, VIEW_IMAGE_MAX_BYTES } = await import('../daemon/documents-tool.mjs')
+const { callTool, VIEW_IMAGE_MAX_BYTES, _setVisionProbe } = await import('../daemon/documents-tool.mjs')
 const { linkedImagePaths, linkedImageParts, modelHasVision, MAX_IMAGES } = await import('../daemon/linked-images.mjs')
 const { toolsPort } = await import('../daemon/task-ports.mjs')
 const { formatMcpToolResult } = await import('../../shared/agent-core/tool-result.mjs')
@@ -101,6 +101,9 @@ await test('🔍 a .png that is not an image is refused, and so is a non-image e
 // ---------------------------------------------------------------------------
 console.log('\n-- view_image --')
 
+// A vision model unless a test says otherwise; no llama-server runs here.
+_setVisionProbe(async () => true)
+
 await test('🔍 view_image links the file and never puts its bytes in the result', async () => {
   put('photos/bird.png', png(1024, 1024, 500))
   const r = await view('photos/bird.png')
@@ -129,6 +132,21 @@ await test('a chat\'s own image is found by its bare name', async () => {
   assert(decodeURIComponent(link.uri).endsWith(`chats/${conv}/chart.png`), link.uri)
   const other = await view('chart.png', { conversationId: 'conv-999' })
   assert(other.isError, 'another chat\'s workspace was searched')
+})
+
+await test('🔍 with a model that cannot see, the result says the picture is not shown (and the user still gets the link)', async () => {
+  // 2026-11-20: Ornith, no projector, was told "if you cannot see it, say
+  // so" and described three pictures from its own prompts. Now it is told.
+  _setVisionProbe(async () => false)
+  try {
+    const r = await view('photos/bird.png')
+    assert(!r.isError, textOf(r))
+    assert(/cannot read images/.test(textOf(r)) && /NOT shown to you/.test(textOf(r)), textOf(r))
+    assert(!/attached to this result/.test(textOf(r)), 'still claims the picture is attached')
+    assert(r.content.some(c => c.type === 'resource_link'), 'the link was dropped')
+  } finally { _setVisionProbe(async () => true) }
+  const seen = await view('photos/bird.png')
+  assert(/attached to this result/.test(textOf(seen)), textOf(seen))
 })
 
 await test('an image over the limit is still linked, and the model is told it will not see it', async () => {
