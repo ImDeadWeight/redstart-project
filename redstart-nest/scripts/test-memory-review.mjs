@@ -519,6 +519,42 @@ await test('the recall note: after the latest user message, the same on every tu
   assert(!injectSystemContext(asked.map((m) => ({ ...m })), { memory: { enabled: false } }, { account: DAVE }).at(-1).content.includes('Automatic note'), 'memory off still recalled')
 })
 
+await test('usage (D14): a recall counts once per latest message, the pinned block never; nothing is written until the flush', async () => {
+  const { injectSystemContext } = await import('../daemon/tools-gateway.mjs')
+  const { configDir } = await import('../daemon/platform-paths.mjs')
+  memory._resetRecalls()
+  const ERIN = { id: 'erin-5', username: 'erin' }
+  const denver = memory.saveMemory(ERIN, 'Lives in Denver').memory
+  const dog = memory.saveMemory(ERIN, 'Has a dog named Biscuit').memory
+  const cfg = { memory: { enabled: true, promptBudgetChars: 30 } } // the block holds Biscuit only
+  const opening = [{ role: 'user', content: 'A walk for the dog?' }, { role: 'assistant', content: 'Sure.' }]
+  const ask = (q) => injectSystemContext([...opening, { role: 'user', content: q }].map((m) => ({ ...m })), cfg, { account: ERIN })
+  const before = fs.readFileSync(path.join(configDir(), 'memories.json'), 'utf8')
+  for (let turn = 0; turn < 3; turn++) ask('Which city do I live in?') // one flow, three tool turns
+  ask('And do I live near the mountains?')                              // the next message
+  eq(fs.readFileSync(path.join(configDir(), 'memories.json'), 'utf8'), before, 'a request wrote the file')
+  eq(memory.flushRecalls(), 1, 'one memory flushed')
+  const after = memory.getMemory(ERIN, denver.id)
+  eq([after.recallCount, typeof after.lastRecalledAt, after.updatedAt], [2, 'number', denver.updatedAt], 'counted per message; updatedAt untouched')
+  eq(memory.getMemory(ERIN, dog.id).recallCount, undefined, 'the pinned block counted')
+  eq(memory.flushRecalls(), 0, 'flushed twice')
+})
+
+await test('usage (D14): memory_search counts every call, in the scope the hit came from', async () => {
+  memory._resetRecalls()
+  const FRED = { id: 'fred-6', username: 'fred' }
+  const { callTool } = await import('../daemon/memory-tool.mjs')
+  const m = memory.saveMemory(FRED, 'Keeps bees on the roof').memory
+  const projectId = projects.createProject(FRED, { name: 'Apiary' }).project.id
+  const pm = memory.saveMemory(FRED, 'The bees swarm in May', { projectId }).memory
+  for (let i = 0; i < 2; i++) await callTool('memory_search', { query: 'bees' }, CFG, { account: FRED, projectId })
+  await callTool('memory_search', { query: 'nothing matches this' }, CFG, { account: FRED })
+  memory.recordRecall(FRED, [{ id: 'gone', scope: 'user' }])
+  memory.flushRecalls()
+  eq(memory.getMemory(FRED, m.id).recallCount, 2, 'no occasion: each search counts')
+  eq(memory.getMemory(FRED, pm.id, { projectId })?.recallCount, 2, 'the project hit counted in its own scope')
+})
+
 await test('selectRecall: three at most, within 600 chars, best match first then newest, scope kept, nothing the block shows', () => {
   const m = (id, text, t, extra = {}) => ({ id, text, createdAt: t, updatedAt: t, ...extra })
   const user = [m('u1', 'Billing runs on Fridays', 5), m('u2', 'Billing invoices are in euros', 4), m('u3', 'Billing team lead is Priya', 3), m('u4', 'Billing billing database is Postgres', 2)]

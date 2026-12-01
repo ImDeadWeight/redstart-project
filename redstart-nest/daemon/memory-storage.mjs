@@ -378,6 +378,85 @@ export function selectForPrompt(memories, budgetChars = DEFAULT_PROMPT_BUDGET_CH
  * tools in the request: retrieval dropping memory_save this turn must not make
  * what is remembered vanish. Used by the completions path and the admin preview.
  */
+// ---------------------------------------------------------------------------
+// Usage: which memories were recalled (agent-memory plan D14)
+// ---------------------------------------------------------------------------
+// `lastRecalledAt` and `recallCount` on a memory, when the recall note or
+// memory_search returns it: evidence that it mattered to something the user
+// asked. Not when it sits in the pinned block: that is every request and says
+// nothing. Phase 3's ranking and consolidation read them.
+//
+// A request never writes the file: counts wait here and are flushed on an
+// unref'd timer. The recall note is the same on every turn of a flow, so it
+// counts once per (memory, latest message), not once per tool turn. Neither
+// field changes updatedAt, which dates a state memory and orders the blocks.
+
+export const RECALL_FLUSH_MS = 30_000
+const SEEN_MAX = 2000
+/** @type {Map<string, Map<string, { at: number, count: number }>>} scope key → id → pending */
+const pendingRecalls = new Map()
+/** @type {Map<string, true>} occasions already counted, oldest first */
+const seenRecalls = new Map()
+let flushTimer = null
+
+/**
+ * Note that these memories were recalled. `occasion` (the latest user
+ * message, for the note) counts each memory once per occasion; without one
+ * (memory_search) every call counts.
+ *
+ * @param {object | null} account
+ * @param {{ id: string, scope?: 'user' | 'project' }[]} recalled
+ * @param {{ projectId?: string | null, occasion?: string, now?: number }} [opts]
+ */
+export function recordRecall(account, recalled, { projectId = null, occasion, now = Date.now() } = {}) {
+  if (!Array.isArray(recalled) || recalled.length === 0) return
+  for (const m of recalled) {
+    let key
+    try { key = scopeKey(account, m.scope === 'project' ? projectId : null) } catch { continue }
+    if (occasion !== undefined) {
+      const seen = `${key}\u0000${m.id}\u0000${occasion}`
+      if (seenRecalls.has(seen)) continue
+      seenRecalls.set(seen, true)
+      if (seenRecalls.size > SEEN_MAX) seenRecalls.delete(seenRecalls.keys().next().value)
+    }
+    if (!pendingRecalls.has(key)) pendingRecalls.set(key, new Map())
+    const scope = pendingRecalls.get(key)
+    const p = scope.get(m.id) ?? { at: 0, count: 0 }
+    scope.set(m.id, { at: Math.max(p.at, now), count: p.count + 1 })
+  }
+  if (pendingRecalls.size && !flushTimer) {
+    flushTimer = setTimeout(() => { flushTimer = null; try { flushRecalls() } catch { /* next time */ } }, RECALL_FLUSH_MS)
+    flushTimer.unref?.()
+  }
+}
+
+/** Write the pending counts. One read and one write; a memory deleted meanwhile is skipped. */
+export function flushRecalls() {
+  if (flushTimer) { clearTimeout(flushTimer); flushTimer = null }
+  if (pendingRecalls.size === 0) return 0
+  const data = read()
+  let n = 0
+  for (const [key, ids] of pendingRecalls) {
+    for (const m of data.accounts[key] || []) {
+      const p = ids.get(m.id)
+      if (!p) continue
+      m.lastRecalledAt = Math.max(m.lastRecalledAt ?? 0, p.at)
+      m.recallCount = (m.recallCount ?? 0) + p.count
+      n++
+    }
+  }
+  pendingRecalls.clear()
+  if (n) write(data)
+  return n
+}
+
+/** Tests: forget pending counts and occasions. */
+export function _resetRecalls() {
+  if (flushTimer) { clearTimeout(flushTimer); flushTimer = null }
+  pendingRecalls.clear()
+  seenRecalls.clear()
+}
+
 // The budget scales with the context (agent-memory plan D13, U3). A fixed
 // 1200 chars is ~300 tokens whatever the model was launched with: guidance
 // got a third of it, three or four items with their why, on a 64k context

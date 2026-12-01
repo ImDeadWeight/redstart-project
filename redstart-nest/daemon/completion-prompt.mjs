@@ -16,7 +16,7 @@
 
 import { getExternalServers } from './tools-storage.mjs'
 import { CLIENT_APP_TOOL_NAMES } from './tools-definitions.mjs'
-import { memoriesFor } from './memory-storage.mjs'
+import { memoriesFor, recordRecall } from './memory-storage.mjs'
 import { composePrompt, buildRecallNote } from './system-prompt.mjs'
 import { isLoopNote } from '../../shared/agent-core/loop-note.mjs'
 import { getPromptBlocks } from './prompt-storage.mjs'
@@ -152,12 +152,15 @@ export function toolNamesIn(parsed) {
 // own, because two user messages in a row break chat templates that insist
 // on alternating roles. Nothing is stored: the client's copy is untouched.
 export function injectSystemContext(messages, config, facts) {
+  const latest = latestUserText(messages)
   const mem = memoriesFor(config, facts.account, {
     // facts.project is already resolved against the caller (resolveProject).
     projectId: facts.project?.id ?? null,
     query: firstUserText(messages),
-    latest: latestUserText(messages),
+    latest,
   })
+  // Usage (plan D14): once per memory and latest message, flushed later.
+  recordRecall(facts.account ?? null, mem.recall, { projectId: facts.project?.id ?? null, occasion: latest })
   placeRecallNote(messages, buildRecallNote(mem.recall, { project: facts.project ?? null, now: facts.now }))
   const { recall: _recall, ...blocks } = mem
   const context = buildSystemContext(config, facts, blocks)

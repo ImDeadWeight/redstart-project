@@ -232,11 +232,13 @@ export async function callTool(name, args, cfg, ctx) {
     const everything = () => scopes.flatMap((projectId) => memory.listMemories(account, { projectId }).map((m) => ({ m, projectId })))
 
     if (name === 'memory_search') {
-      const all = everything().map(({ m }) => m)
+      const all = everything().map(({ m, projectId }) => ({ ...m, scope: projectId ? 'project' : 'user' }))
       if (!all.length) return ok('Nothing has been remembered about this user yet.')
       const useEmbeddings = embedServerStatus().state === 'running'
       const hits = await memory.searchMemories(all, String(args?.query ?? ''), { embed: useEmbeddings ? embedTexts : undefined })
       if (!hits.length) return ok(`No memory matches "${args?.query ?? ''}". ${all.length} memories exist; try other words.`)
+      // Usage (agent-memory plan D14): every search that returns it counts.
+      memory.recordRecall(account, hits.map(({ memory: m }) => m), { projectId: project?.id ?? null })
       return ok(hits.map(({ memory: m }) => `- (${m.id}) ${m.text}`).join('\n'))
     }
 
