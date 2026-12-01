@@ -235,6 +235,14 @@ export function computeMetrics(events, verdict, task = {}) {
   let firstDiscoverCall = null
   /** the previous assistant turn's whole prompt (cache_n + prompt_n) */
   let lastPromptTotal = null
+  // Repeats (agent-memory plan 0.2): a non-host call identical to an earlier
+  // one in the run (same tool, same arguments), and of those, the ones whose
+  // first copy came before a compaction and the repeat after it.
+  const compactions = events.filter((e) => e.type === 'compacted').map((e) => new Set(e.callsBefore ?? []))
+  /** @type {Map<string, string>} call key → the first such call's id */
+  const firstCallByKey = new Map()
+  let repeatCalls = 0
+  let repeatsAfterCompaction = 0
 
   for (const e of events) {
     if (e.type === 'turn') {
@@ -285,6 +293,15 @@ export function computeMetrics(events, verdict, task = {}) {
         if (e.innerArgsProblem) callToolBadArgs++
         used = callToolTarget(e.arguments)
         via = 'call_tool'
+      }
+      if (!HOST_TOOLS.has(e.name) && !e.denied) {
+        const key = callKey(e.name, e.arguments)
+        const first = firstCallByKey.get(key)
+        if (first === undefined) firstCallByKey.set(key, e.id)
+        else {
+          repeatCalls++
+          if (compactions.some((before) => before.has(first) && !before.has(e.id))) repeatsAfterCompaction++
+        }
       }
       if (!e.denied && used && expectTools?.includes(used) && !firstExpectedCall) firstExpectedCall = { name: used, turn: currentTurn, via }
       // Not yet in the set sent so far is checked below, against turn 1.
@@ -357,7 +374,31 @@ export function computeMetrics(events, verdict, task = {}) {
     fsFirst: hasWorkspaceFixture && firstTool !== null ? FILE_SYSTEM_TOOLS.has(firstTool) : null,
     // The trained habits the run fell back on (misuse.mjs, 2026-11-18).
     misuse: misuseOf(events),
+    repeatCalls,
+    // null when nothing compacted (the hosted bench never does): not judged.
+    compactions: compactions.length,
+    repeatsAfterCompaction: compactions.length ? repeatsAfterCompaction : null,
   }
+}
+
+/**
+ * One call's identity for repeat counting: the tool and its arguments with
+ * keys sorted, so {"a":1,"b":2} and {"b":2,"a":1} are the same call.
+ * Unparsable arguments compare as written.
+ */
+export function callKey(name, argumentsText) {
+  const sorted = (v) => Array.isArray(v)
+    ? v.map(sorted)
+    : v && typeof v === 'object'
+      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])]))
+      : v
+  let args
+  try {
+    args = JSON.stringify(sorted(typeof argumentsText === 'string' ? JSON.parse(argumentsText) : (argumentsText ?? {})))
+  } catch {
+    args = String(argumentsText)
+  }
+  return `${name}\u0000${args}`
 }
 
 const CONFIG_SEPARATOR = ' | '
@@ -410,6 +451,11 @@ export function summarize(runs) {
     textAsks: all.reduce((a, m) => a + (m.textAsks ?? 0), 0),
     runsThatAskedInText: all.filter((m) => (m.textAsks ?? 0) > 0).length,
     plansLeftOpen: all.filter((m) => m.planLeftOpen === true).length,
+    // `?? 0` / null: runs saved before agent-memory 0.2 have none of these.
+    repeatCallsPerTask: mean(all.map((m) => m.repeatCalls ?? 0)),
+    compactions: all.reduce((a, m) => a + (m.compactions ?? 0), 0),
+    runsCompacted: all.filter((m) => (m.compactions ?? 0) > 0).length,
+    repeatsAfterCompaction: all.some((m) => m.repeatsAfterCompaction != null) ? all.reduce((a, m) => a + (m.repeatsAfterCompaction ?? 0), 0) : null,
     misuse: misuseSummary(all),
     ...retrievalSummary(all),
     tasks,

@@ -137,9 +137,18 @@ export async function runViaRuntime({ nest, task, opts, log, conversationId, too
     setTimeout(() => hardStop.abort(), CANCEL_GRACE_MS).unref?.()
   }, task.limits.maxSeconds * 1000)
 
+  // The calls made so far, in order, so a compaction can say which came
+  // before it (agent-memory plan 0.2: a call repeated after the context was
+  // compacted is the forgetting working state is meant to stop). The run
+  // log's tool_call events are rebuilt from the conversation at the end, so
+  // their order against the live compacted event is otherwise lost.
+  const callsSoFar = []
+
   async function onEvent(taskId, e) {
     if (e.type === 'turn') log({ type: 'turn', turn: ++turns })
     else if (e.type === 'plan_nudge') log({ type: 'plan_nudge' })
+    else if (e.type === 'tool_call' && e.callId) callsSoFar.push(e.callId)
+    else if (e.type === 'compacted') log({ type: 'compacted', folded: e.folded, summarized: !!e.summarized, callsBefore: [...callsSoFar] })
     else if (e.type === 'tool_result' && e.callId) errorsByCall.set(e.callId, !!e.isError)
     else if (e.type === 'status') {
       const w = e.waiting

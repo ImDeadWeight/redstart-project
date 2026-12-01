@@ -1191,6 +1191,50 @@ await test('a question is answered from the task file, an approval decided by it
   assert(m.turns === 3 && m.toolCalls === 2, `metrics read the rebuilt log: ${JSON.stringify(m)}`)
 })
 
+// agent-memory plan 0.2: the compactions a run went through, each with the
+// calls made before it, so the metrics can tell a call repeated because its
+// result was folded away from one repeated anyway.
+await test('a compaction mid-run is logged with the calls before it; a call repeated after it counts as forgotten', async () => {
+  ledger._reset()
+  const w = fakeWorld([
+    call('r1', 'read_document', { name: 'a' }),
+    call('r2', 'read_document', { name: 'a' }),
+    say('done'),
+  ], {
+    effectiveConfigFor: async () => ({ ctxSize: 4096 }),
+    tokenize: async (_port, content) => content.length,
+    callToolAs: async (_account, name) => ({ content: [{ type: 'text', text: `${name} ran ${'y'.repeat(1500)}` }] }),
+    fetchCompletion: async (_port, body) => {
+      if (body.stream === false) return new Response(JSON.stringify({ choices: [{ message: { content: 'Earlier turns summarized.' } }] }))
+      w.bodies.push(body)
+      const step = [call('r1', 'read_document', { name: 'a' }), call('r2', 'read_document', { name: 'a' }), say('done')][w.turn++]
+      return sse(step ?? say('(script ran out)'))
+    },
+  })
+  const { nest, close } = await benchServer()
+  const events = []
+  try {
+    const conversationId = newConversation()
+    // A long history, so the task has turns to fold.
+    let parent = convs.appendMessage(SCOPE, conversationId, { id: `${conversationId}-root`, parent: null, type: 'root', role: 'system', content: '' }).id
+    for (let i = 0; i < 8; i++) {
+      parent = convs.appendMessage(SCOPE, conversationId, { id: `${conversationId}-h${i}`, parent, type: 'text', role: i % 2 ? 'assistant' : 'user', content: `turn ${i} ${'x'.repeat(400)}` }).id
+    }
+    await runViaRuntime({ nest, task: benchTask(), opts: { maxTokens: 512 }, log: (e) => events.push({ t: Date.now(), ...e }), conversationId, toolsByName: BENCH_TOOLS })
+  } finally {
+    close()
+  }
+  const compacted = named(events, 'compacted')
+  assert(compacted.length >= 1 && compacted.every((e) => Array.isArray(e.callsBefore)), `compactions: ${JSON.stringify(compacted)}`)
+  const m = computeMetrics(events, { pass: true })
+  eq(m.repeatCalls, 1, 'the second read repeats the first')
+  const afterFirstRead = compacted.some((e) => e.callsBefore.includes('r1') && !e.callsBefore.includes('r2'))
+  // The 1,500-character first result pushes the history over budget, so a compaction falls between the reads.
+  assert(afterFirstRead, `no compaction between the reads: ${JSON.stringify(compacted.map((e) => e.callsBefore))}`)
+  eq(m.repeatsAfterCompaction, 1, 'the second read counts as forgotten')
+  return `${compacted.length} compaction(s)`
+})
+
 await test('a policy that refuses: the approval is denied, the call is logged as a refused error, nothing ran', async () => {
   ledger._reset()
   const w = fakeWorld([call('d2', 'delete_file', { path: 'x' }), say('I could not delete it.')])
