@@ -1699,6 +1699,20 @@ await test('call kinds: each class becomes the kind run state counts, with what 
   eq(kindOf('write_file', 'not json').writes, [], 'unreadable arguments: a write with no target')
 })
 
+await test("call kinds: Twig's fs_* tools, classed by Nest's own table", async () => {
+  const { classifyTool, CLIENT_APPS } = await import('../daemon/tools-definitions.mjs')
+  const twig = (name, args) => classifyToolCall(call('k', name, JSON.stringify(args)), classifyTool)
+  const kinds = Object.fromEntries(CLIENT_APPS.find((a) => a.id === 'twig').toolNames.map((n) => [n, twig(n, { path: 'notes/a.md', pattern: 'a' }).kind]))
+  eq(kinds, {
+    fs_read_file: 'read', fs_write_file: 'write', fs_edit_file: 'write', fs_list_directory: 'search',
+    fs_search_files: 'search', fs_get_file_info: 'read', fs_create_directory: 'write', fs_delete_file: 'write',
+  }, 'every Twig tool')
+  eq(twig('fs_write_file', { path: 'a.md', content: 'v2' }).writes, [{ path: 'a.md', after: 'v2' }], 'a full write')
+  eq(twig('fs_create_directory', { path: 'out' }).writes[0].isNew, true, 'a new folder')
+  eq(twig('fs_delete_file', { path: 'a.md' }).writes[0].isDeleted, true, 'a delete')
+  eq(twig('fs_read_file', { path: 'a.md' }).reads, ['a.md'], 'a read')
+})
+
 console.log('\n-- run state in the loop (run-state.mjs) --')
 
 const fails = (text) => async () => ({ text, isError: true })
