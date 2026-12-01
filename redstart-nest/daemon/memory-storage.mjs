@@ -381,18 +381,34 @@ export function selectForPrompt(memories, budgetChars = DEFAULT_PROMPT_BUDGET_CH
 export function memoriesFor(config, account, { projectId = null, query = '' } = {}) {
   if (!config?.memory?.enabled) return {}
   try {
-    const { chosen, omitted } = selectForPrompt(listMemories(account), config.memory.promptBudgetChars, { query })
-    const out = { memories: chosen, memoriesOmitted: omitted }
-    // A project chat also carries the project's own memories (plan D13), on
-    // their own budget so a busy project cannot crowd out who the user is.
-    // projectId is one the caller already verified (getProject).
-    if (projectId) {
-      const p = selectForPrompt(listMemories(account, { projectId }), config.memory.promptBudgetChars, { query })
-      out.projectMemories = p.chosen
-      out.projectMemoriesOmitted = p.omitted
-    }
-    return out
+    return selectMemoryBlocks({
+      userMemories: listMemories(account),
+      // projectId is one the caller already verified (getProject).
+      projectMemories: projectId ? listMemories(account, { projectId }) : null,
+      budgetChars: config.memory.promptBudgetChars,
+      query,
+    })
   } catch {
     return {} // a malformed account gets no memories rather than someone else's
   }
+}
+
+/**
+ * memoriesFor's selection over lists already read (newest first), with no
+ * I/O, so the recall bench (scripts/recall-bench) runs exactly the code a
+ * request does. A project chat also carries the project's own memories
+ * (projects-plan D13), on their own budget so a busy project cannot crowd
+ * out who the user is; `projectMemories` null means not a project chat.
+ *
+ * @returns {{ memories, memoriesOmitted, projectMemories?, projectMemoriesOmitted? }}
+ */
+export function selectMemoryBlocks({ userMemories, projectMemories = null, budgetChars, query = '' }) {
+  const { chosen, omitted } = selectForPrompt(userMemories, budgetChars, { query })
+  const out = { memories: chosen, memoriesOmitted: omitted }
+  if (projectMemories) {
+    const p = selectForPrompt(projectMemories, budgetChars, { query })
+    out.projectMemories = p.chosen
+    out.projectMemoriesOmitted = p.omitted
+  }
+  return out
 }

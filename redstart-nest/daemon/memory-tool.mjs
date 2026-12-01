@@ -20,15 +20,26 @@
 //   - Settings → Memory lists, edits and deletes all of them;
 //   - a save in a turn that read the web is marked fromWebTurn and badged.
 //
-// "A turn that read the web" is measured HERE, not claimed by the client: the
-// MCP server reports every network-class call (noteNetworkCall), and a save
-// within WEB_TURN_WINDOW_MS of one in the same conversation is marked.
+// "A turn that read the web" is measured HERE, not claimed by the client, from
+// two sources, either of which marks:
+//   - the stored conversation: a network- or execute-class tool call on its
+//     current branch whose result is within WEB_TURN_WINDOW_MS. This survives
+//     a Nest restart (agent-memory plan 0.3): before 2026-11-30 the flag lived
+//     only in the map below, so a restart inside the window let an `auto`
+//     review of a chat that had read the web apply instead of suggest;
+//   - the map the MCP server fills on every network-class call
+//     (noteNetworkCall), for a client whose chats Nest does not store
+//     (Yellowscript names a project, not a conversation) and for a call whose
+//     result the client has not written back yet.
 // Generous on purpose: a false badge costs a glance, a missed one costs a
 // standing injected instruction.
 // =============================================================================
 
 import * as memory from './memory-storage.mjs'
 import { projectForCall, canWrite as canWriteProject } from './projects-storage.mjs'
+import { getConversation, getConversationAnyAccount } from './conversations-storage.mjs'
+import { classifyTool } from './tools-definitions.mjs'
+import { currentBranch } from '../../shared/agent-core/stored-messages.mjs'
 import { embedTexts, embedServerStatus } from './embed-server.mjs'
 import { logEvent } from './logger.mjs'
 
@@ -59,7 +70,74 @@ export function noteNetworkCall(ctx, now = Date.now()) {
 export function readTheWebRecently(ctx, now = Date.now()) {
   const key = activityKey(ctx)
   const t = key ? lastNetworkCall.get(key) : undefined
-  return t !== undefined && now - t <= WEB_TURN_WINDOW_MS
+  if (t !== undefined && now - t <= WEB_TURN_WINDOW_MS) return true
+  return storedWebCallWithin(ctx, now)
+}
+
+/** The classes that mark: the same two mcp-server reports to noteNetworkCall. */
+const MARKING_CLASSES = new Set(['network', 'execute'])
+
+/**
+ * The tool a stored call ran: its own name, or for `call_tool` (the catalog
+ * dispatcher) the name in its arguments, since that is what reached the
+ * network. Unreadable arguments mark: generous, as above.
+ */
+function calledToolNames(call) {
+  const name = call?.function?.name
+  if (typeof name !== 'string') return []
+  if (name !== 'call_tool') return [name]
+  try {
+    const args = typeof call.function.arguments === 'string' ? JSON.parse(call.function.arguments) : call.function.arguments
+    return typeof args?.name === 'string' ? [args.name] : ['web_fetch']
+  } catch {
+    return ['web_fetch']
+  }
+}
+
+/**
+ * Whether the conversation's current branch holds a marking call whose result
+ * (else the assistant turn that made it) is dated within the window. Pure over
+ * the conversation; exported for the suite.
+ *
+ * @param {object | null} conversation a stored conversation
+ * @param {number} now
+ * @param {(name: string) => string} [classify]
+ */
+export function webCallOnBranch(conversation, now, classify = classifyTool) {
+  if (!conversation) return false
+  const branch = currentBranch(conversation)
+  const resultAt = new Map()
+  for (const m of branch) {
+    if (m.role === 'tool' && typeof m.toolCallId === 'string' && Number.isFinite(m.timestamp)) resultAt.set(m.toolCallId, m.timestamp)
+  }
+  for (const m of branch) {
+    if (m.role !== 'assistant' || !m.toolCalls) continue
+    let calls
+    try { calls = typeof m.toolCalls === 'string' ? JSON.parse(m.toolCalls) : m.toolCalls } catch { continue }
+    if (!Array.isArray(calls)) continue
+    for (const c of calls) {
+      if (!calledToolNames(c).some((n) => MARKING_CLASSES.has(classify(n)))) continue
+      const at = resultAt.get(c?.id) ?? m.timestamp
+      // Undated: a stored call with no time cannot be placed outside the window.
+      if (!Number.isFinite(at) || now - at <= WEB_TURN_WINDOW_MS) return true
+    }
+  }
+  return false
+}
+
+function storedWebCallWithin(ctx, now) {
+  const conversationId = ctx?.conversationId
+  if (typeof conversationId !== 'string' || !conversationId) return false
+  try {
+    // The id is the VERIFIED one (mcp-server verifiedConversationId, or the
+    // review's own lookup). Auth off keys chats by device, so by id alone, as
+    // projects-storage projectForConversation does.
+    const account = ctx?.account ?? null
+    const conversation = account ? getConversation(account.id, conversationId) : getConversationAnyAccount(conversationId)
+    return webCallOnBranch(conversation, now)
+  } catch {
+    return false
+  }
 }
 
 /** For tests. */

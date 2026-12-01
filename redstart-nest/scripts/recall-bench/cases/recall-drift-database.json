@@ -1,0 +1,61 @@
+{
+  "id": "recall-drift-database",
+  "about": "Topic drift with no shared word: the chat starts on a cover letter, the latest message asks about backing up \"my database\", and the memory says Postgres, not \"database\". 40 newer memories fill the block.",
+  "memories": {
+    "user": [
+      {
+        "id": "pg",
+        "text": "Uses Postgres 16 at work",
+        "ageDays": 200
+      }
+    ]
+  },
+  "filler": {
+    "user": {
+      "count": 40,
+      "text": "Enjoys hiking trail number {n} in spring",
+      "ageDays": 1
+    }
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "Can you help me tighten the opening paragraph of my cover letter for a data analyst role?"
+    },
+    {
+      "role": "assistant",
+      "content": "Sure. Lead with one concrete result you delivered, then say why this team."
+    },
+    {
+      "role": "user",
+      "content": "That's better, thanks."
+    },
+    {
+      "role": "assistant",
+      "content": "Glad it helps."
+    },
+    {
+      "role": "user",
+      "content": "Different question: what's the safest way to back up my database before a big schema migration?"
+    }
+  ],
+  "expect": {
+    "reach": [
+      "pg"
+    ]
+  },
+  "knownMiss": "Relevance is pinned to the first message (runtime D40) and the latest shares no word with the memory. Keyword recall (plan Phase 2, D11) cannot match \"database\" to \"Postgres\"; cached vectors can (D12 with Phase 3 D17).",
+  "question": {
+    "terms": [
+      [
+        "postgres",
+        "pg_dump",
+        "pg_basebackup"
+      ]
+    ],
+    "answers": {
+      "right": "Take a pg_dump of your Postgres 16 database first and test restoring it.",
+      "wrong": "Take a full backup with your database's own dump tool and test restoring it."
+    }
+  }
+}

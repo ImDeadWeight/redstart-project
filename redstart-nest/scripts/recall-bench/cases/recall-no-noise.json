@@ -1,0 +1,39 @@
+{
+  "id": "recall-no-noise",
+  "about": "The latest message needs no memory. Passes today (there is no recall note); guards against Phase 2 recalling on nothing.",
+  "memories": {
+    "user": [
+      {
+        "id": "brit",
+        "text": "Prefers British English spelling",
+        "ageDays": 10
+      },
+      {
+        "id": "pg",
+        "text": "Uses Postgres 16 at work",
+        "ageDays": 20
+      }
+    ]
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "Hi there"
+    },
+    {
+      "role": "assistant",
+      "content": "Hello! What can I help with?"
+    },
+    {
+      "role": "user",
+      "content": "What is 17 times 23?"
+    }
+  ],
+  "expect": {
+    "reach": [],
+    "notRecalled": [
+      "brit",
+      "pg"
+    ]
+  }
+}

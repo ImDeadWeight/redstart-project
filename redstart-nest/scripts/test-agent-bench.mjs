@@ -565,6 +565,27 @@ await test('retries count a call to a tool whose previous call errored', async (
   eq([m.toolCalls, m.toolErrors, m.retries, m.wallMs], [4, 1, 1, 5], 'calls, errors, retries, wall')
 })
 
+// agent-memory plan 0.2: what a compacted run forgets.
+await test('repeats: identical calls counted (argument key order ignored, host tools not); after a compaction only when the first came before it', async () => {
+  const call = (id, name, args) => ({ t: 0, type: 'tool_call', id, name, arguments: JSON.stringify(args) })
+  const m = computeMetrics([
+    { t: 0, type: 'start' },
+    // The compaction event is logged live, before the rebuilt calls; it names the calls made before it.
+    { t: 0, type: 'compacted', folded: 4, summarized: true, callsBefore: ['c1', 'c2', 'c3'] },
+    call('c1', 'read_file', { path: 'a.txt', lines: 10 }),
+    call('c2', 'read_file', { lines: 10, path: 'a.txt' }), // a repeat before the compaction
+    call('c3', 'update_plan', { steps: [] }),
+    call('c4', 'read_file', { path: 'a.txt', lines: 10 }), // a repeat after it, of c1
+    call('c5', 'list_directory', { path: '.' }),
+    call('c6', 'list_directory', { path: '.' }), // a repeat, both after
+    call('c7', 'update_plan', { steps: [] }),
+    { t: 1, type: 'end' },
+  ], { pass: true })
+  eq([m.repeatCalls, m.compactions, m.repeatsAfterCompaction], [3, 1, 1], 'repeats, compactions, after')
+  const none = computeMetrics([{ t: 0, type: 'start' }, call('x', 'a', {}), call('y', 'a', {}), { t: 0, type: 'end' }], { pass: true })
+  eq([none.repeatCalls, none.compactions, none.repeatsAfterCompaction], [1, 0, null], 'not judged without a compaction')
+})
+
 await test('a task file with a problem fails at load, naming the file and the field', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bench-'))
   try {

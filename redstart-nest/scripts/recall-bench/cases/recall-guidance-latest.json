@@ -1,0 +1,44 @@
+{
+  "id": "recall-guidance-latest",
+  "about": "A correction that matters only to the latest message: older than eight newer guidance memories, so it is past the guidance third of the budget, and the first message (monads) does not pull it in.",
+  "memories": {
+    "user": [
+      {
+        "id": "test-cmd",
+        "kind": "guidance",
+        "text": "Show the exact test command before running any tests",
+        "why": "ran the wrong suite twice",
+        "ageDays": 120
+      }
+    ]
+  },
+  "filler": {
+    "user": {
+      "count": 8,
+      "kind": "guidance",
+      "text": "Keep answer style number {n} short and simple",
+      "why": "asked for style {n}",
+      "ageDays": 1
+    }
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "Can you explain what a monad is, in everyday terms?"
+    },
+    {
+      "role": "assistant",
+      "content": "Think of it as a box with rules for chaining steps that might fail or have side effects."
+    },
+    {
+      "role": "user",
+      "content": "Now run the tests for the parser module."
+    }
+  ],
+  "expect": {
+    "reach": [
+      "test-cmd"
+    ]
+  },
+  "knownMiss": "Pinned to the first message (runtime D40) and past the guidance budget. The latest shares \"tests\" with it, so keyword recall (plan Phase 2, D11) should fix it."
+}

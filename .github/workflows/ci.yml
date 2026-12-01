@@ -220,6 +220,9 @@ jobs:
       - name: "Memory bench harness: cases, scorer, frozen v1 reviewer, runner (no model)"
         run: node scripts/test-memory-bench.mjs
 
+      - name: "Recall bench harness: cases, known misses, scorer, runner (no model)"
+        run: node scripts/test-recall-bench.mjs
+
       - name: "Security: workflows are per account; org writes need manageOrgWorkflows"
         run: node scripts/test-workflows.mjs
 

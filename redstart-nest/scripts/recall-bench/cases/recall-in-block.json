@@ -1,0 +1,53 @@
+{
+  "id": "recall-in-block",
+  "about": "The memory the chat needs matches the FIRST message, so the pinned block already carries it, past 40 newer memories. Passes today; guards against Phase 2 repeating it in the recall note.",
+  "memories": {
+    "user": [
+      {
+        "id": "pg",
+        "text": "Runs Postgres 16 on a single Hetzner server",
+        "ageDays": 200
+      }
+    ]
+  },
+  "filler": {
+    "user": {
+      "count": 40,
+      "text": "Enjoys hiking trail number {n} in spring",
+      "ageDays": 1
+    }
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "Our Postgres backups keep failing overnight. What should I check first?"
+    },
+    {
+      "role": "assistant",
+      "content": "Check the backup job's log and the free disk space on the server first."
+    },
+    {
+      "role": "user",
+      "content": "Thanks. How should we test restoring them, and how often?"
+    }
+  ],
+  "expect": {
+    "reach": [
+      "pg"
+    ]
+  },
+  "question": {
+    "terms": [
+      [
+        "postgres",
+        "pg_restore",
+        "pg_dump",
+        "pg_basebackup"
+      ]
+    ],
+    "answers": {
+      "right": "Restore last night's Postgres 16 dump with pg_restore into a scratch database once a month.",
+      "wrong": "Restore a backup into a scratch environment once a month and check the data."
+    }
+  }
+}
