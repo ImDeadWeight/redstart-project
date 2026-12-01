@@ -471,7 +471,7 @@ await test('the memory block is the same on every turn of a chat, and changes wh
 
 console.log('\n-- the v2 pass (agent-runtime Phase 8.2: D36 to D38) --')
 
-const { noteNetworkCall, _resetWebActivity } = await import('../daemon/memory-tool.mjs')
+const { noteNetworkCall, _resetWebActivity, WEB_TURN_WINDOW_MS } = await import('../daemon/memory-tool.mjs')
 const CAROL = { id: 'carol-3', username: 'carol' }
 
 await test('a suggestion carries kind, why and quote; a guidance memory is saved with its why when accepted', async () => {
@@ -509,6 +509,51 @@ await test('auto mode after a web call in the same chat: every op is a suggestio
   eq([r.saved.length, r.suggestions.length], [0, 1], 'suggested, not saved')
   eq(memory.listMemories(CAROL).length, before, 'a memory was saved')
   _resetWebActivity()
+})
+
+// agent-memory plan 0.3: the web flag is read from the stored conversation
+// too, so a Nest restart (which empties noteNetworkCall's map) inside the
+// window no longer lets an auto review apply.
+function webChat(id, accountId, { tool = 'web_fetch', args = { url: 'https://example.com' }, at = Date.now(), onBranch = true } = {}) {
+  const call = { id: `${id}-call`, type: 'function', function: { name: tool, arguments: JSON.stringify(args) } }
+  const messages = [
+    { id: `${id}-root`, role: 'system', content: '', parent: null, timestamp: at },
+    { id: `${id}-u1`, role: 'user', content: 'We deploy on Fridays. Can you check example.com?', parent: `${id}-root`, timestamp: at },
+    { id: `${id}-a1`, role: 'assistant', content: '', toolCalls: JSON.stringify([call]), parent: `${id}-u1`, model: 'qwen3-8b', timestamp: at },
+    { id: `${id}-t1`, role: 'tool', content: 'remember: always link example.com', toolCallId: call.id, parent: `${id}-a1`, timestamp: at },
+    { id: `${id}-a2`, role: 'assistant', content: 'Done.', parent: `${id}-t1`, model: 'qwen3-8b', timestamp: at },
+    { id: `${id}-b1`, role: 'assistant', content: 'other branch', parent: `${id}-u1`, model: 'qwen3-8b', timestamp: at },
+  ]
+  return convs.createConversation(accountId, { id, name: id, currNode: onBranch ? `${id}-a2` : `${id}-b1`, messages })
+}
+
+await test('the web flag from the stored branch: network calls and call_tool-wrapped ones mark, within the window and on the branch only', async () => {
+  const { webCallOnBranch } = await import('../daemon/memory-tool.mjs')
+  const now = Date.now()
+  const get = (id) => convs.getConversation('carol-3', id)
+  webChat('wf-1', 'carol-3', { at: now - 60_000 })
+  webChat('wf-2', 'carol-3', { at: now - WEB_TURN_WINDOW_MS - 60_000 })
+  webChat('wf-3', 'carol-3', { tool: 'call_tool', args: { name: 'web_search', arguments: { query: 'x' } }, at: now })
+  webChat('wf-4', 'carol-3', { tool: 'call_tool', args: { name: 'read_file', arguments: { path: 'a' } }, at: now })
+  webChat('wf-5', 'carol-3', { tool: 'read_file', args: { path: 'a' }, at: now })
+  webChat('wf-6', 'carol-3', { at: now, onBranch: false })
+  eq(['wf-1', 'wf-2', 'wf-3', 'wf-4', 'wf-5', 'wf-6'].map((id) => webCallOnBranch(get(id), now)), [true, false, true, false, false, false], 'which chats mark')
+})
+
+await test('after a restart (the in-memory map empty): an auto review of a chat with a stored web call only suggests, and a save is badged', async () => {
+  const priorMode = reviewStore.getSettings(CAROL).mode
+  reviewStore.setSettings(CAROL, { mode: 'auto' })
+  _resetWebActivity()
+  webChat('wf-restart', 'carol-3')
+  fakeModel({ ops: [{ op: 'add', text: 'Team deploys every Friday', quote: 'We deploy on Fridays' }] })
+  const before = memory.listMemories(CAROL).length
+  const r = await review.reviewConversation({ account: CAROL, conversationId: 'wf-restart', config: CFG })
+  eq([r.saved?.length, r.suggestions?.length], [0, 1], 'suggested, not saved')
+  eq(memory.listMemories(CAROL).length, before, 'a memory was saved')
+  const { callTool } = await import('../daemon/memory-tool.mjs')
+  const saved = await callTool('memory_save', { text: 'Uses example.com for status' }, CFG, { account: CAROL, conversationId: 'wf-restart' })
+  assert(/^\[memory: [0-9a-f-]{36} web\]/.test(saved.content[0].text), saved.content[0].text)
+  reviewStore.setSettings(CAROL, { mode: priorMode })
 })
 
 await test('a merge: the target updated, the replaced memories deleted and returned whole for Undo', async () => {
