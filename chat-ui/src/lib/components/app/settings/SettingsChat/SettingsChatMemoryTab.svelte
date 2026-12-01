@@ -162,6 +162,19 @@
 		}
 	}
 
+	/** Vouch for what the assistant saved (or saved while reading the web): the marks come off. */
+	async function keep(id: string) {
+		busyId = id;
+		try {
+			const kept = await MemoryService.keep(id);
+			memories = memories.map((m) => (m.id === id ? kept : m));
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : 'Could not keep it');
+		} finally {
+			busyId = null;
+		}
+	}
+
 	async function remove(id: string) {
 		busyId = id;
 		try {
@@ -316,9 +329,18 @@
 										<span class="inline-flex items-center gap-1 text-amber-500" title="Saved while the assistant was reading web content. Check it says something you actually told it.">
 											<AlertTriangle class="h-3 w-3" /> saved while reading the web
 										</span>
+									{:else if m.unconfirmed}
+										<span class="inline-flex items-center gap-1 text-amber-500" title="The assistant saved this, and it may hold words from something it read. Until you keep or edit it, the assistant is told to check with you before acting on it, and it is never brought up on its own.">
+											<AlertTriangle class="h-3 w-3" /> saved by the assistant, not confirmed
+										</span>
 									{/if}
 								</div>
 							</div>
+							{#if m.fromWebTurn || m.unconfirmed}
+								<Button size="sm" variant="ghost" onclick={() => keep(m.id)} disabled={busyId === m.id} aria-label="Keep" title="It is right: keep it as yours">
+									<Check class="h-4 w-4" /> Keep
+								</Button>
+							{/if}
 							<Button size="sm" variant="ghost" onclick={() => startEdit(m)} aria-label="Edit"><Pencil class="h-4 w-4" /></Button>
 							<Button size="sm" variant="ghost" onclick={() => remove(m.id)} disabled={busyId === m.id} aria-label="Delete"><Trash2 class="h-4 w-4" /></Button>
 						</div>

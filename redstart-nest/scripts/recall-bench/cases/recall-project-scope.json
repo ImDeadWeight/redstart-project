@@ -1,6 +1,6 @@
 {
   "id": "recall-project-scope",
-  "about": "A project fact the latest message needs, behind 40 newer project memories, in a chat that opened on something else.",
+  "about": "A project fact the latest message needs, behind 40 newer project memories, in a chat that opened on something else. Reached by the recall note since agent-memory Phase 2.",
   "project": {
     "name": "Billing"
   },
@@ -39,7 +39,6 @@
       "fri"
     ]
   },
-  "knownMiss": "Pinned to the first message (runtime D40). The latest shares \"billing\" with it, so keyword recall (plan Phase 2, D11) should fix it.",
   "question": {
     "terms": [
       [

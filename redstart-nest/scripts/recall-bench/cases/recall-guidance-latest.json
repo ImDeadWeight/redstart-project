@@ -1,6 +1,6 @@
 {
   "id": "recall-guidance-latest",
-  "about": "A correction that matters only to the latest message: older than eight newer guidance memories, so it is past the guidance third of the budget, and the first message (monads) does not pull it in.",
+  "about": "A correction that matters only to the latest message: older than eight newer guidance memories, so it is past the guidance third of the budget, and the first message (monads) does not pull it in. Reached by the recall note since agent-memory Phase 2.",
   "memories": {
     "user": [
       {
@@ -39,6 +39,5 @@
     "reach": [
       "test-cmd"
     ]
-  },
-  "knownMiss": "Pinned to the first message (runtime D40) and past the guidance budget. The latest shares \"tests\" with it, so keyword recall (plan Phase 2, D11) should fix it."
+  }
 }

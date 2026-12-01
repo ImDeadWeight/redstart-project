@@ -37,6 +37,10 @@ export interface Memory {
 	fromWebTurn: boolean;
 	/** 'review' when automatic memory saved it. */
 	via?: string;
+	/** Who wrote the text: the user, or the assistant (memory_save). Absent on old records. */
+	by?: 'user' | 'assistant';
+	/** The assistant saved it and the user has not kept or edited it yet: shown with a Keep button. */
+	unconfirmed?: boolean;
 	kind?: MemoryKind;
 	why?: string | null;
 	/** State only: the day it describes (YYYY-MM-DD), set by the server. */
@@ -149,7 +153,16 @@ export class MemoryService {
 		text: string,
 		conversationId?: string | null,
 		projectId?: string | null,
-		{ kind, why }: { kind?: MemoryKind; why?: string | null } = {}
+		{
+			kind,
+			why,
+			marks
+		}: {
+			kind?: MemoryKind;
+			why?: string | null;
+			/** Undo putting a memory back with the marks it had; the server only ever adds them. */
+			marks?: { fromWebTurn?: boolean; unconfirmed?: boolean };
+		} = {}
 	): Promise<Memory & { duplicate: boolean }> {
 		return apiFetch<Memory & { duplicate: boolean }>(scoped('/memories', projectId), {
 			method: 'POST',
@@ -157,8 +170,17 @@ export class MemoryService {
 				text,
 				conversationId: conversationId ?? null,
 				...(kind ? { kind } : {}),
-				...(why ? { why } : {})
+				...(why ? { why } : {}),
+				...(marks?.fromWebTurn ? { fromWebTurn: true } : {}),
+				...(marks?.unconfirmed ? { unconfirmed: true } : {})
 			})
+		});
+	}
+
+	/** The user vouches for a memory the assistant saved (or one saved while reading the web). */
+	static async keep(id: string, projectId?: string | null): Promise<Memory> {
+		return apiFetch<Memory>(scoped(`/memories/${encodeURIComponent(id)}/keep`, projectId), {
+			method: 'POST'
 		});
 	}
 
@@ -170,14 +192,24 @@ export class MemoryService {
 		id: string,
 		text: string,
 		projectId?: string | null,
-		{ kind, why }: { kind?: MemoryKind; why?: string | null } = {}
+		{
+			kind,
+			why,
+			restore
+		}: {
+			kind?: MemoryKind;
+			why?: string | null;
+			/** Undo putting back text a review replaced: the memory keeps its marks. */
+			restore?: boolean;
+		} = {}
 	): Promise<Memory> {
 		return apiFetch<Memory>(scoped(`/memories/${encodeURIComponent(id)}`, projectId), {
 			method: 'PUT',
 			body: JSON.stringify({
 				text,
 				...(kind !== undefined ? { kind } : {}),
-				...(why !== undefined ? { why } : {})
+				...(why !== undefined ? { why } : {}),
+				...(restore ? { restore: true } : {})
 			})
 		});
 	}

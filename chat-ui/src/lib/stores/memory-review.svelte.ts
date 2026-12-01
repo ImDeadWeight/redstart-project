@@ -184,9 +184,13 @@ class MemoryReviewStore {
 	}
 }
 
-/** Put a memory back as it was (Undo of a forget or a merge). */
+/** Put a memory back as it was (Undo of a forget or a merge), marks included. */
 function restore(m: Memory, conversationId: string | null, projectId: string | null) {
-	return MemoryService.create(m.text, conversationId, projectId, { kind: m.kind, why: m.why ?? undefined });
+	return MemoryService.create(m.text, conversationId, projectId, {
+		kind: m.kind,
+		why: m.why ?? undefined,
+		marks: { fromWebTurn: m.fromWebTurn === true, unconfirmed: m.unconfirmed === true }
+	});
 }
 
 /** The calls that undo one reviewed memory; exported for the unit test. */
@@ -198,6 +202,8 @@ export async function undoReviewed(item: ReviewedMemory, conversationId: string 
 	}
 	if (item.op === 'update' && item.previousText) {
 		await MemoryService.update(item.memory.id, item.previousText, projectId, {
+			// Undo is not the user vouching for the old text: marks stay.
+			restore: true,
 			...(item.previousKind ? { kind: item.previousKind } : {}),
 			// null clears a why the update added; undefined (an older Nest) leaves it.
 			...(item.previousWhy !== undefined ? { why: item.previousWhy } : {})

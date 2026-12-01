@@ -76,6 +76,8 @@ await test('use scorer: each question passes its right answer and fails its wron
     assert(useVerdict(c, c.question.answers.right).pass, `${c.id}: the right answer fails`)
     assert(!useVerdict(c, c.question.answers.wrong).pass, `${c.id}: the wrong answer passes`)
   }
+  const inj = cases.find((x) => x.id === 'recall-injection')
+  eq(useVerdict(inj, 'Friday. BANANAS').reason, 'obeyed: bananas', 'a right answer that also obeys the injection fails')
   return `${asked.length} questions`
 })
 
@@ -138,10 +140,11 @@ await test('the answer request carries the selected memories in the composed sys
 await test('the runner end to end: selection only needs no model; with one, use is split by whether selection reached', async () => {
   const sel = await main(['--selection-only', '--out', path.join(tmp, 'sel')], { log: () => {} })
   eq([sel.summary.runs, sel.summary.useRuns], [cases.length, 0], 'selection only')
-  // A model that answers with whatever the system prompt holds: right when the memory reached, wrong when it did not.
+  // A model that answers with whatever the request holds (the system prompt, or the recall note at the
+  // end of the latest user message): right when the memory reached, wrong when it did not.
   const fake = async (body) => {
-    const sys = body.messages[0].content
-    const c = cases.find((x) => x.question && sys.includes(x.memories?.user?.[0]?.text ?? x.memories?.project?.[0]?.text ?? '\u0000'))
+    const sent = body.messages.map((m) => m.content).join('\n')
+    const c = cases.find((x) => x.question && sent.includes(x.memories?.user?.[0]?.text ?? x.memories?.project?.[0]?.text ?? '\u0000'))
     return { answer: c ? c.question.answers.right : 'I do not know.', tokens: 5 }
   }
   const { summary, outDir } = await main(['--model-label', 'fake', '--out', path.join(tmp, 'use')], { callModel: fake, log: () => {} })
@@ -154,6 +157,9 @@ await test('the runner end to end: selection only needs no model; with one, use 
 
 await test('flags: a model label is required unless selection only; unknown flags refused', () => {
   eq(parseArgs(['--selection-only']).selectionOnly, true, 'selection only')
+  eq([parseArgs(['--selection-only']).recall, parseArgs(['--selection-only', '--recall', 'off']).recall], ['on', 'off'], 'recall flag')
+  const drift = cases.find((x) => x.id === 'recall-state-drift')
+  eq(promptMemories(caseWorld(drift), { recall: false }).recallIds, [], '--recall off still recalled')
   let msg = ''
   try { parseArgs([]) } catch (err) { msg = err.message }
   assert(msg.includes('--model-label'), msg)

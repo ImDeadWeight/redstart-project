@@ -376,6 +376,19 @@ await test('routes: POST and PUT carry kind and why (guidance allowed: the user 
   assert(JSON.parse(list.body).memories.every((x) => store.MEMORY_KINDS.includes(x.kind)), 'a listed memory has no kind')
 })
 
+// agent-memory plan D13 / U3: the floor is promptBudgetChars, the budget 2.5%
+// of the context in chars, capped at 6000; per scope.
+await test('the memory budget scales with the launched context: floor, 2.5%, cap', () => {
+  const b = (ctxSize, floor = 1200) => store.memoryBudgetChars({ ctxSize, memory: { enabled: true, promptBudgetChars: floor } })
+  eq([b(undefined), b(4096), b(12288), b(32768), b(65536), b(262144)], [1200, 1200, 1229, 3277, 6000, 6000], 'floor, ratio, cap')
+  eq(b(65536, 8000), 8000, 'an admin floor above the cap still holds')
+  eq(store.memoryBudgetChars({ ctxSize: 8192, memory: { enabled: true } }), 1200, 'no floor set reads as the default')
+  const CLARA = { id: 'clara-9', username: 'clara' }
+  for (let i = 0; i < 60; i++) store.saveMemory(CLARA, `Note number ${i} about the garden beds and the tomatoes planted there`)
+  const at = (ctxSize) => store.memoriesFor({ ctxSize, memory: { enabled: true, promptBudgetChars: 1200 } }, CLARA).memories.length
+  assert(at(65536) > 3 * at(4096), `64k carried ${at(65536)} memories, 4k ${at(4096)}`)
+})
+
 const failed = results.filter((r) => !r.pass)
 console.log(`\n${results.length - failed.length}/${results.length} passed`)
 try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}

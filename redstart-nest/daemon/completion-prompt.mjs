@@ -16,8 +16,9 @@
 
 import { getExternalServers } from './tools-storage.mjs'
 import { CLIENT_APP_TOOL_NAMES } from './tools-definitions.mjs'
-import { memoriesFor } from './memory-storage.mjs'
-import { composePrompt } from './system-prompt.mjs'
+import { memoriesFor, recordRecall } from './memory-storage.mjs'
+import { composePrompt, buildRecallNote } from './system-prompt.mjs'
+import { isLoopNote } from '../../shared/agent-core/loop-note.mjs'
 import { getPromptBlocks } from './prompt-storage.mjs'
 import { getProject } from './projects-storage.mjs'
 import { skillsForPrompt } from './skills-tool.mjs'
@@ -59,21 +60,44 @@ export function resolveArtifact(account, claimed) {
 // when memories are left out).
 export function firstUserText(messages) {
   const first = (messages || []).find((m) => m?.role === 'user')
-  if (!first) return ''
-  const c = first.content
+  return first ? messageText(first) : ''
+}
+
+function messageText(m) {
+  const c = m.content
   const text = typeof c === 'string'
     ? c
     : Array.isArray(c) ? c.filter((p) => p?.type === 'text' && typeof p.text === 'string').map((p) => p.text).join(' ') : ''
   return text.slice(0, 2000)
 }
 
-function buildSystemContext(config, facts, query = '') {
+// The index of the latest message the PERSON wrote: the last user-role
+// message that is not the agent loop's own tail (agent-core loop-note.mjs:
+// the plan note, a stagnation note, working state), or -1.
+function latestUserIndex(messages) {
+  const list = messages || []
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i]?.role === 'user' && !isLoopNote(list[i].content)) return i
+  }
+  return -1
+}
+
+// The latest user message's text, which picks the recall note (agent-memory
+// plan D11), or '' when that message is the chat's first: the pinned block
+// was picked by it already, so a note would only repeat it.
+export function latestUserText(messages) {
+  const i = latestUserIndex(messages)
+  if (i < 0) return ''
+  const first = (messages || []).findIndex((m) => m?.role === 'user')
+  return i === first ? '' : messageText(messages[i])
+}
+
+function buildSystemContext(config, facts, mem) {
   const { prompt } = composePrompt({
     config,
     externalServers: getExternalServers(),
     admin: getPromptBlocks(),
-    // facts.project is already resolved against the caller (resolveProject).
-    ...memoriesFor(config, facts.account, { projectId: facts.project?.id ?? null, query }),
+    ...mem,
     // Names and descriptions only (master plan Phase 5); the composer shows
     // them only when the request carries use_skill.
     ...skillsForPrompt(facts.account ?? null),
@@ -120,13 +144,50 @@ export function toolNamesIn(parsed) {
 // client text lands after the precedence clause and is thereby subordinated to
 // admin policy (spec §4). Phase 7 stops accepting client system prose
 // altogether; until then this ordering is what makes the floor hold.
+//
+// The recall note (agent-memory plan D11) goes at the end of the latest user
+// message's own content, as its own paragraph: within one flow that message
+// does not change, so neither does the note, and the cache holds through
+// every tool turn after it. Inside the message rather than a message of its
+// own, because two user messages in a row break chat templates that insist
+// on alternating roles. Nothing is stored: the client's copy is untouched.
 export function injectSystemContext(messages, config, facts) {
-  const context = buildSystemContext(config, facts, firstUserText(messages))
+  const latest = latestUserText(messages)
+  const mem = memoriesFor(config, facts.account, {
+    // facts.project is already resolved against the caller (resolveProject).
+    projectId: facts.project?.id ?? null,
+    query: firstUserText(messages),
+    latest,
+  })
+  // Usage (plan D14): once per memory and latest message, flushed later.
+  recordRecall(facts.account ?? null, mem.recall, { projectId: facts.project?.id ?? null, occasion: latest })
+  placeRecallNote(messages, buildRecallNote(mem.recall, { project: facts.project ?? null, now: facts.now }))
+  const { recall: _recall, ...blocks } = mem
+  const context = buildSystemContext(config, facts, blocks)
   const sysIdx = messages.findIndex(m => m.role === 'system')
   if (sysIdx >= 0) {
     messages[sysIdx] = { ...messages[sysIdx], content: `${context}\n\n${messages[sysIdx].content}` }
   } else {
     messages.unshift({ role: 'system', content: context })
+  }
+  return messages
+}
+
+/**
+ * Append the recall note to the latest user message (a copy of it), in
+ * place in `messages`. No note, or no user message: unchanged. The recall
+ * bench sends its requests through this too.
+ */
+export function placeRecallNote(messages, note) {
+  if (!note) return messages
+  const i = latestUserIndex(messages)
+  if (i < 0) return messages
+  const content = messages[i].content
+  messages[i] = {
+    ...messages[i],
+    content: Array.isArray(content)
+      ? [...content, { type: 'text', text: `\n\n${note}` }]
+      : `${typeof content === 'string' ? content : ''}\n\n${note}`,
   }
   return messages
 }

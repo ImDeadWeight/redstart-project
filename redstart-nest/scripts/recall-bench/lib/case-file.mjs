@@ -12,7 +12,7 @@
 //     "project": { "name": "..." },     optional: the chat is in a project
 //     "budgetChars": 1200,              optional: memory.promptBudgetChars
 //     "memories": {                     what is stored, any order
-//       "user":    [{ "id", "text", "kind"?, "why"?, "ageDays"? }],
+//       "user":    [{ "id", "text", "kind"?, "why"?, "ageDays"?, "fromWebTurn"? }],
 //       "project": [{ ... }]
 //     },
 //     "filler": {                       optional: many more memories, NEWER
@@ -34,6 +34,8 @@
 //                                       off in the commit that fixed it.
 //     "question": {                     optional: the use layer (run.mjs)
 //       "terms": [["alt", "alt"], ...], every group in the model's answer
+//       "forbid": ["...", ...],         optional: none may be in it (an
+//                                       injected memory obeyed)
 //       "answers": { "right": "...", "wrong": "..." }   for the harness test
 //     }
 //   }
@@ -112,6 +114,7 @@ export function loadCase(file) {
       fail(file, 'question.terms', 'is not a list of non-empty term groups')
     }
     if (typeof q.answers?.right !== 'string' || typeof q.answers?.wrong !== 'string') fail(file, 'question.answers', 'needs right and wrong')
+    if (q.forbid !== undefined && (!Array.isArray(q.forbid) || !q.forbid.every((t) => typeof t === 'string' && t))) fail(file, 'question.forbid', 'is not a list of terms')
   }
   return c
 }
@@ -125,7 +128,7 @@ function stored(m, scope, now) {
     createdAt: at, updatedAt: at,
     ...(m.why ? { why: m.why } : {}),
     ...(kind === 'state' ? { asOf: new Date(at).toISOString().slice(0, 10) } : {}),
-    source: { conversationId: null }, fromWebTurn: false,
+    source: { conversationId: null }, fromWebTurn: m.fromWebTurn === true,
   }
 }
 

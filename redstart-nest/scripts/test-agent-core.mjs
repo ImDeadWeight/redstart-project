@@ -1960,6 +1960,32 @@ await test('streaming: Stop during a watched stream is still a Stop', async () =
   eq(count(h.calls, 'onFlowComplete'), 1, 'completes once')
 })
 
+// agent-memory Phase 2 (D11): the server matches recall against the latest
+// message the PERSON wrote, so it must know the loop's tail when it sees one.
+await test('loop-note: every note the loop puts first in its tail is recognised; the person\'s words are not', async () => {
+  const { isLoopNote } = await import('../../shared/agent-core/loop-note.mjs')
+  const { completionNudge } = await import('../../shared/agent-core/update-plan.mjs')
+  const m = createStagnationMonitor()
+  const fail = (line) => ({ ok: false, text: `src/a.ts:${line}:3 Error: Cannot assign to constant` })
+  step(m, cmd('npm run check'), fail(10))
+  step(m, write('src/a.ts'), { ok: true, writes: [{ path: 'src/a.ts', after: 'v1' }] })
+  step(m, cmd('npm run check'), fail(11))
+  step(m, write('src/a.ts'), { ok: true, writes: [{ path: 'src/a.ts', after: 'v2' }] })
+  const level1 = step(m, cmd('npm run check'), fail(12)).recovery?.note
+  assert(level1, 'no level 1 note to check')
+  const ws = createWorkingState()
+  const tails = [
+    planTailNote([{ text: 'read', status: 'pending' }]),
+    completionNudge([{ text: 'write', status: 'pending' }]),
+    level1,
+    continueAfterStuckNote('Same error three times.'),
+    ws.render(),
+  ]
+  for (const t of tails) assert(isLoopNote(t), `not recognised: ${String(t).slice(0, 60)}`)
+  assert(isLoopNote([{ type: 'text', text: tails[0] }]), 'parts')
+  for (const t of ['What is 17 times 23?', '[draft] my notes', 'You seem to be stuck. Me too.', '', null]) assert(!isLoopNote(t), `took the person's words for a note: ${t}`)
+})
+
 const passed = results.filter((r) => r.pass).length
 console.log(`\n${passed}/${results.length} passed\n`)
 if (passed !== results.length) process.exit(1)

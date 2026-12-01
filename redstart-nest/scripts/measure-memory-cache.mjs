@@ -15,6 +15,11 @@
 //   pinned       the selection made by the chat's first user message, as the
 //                gateway does since (tools-gateway.mjs firstUserText)
 //
+//   recall       pinned, plus the recall note (agent-memory plan D11) at the
+//                end of the latest user message, as the gateway adds it since
+//                Phase 2: the note leaves the previous message when the next
+//                one arrives, so the prefix moves there
+//
 // Result on Ornith 9B, 2026-11-13, an 8k-token chat: per-message reused 0
 // tokens on every turn (5.5 s of prefill each); pinned reused ~7700 (0.2 s).
 // For each turn it prints llama-server's own counts: tokens taken from the
@@ -25,13 +30,15 @@
 // nothing is stored. One slot (id_slot 0) so the cache seen is one cache. Run
 // by hand with a model loaded, never in CI.
 //
-//   node scripts/measure-memory-cache.mjs [--port 19081] [--exchanges 24] [--turns 5]
+//   node scripts/measure-memory-cache.mjs [--port 19081] [--exchanges 24] [--turns 5] [--budget 1200]
 //
 // --port is llama-server's own port: Nest's gateway port + 1 (default 19081).
 // =============================================================================
 
 import { composePrompt } from '../daemon/system-prompt.mjs'
-import { selectForPrompt } from '../daemon/memory-storage.mjs'
+import { selectForPrompt, selectMemoryBlocks } from '../daemon/memory-storage.mjs'
+import { buildRecallNote } from '../daemon/system-prompt.mjs'
+import { placeRecallNote } from '../daemon/completion-prompt.mjs'
 
 const args = process.argv.slice(2)
 const flag = (name, dflt) => {
@@ -41,6 +48,9 @@ const flag = (name, dflt) => {
 const port = Number(flag('--port', 19081))
 const exchanges = Number(flag('--exchanges', 24))
 const measuredTurns = Number(flag('--turns', 5))
+// Smaller than the memories need, so some are left out of the block and the
+// recall run has something to recall (--budget 400).
+const budget = Number(flag('--budget', 1200))
 const base = `http://127.0.0.1:${port}`
 
 // Newest first, as listMemories returns them. Varied enough that different
@@ -93,7 +103,7 @@ const LAST_QUESTIONS = [
 ]
 
 const NOW = new Date('2026-11-13T12:00:00Z')
-const CONFIG = { memory: { enabled: true, promptBudgetChars: 1200 } }
+const CONFIG = { memory: { enabled: true, promptBudgetChars: budget } }
 
 function systemPrompt(query) {
   const { chosen, omitted } = selectForPrompt(MEMORIES, CONFIG.memory.promptBudgetChars, { query })
@@ -113,6 +123,23 @@ async function send(messages) {
   if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`)
   const t = (await r.json()).timings ?? {}
   return { cached: t.cache_n ?? null, prefilled: t.prompt_n ?? null, ms: Math.round(t.prompt_ms ?? 0) }
+}
+
+/** The measured turns with the recall note, the block pinned to the first message. */
+async function runRecall(label) {
+  const msgs = [...history]
+  const rows = []
+  for (let k = 0; k < measuredTurns; k++) {
+    const q = LAST_QUESTIONS[k % LAST_QUESTIONS.length]
+    msgs.push({ role: 'user', content: q })
+    const sel = selectMemoryBlocks({ userMemories: MEMORIES, budgetChars: CONFIG.memory.promptBudgetChars, query: history[0].content, latest: q })
+    const sys = composePrompt({ config: CONFIG, hasTools: false, account: { username: 'bench' }, now: NOW, timeZone: 'UTC', memories: sel.memories, memoriesOmitted: sel.memoriesOmitted }).prompt
+    const note = buildRecallNote(sel.recall, { now: NOW })
+    const r = await send(placeRecallNote([{ role: 'system', content: sys }, ...msgs.map((m) => ({ ...m }))], note))
+    rows.push({ turn: k + 1, systemChanged: false, note: note ? sel.recall.length : 0, ...r })
+    msgs.push({ role: 'assistant', content: `Reply ${k}. ${filler(k + 500, 60)}.` })
+  }
+  return { label, rows }
 }
 
 /** The measured turns; `pinnedQuery` set means the selection is made once. */
@@ -144,12 +171,15 @@ const results = [await run('per-message (the gateway before D40)', null)]
 await send([{ role: 'user', content: 'reset the slot between runs' }])
 // What the gateway does since D40 (tools-gateway.mjs firstUserText).
 results.push(await run('pinned to the first user message (the gateway since D40)', history[0].content))
+await send([{ role: 'user', content: 'reset the slot between runs' }])
+// What the gateway does since agent-memory Phase 2.
+results.push(await runRecall('pinned, with the recall note (the gateway since agent-memory Phase 2)'))
 
 for (const { label, rows } of results) {
   console.log(`## ${label}`)
-  console.log('| turn | system prompt changed | cached tokens | prefilled tokens | prefill ms |')
-  console.log('|---|---|---|---|---|')
-  for (const r of rows) console.log(`| ${r.turn} | ${r.turn === 1 ? '(first)' : r.systemChanged ? 'yes' : 'no'} | ${r.cached} | ${r.prefilled} | ${r.ms} |`)
+  console.log('| turn | system prompt changed | recalled | cached tokens | prefilled tokens | prefill ms |')
+  console.log('|---|---|---|---|---|---|')
+  for (const r of rows) console.log(`| ${r.turn} | ${r.turn === 1 ? '(first)' : r.systemChanged ? 'yes' : 'no'} | ${r.note ?? '-'} | ${r.cached} | ${r.prefilled} | ${r.ms} |`)
   const later = rows.slice(1)
   const sum = (f) => later.reduce((n, r) => n + (r[f] ?? 0), 0)
   console.log(`turns 2-${rows.length}: prefilled ${sum('prefilled')} tokens in ${sum('ms')} ms\n`)
