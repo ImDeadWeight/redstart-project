@@ -1,5 +1,7 @@
 import { page } from '$app/state';
-import { AttachmentAction } from '$lib/enums';
+import { AttachmentAction, AttachmentItemEnabledWhen } from '$lib/enums';
+import { authStore } from '$lib/stores/auth.svelte';
+import { visionUnavailableText } from '$lib/utils/vision-hint';
 
 export interface AttachmentModalityFlags {
 	hasVisionModality: boolean;
@@ -21,6 +23,8 @@ export interface UseAttachmentMenuReturn {
 	isItemEnabled(enabledWhen: string | undefined): boolean;
 	isItemVisible(visibleWhen: string | undefined): boolean;
 	getSystemMessageTooltip(): string;
+	/** Why a disabled item is disabled; for images, how to fix it (vision-hint.ts). */
+	disabledTooltipFor(item: { enabledWhen?: string; disabledTooltip?: string }): string | undefined;
 }
 
 /**
@@ -71,12 +75,20 @@ export function useAttachmentMenu(
 			: 'Inject custom system message at the beginning of the conversation';
 	}
 
+	function disabledTooltipFor(item: { enabledWhen?: string; disabledTooltip?: string }): string | undefined {
+		if (item.enabledWhen === AttachmentItemEnabledWhen.HAS_VISION_MODALITY) {
+			return visionUnavailableText(authStore.isAdmin);
+		}
+		return item.disabledTooltip;
+	}
+
 	return {
 		get callbacks() {
 			return callbacks;
 		},
 		isItemEnabled,
 		isItemVisible,
+		disabledTooltipFor,
 		getSystemMessageTooltip
 	};
 }

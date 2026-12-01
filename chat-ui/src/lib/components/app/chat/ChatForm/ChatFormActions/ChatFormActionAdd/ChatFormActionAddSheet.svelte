@@ -130,7 +130,7 @@
 										</Tooltip.Trigger>
 
 										<Tooltip.Content side="right">
-											<p>{item.disabledTooltip}</p>
+											<p class="max-w-xs">{attachmentMenu.disabledTooltipFor(item)}</p>
 										</Tooltip.Content>
 									</Tooltip.Root>
 								{/if}

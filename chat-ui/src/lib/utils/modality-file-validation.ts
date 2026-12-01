@@ -59,11 +59,13 @@ export function isFileTypeSupportedByModel(
  * Filter files based on model modalities and return supported/unsupported lists
  * @param files - Array of files to filter
  * @param capabilities - The modality capabilities to check against
+ * @param imageReason - What to say for a refused image (see vision-hint.ts)
  * @returns Object with supportedFiles and unsupportedFiles arrays
  */
 export function filterFilesByModalities(
 	files: File[],
-	capabilities: ModalityCapabilities
+	capabilities: ModalityCapabilities,
+	imageReason = 'Images require a vision-capable model'
 ): {
 	supportedFiles: File[];
 	unsupportedFiles: File[];
@@ -84,7 +86,7 @@ export function filterFilesByModalities(
 			case FileTypeCategory.IMAGE:
 				if (!hasVision) {
 					isSupported = false;
-					reason = 'Images require a vision-capable model';
+					reason = imageReason;
 				}
 				break;
 
