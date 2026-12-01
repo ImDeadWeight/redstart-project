@@ -250,16 +250,32 @@ export async function callTool(name, args, cfg, ctx) {
       if (wantsProject && !canWriteProject(project, account)) return err(`Not saved: this user can view the project "${project.name}" but not add to its memory. Save it with scope "user" instead, or not at all.`)
       const fromWebTurn = readTheWebRecently(ctx)
       const projectId = wantsProject ? project.id : null
+      // A near-duplicate of a kept memory is answered with that memory, not
+      // saved again (agent-memory D16). Cached vectors when the sidecar runs:
+      // one short ask for the new text's vector.
+      let near = {}
+      if (embedServerStatus().state === 'running' && typeof args?.text === 'string') {
+        const key = memory.scopeKey(account, projectId)
+        const v = await embedTexts([args.text], { timeoutMs: 1000 })
+        if (Array.isArray(v) && v[0]) near = { vector: v[0], vectors: cachedVectors(key, memory.listMemories(account, { projectId })) }
+      }
       // by 'assistant': unconfirmed until the user keeps or edits it, whatever
       // the chat read (memory-storage "Provenance").
-      const r = memory.saveMemory(account, args?.text, { conversationId: ctx?.conversationId ?? null, fromWebTurn, projectId, by: 'assistant', kind: args?.kind })
+      const r = memory.saveMemory(account, args?.text, { conversationId: ctx?.conversationId ?? null, fromWebTurn, projectId, by: 'assistant', kind: args?.kind, nearDuplicate: 'return', ...near })
       if (!r.ok) return err(`Not saved: ${r.error}`)
-      logEvent('memory', r.duplicate ? 'duplicate' : 'saved', { fromWebTurn: r.memory.fromWebTurn, project: !!projectId })
+      logEvent('memory', r.duplicate ? (r.near ? 'near_duplicate' : 'duplicate') : 'saved', { fromWebTurn: r.memory.fromWebTurn, project: !!projectId })
+      // A duplicate is NOT a `[memory: ...]` line: chat-ui draws that line as
+      // a chip with Undo, and Undo deletes the memory it names, which here is
+      // the one already kept (perhaps the user's own). Before 2026-12-01 an
+      // exact duplicate did exactly that.
+      if (r.duplicate) {
+        return ok(`Already remembered as: ${r.memory.text} (id ${r.memory.id.slice(0, 8)}). Nothing new was saved.`)
+      }
       // The first line is what chat-ui turns into the visible chip with Undo;
       // a project save names its project so Undo deletes from the right scope.
       return ok(
         `[memory: ${r.memory.id}${r.memory.fromWebTurn ? ' web' : ''}${projectId ? ` project:${projectId}` : ''}] ${r.memory.text}\n` +
-        (r.duplicate ? 'Already remembered; nothing new was saved.' : `Saved${projectId ? ` to the project "${project.name}"` : ''}, marked as not yet confirmed by the user. The user can see it, keep it or undo it.`),
+        `Saved${projectId ? ` to the project "${project.name}"` : ''}, marked as not yet confirmed by the user. The user can see it, keep it or undo it.`,
       )
     }
 

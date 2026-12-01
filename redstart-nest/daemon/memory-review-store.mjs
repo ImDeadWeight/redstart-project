@@ -26,7 +26,7 @@ import * as crypto from 'crypto'
 import * as path from 'path'
 import { configDir } from './platform-paths.mjs'
 import { readJsonOr, writeJsonAtomic } from './json-store.mjs'
-import { memoryKey, normalizeText } from './memory-storage.mjs'
+import { memoryKey, normalizeText, findNearDuplicate } from './memory-storage.mjs'
 
 export const MODES = ['off', 'suggest', 'auto']
 export const DEFAULT_MODE = 'suggest'
@@ -130,13 +130,18 @@ export function addSuggestions(account, proposals, { conversationId, now = Date.
     if (dismissed.has(h) || pending.has(h)) continue
     const q = quoteKey(conversationId, op, p.quote)
     if (q && pendingQuotes.has(q)) continue
+    // A rewording of what is already pending, by any chat (agent-memory D16):
+    // the same op on the same memory (or any add), near-duplicate words.
+    const kind = typeof p.kind === 'string' ? p.kind : 'fact'
+    const peers = list.filter((s) => s.op === op && (op === 'add' || s.targetId === p.targetId))
+    if (findNearDuplicate({ text: norm.text, kind }, peers.map((s) => ({ ...s, kind: s.kind ?? 'fact' })))) continue
     pending.add(h)
     if (q) pendingQuotes.add(q)
     const s = {
       id: crypto.randomUUID(),
       op,
       text: norm.text,
-      kind: typeof p.kind === 'string' ? p.kind : 'fact',
+      kind,
       ...(p.why ? { why: p.why } : {}),
       ...(p.quote ? { quote: p.quote } : {}),
       scope: p.scope === 'project' ? 'project' : 'user',

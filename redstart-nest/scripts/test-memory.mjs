@@ -545,6 +545,84 @@ await test('the recall query is decided once per message: a vector or null, kept
   vec.configureVectorFill({ embed: () => null })
 })
 
+console.log('\n-- near-duplicates at save (agent-memory plan D16, Phase 3.4) --')
+
+// The pairs the thresholds were set from (bge-small cosines measured
+// 2026-12-01 with the sidecar; rebuilt here as 2-d vectors at that angle, so
+// CI needs no sidecar). dup: one memory; chg: news (R4, negation); diff:
+// close but different. Expected: 8 of 11 dups caught, nothing else.
+const PAIRS = [
+  ['dup', 'Uses Postgres 16 at work', 'Works with Postgres 16', 0.905],
+  ['dup', 'Prefers British English spelling', 'Prefers British spelling', 0.987],
+  ['dup', 'Works as a data engineer', 'Is a data engineer', 0.914],
+  ['dup', 'Lives in Leipzig', 'Lives in Leipzig, Germany', 0.979],
+  ['dup', 'Writes Python and TypeScript', 'Codes in TypeScript and Python', 0.817],
+  ['dup', 'Wants the test command shown before it runs', 'Show the test command before running it', 0.958],
+  ['dup', 'Has a dog named Biscuit', 'Owns a dog called Biscuit', 0.903],
+  ['dup', 'Runs Home Assistant on a Raspberry Pi', 'Home Assistant runs on their Raspberry Pi', 0.971],
+  ['dup', 'Prefers short answers without tables', 'Likes short answers with no tables', 0.947],
+  ['dup', 'The import job is migrated; the export job is next', 'Import job migrated, export job next', 0.970],
+  ['dup', 'Interested in Flipper Zero and hardware hacking', 'Is interested in hardware hacking and the Flipper Zero', 0.979],
+  ['chg', 'Uses Postgres 16', 'Uses Postgres 17 now', 0.898],
+  ['chg', 'Likes tables in answers', 'Does not like tables in answers', 0.915],
+  ['chg', 'Chapter 2 of the thesis is done', 'Chapter 3 of the thesis is done', 0.916],
+  ['chg', 'Deploys on Fridays', 'Never deploys on Fridays', 0.868],
+  ['chg', 'Deploys on Fridays', "Doesn't deploy on Fridays any more", 0.95],
+  ['diff', 'Uses Postgres at work', 'Uses SQLite for side projects', 0.673],
+  ['diff', 'Prefers British English spelling', 'Prefers metric units', 0.648],
+  ['diff', 'Works as a data engineer', 'Works as a data analyst', 0.918],
+  ['diff', 'Has a dog named Biscuit', 'Has a cat named Biscuit', 0.892],
+  ['diff', 'Runs Home Assistant on a Raspberry Pi', 'Runs Pi-hole on a Raspberry Pi', 0.747],
+  ['diff', 'Writes Python at work', 'Writes Rust at home', 0.726],
+  ['diff', 'Lives in Leipzig', 'Works in Berlin', 0.723],
+  ['diff', 'Enjoys hiking in spring', 'Enjoys cycling in spring', 0.844],
+]
+const atAngle = (c) => [new Float32Array([1, 0]), new Float32Array([c, Math.sqrt(1 - c * c)])]
+
+await test('the pairs table: rewordings caught, changes and different facts never', () => {
+  const wrong = []
+  let caught = 0
+  for (const [k, a, b, c] of PAIRS) {
+    const [va, vb] = atAngle(c)
+    const hit = !!store.findNearDuplicate({ text: b, kind: 'fact' }, [{ id: 'a', text: a, kind: 'fact' }], { vector: vb, vectors: new Map([['a', va]]) })
+    if (k === 'dup' && hit) caught++
+    if (k !== 'dup' && hit) wrong.push(`${k}: "${a}" / "${b}"`)
+  }
+  eq(wrong, [], 'false matches')
+  assert(caught >= 8, `caught ${caught} of 11 rewordings`)
+  return `${caught}/11 rewordings`
+})
+
+await test('words alone (no sidecar) still catch the plain rewordings, and a different kind is never one', () => {
+  const near = (b, a, kind = 'fact', kindA = 'fact') => !!store.findNearDuplicate({ text: b, kind }, [{ id: 'a', text: a, kind: kindA }])
+  assert(near('Works with Postgres 16', 'Uses Postgres 16 at work'), 'Postgres rewording')
+  assert(near('Import job migrated, export job next', 'The import job is migrated; the export job is next', 'state', 'state'), 'state rewording')
+  assert(!near('Import job migrated, export job next', 'The import job is migrated; the export job is next', 'fact', 'state'), 'across kinds')
+  assert(!near('Chapter 3 of the thesis is done', 'Chapter 2 of the thesis is done'), 'a changed number')
+})
+
+await test('saveMemory: nearDuplicate "return" answers with the kept memory; the default saves (the user\'s words, R1)', () => {
+  const HAL = { id: 'hal-8', username: 'hal' }
+  const kept = store.saveMemory(HAL, 'Uses Postgres 16 at work').memory
+  const tool = store.saveMemory(HAL, 'Works with Postgres 16', { by: 'assistant', nearDuplicate: 'return' })
+  assert(tool.ok && tool.duplicate && tool.near && tool.memory.id === kept.id, JSON.stringify(tool))
+  eq(store.listMemories(HAL).length, 1, 'the assistant\'s rewording was stored')
+  const news = store.saveMemory(HAL, 'Uses Postgres 17 at work now', { by: 'assistant', nearDuplicate: 'return' })
+  assert(news.ok && !news.duplicate, 'a changed version was answered as a duplicate')
+  const user = store.saveMemory(HAL, 'Works with Postgres 17 at the office', { by: 'user' })
+  assert(user.ok && !user.duplicate, 'the user\'s own words were refused')
+})
+
+await test('🔍 a duplicate memory_save is not a chip line, so Undo cannot delete the kept memory', async () => {
+  const IDA = { id: 'ida-9', username: 'ida' }
+  store.saveMemory(IDA, 'Prefers British spelling', { by: 'user' })
+  for (const t of ['Prefers British spelling', 'Prefers British English spelling']) {
+    const r = await tool.callTool('memory_save', { text: t }, CFG, { account: IDA })
+    assert(!r.isError && !/^\[memory: /m.test(text(r)) && /Already remembered as: Prefers British spelling/.test(text(r)), text(r))
+  }
+  eq(store.listMemories(IDA).length, 1, 'stored twice')
+})
+
 const failed = results.filter((r) => !r.pass)
 console.log(`\n${results.length - failed.length}/${results.length} passed`)
 try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}

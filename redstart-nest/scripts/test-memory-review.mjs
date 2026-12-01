@@ -874,6 +874,27 @@ await test('🔍 a reworded suggestion of the same words in the same chat is not
   eq(reviewStore.addSuggestions(CAROL, [{ op: 'add', text: 'Against AI (environment).', kind: 'fact', quote }], { conversationId: 'dup-1' }).length, 1, 'still blocked after the first was taken')
 })
 
+await test('a reworded add of a kept memory becomes an update of it (agent-memory D16)', () => {
+  const turns = [U('u1', 'We moved, I live in Leipzig, Germany now. Can you suggest a bakery?')]
+  const userMemories = [{ id: 'home', text: 'Lives in Leipzig', kind: 'fact', createdAt: 1 }]
+  const [op] = review.filterOps({ ops: [{ op: 'add', kind: 'fact', text: 'Lives in Leipzig, Germany', why: '', quote: 'I live in Leipzig, Germany now' }] }, { turns, userMemories })
+  assert(op && op.op === 'update' && op.targetId === 'home' && op.previousText === 'Lives in Leipzig', JSON.stringify(op))
+  // The model's own update of that memory and a converted add are one op.
+  const ops = review.filterOps({ ops: [
+    { op: 'update', id: 'home', kind: 'fact', text: 'Lives in Leipzig in Germany', why: '', quote: 'I live in Leipzig, Germany now' },
+    { op: 'add', kind: 'fact', text: 'Lives in Leipzig, Germany', why: '', quote: 'I live in Leipzig, Germany now' },
+  ] }, { turns, userMemories })
+  eq(ops.map((o) => `${o.op}:${o.targetId}`), ['update:home'], 'two updates of one memory')
+})
+
+await test('a near-duplicate of a pending suggestion is not added, from any chat (ACTION-ITEMS rewording)', () => {
+  const ED = { id: 'ed-11', username: 'ed' }
+  const [first] = reviewStore.addSuggestions(ED, [{ op: 'add', text: 'Runs Home Assistant on a Raspberry Pi', kind: 'fact', quote: 'q one here' }], { conversationId: 'c-1' })
+  assert(first, 'the first was not added')
+  eq(reviewStore.addSuggestions(ED, [{ op: 'add', text: 'Home Assistant runs on their Raspberry Pi', kind: 'fact', quote: 'q two there' }], { conversationId: 'c-2' }).length, 0, 'the rewording was added')
+  eq(reviewStore.addSuggestions(ED, [{ op: 'add', text: 'Runs Pi-hole on a Raspberry Pi', kind: 'fact', quote: 'q three' }], { conversationId: 'c-2' }).length, 1, 'a different fact was blocked')
+})
+
 review._setTestSeams()
 const failed = results.filter((r) => !r.pass)
 console.log(`\n${results.length - failed.length}/${results.length} passed`)

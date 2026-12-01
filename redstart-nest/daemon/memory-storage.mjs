@@ -248,7 +248,13 @@ export function getMemory(account, id, { projectId = null } = {}) {
  *
  * @returns {{ ok: true, memory: object, duplicate?: boolean } | { ok: false, error: string }}
  */
-export function saveMemory(account, text, { conversationId = null, fromWebTurn = false, projectId = null, via = null, by = null, kind, why, now = Date.now() } = {}) {
+//
+// `nearDuplicate: 'return'` (memory_save) also answers a near-duplicate of the
+// same kind with the existing memory, `duplicate: true, near: true`; the
+// default 'save' stores it (the user's own words are never refused or
+// rewritten: implementation doc R1). `vector` / `vectors` let the check use
+// cached vectors.
+export function saveMemory(account, text, { conversationId = null, fromWebTurn = false, projectId = null, via = null, by = null, kind, why, nearDuplicate = 'save', vector = null, vectors = null, now = Date.now() } = {}) {
   const norm = normalizeMemoryInput({ text, kind, why })
   if (norm.error) return { ok: false, error: norm.error }
   const data = read()
@@ -263,6 +269,10 @@ export function saveMemory(account, text, { conversationId = null, fromWebTurn =
       write(data)
     }
     return { ok: true, memory: withKind(existing), duplicate: true }
+  }
+  if (nearDuplicate === 'return') {
+    const near = findNearDuplicate({ text: norm.text, kind: norm.kind ?? 'fact' }, list.map(withKind), { vector, vectors })
+    if (near) return { ok: true, memory: near, duplicate: true, near: true }
   }
   if (list.length >= MAX_MEMORIES_PER_ACCOUNT) {
     return { ok: false, error: `This account already has ${MAX_MEMORIES_PER_ACCOUNT} memories, the limit. Ask the user which to forget (memory_forget), or they can remove some under Settings → Memory.` }
@@ -449,6 +459,79 @@ export async function searchMemories(memories, query, { embed, vectors: cached, 
     return { memory: m, score }
   })
   return scored.filter((s) => s.score > 0).sort((a, b) => b.score - a.score).slice(0, limit)
+}
+
+// ---------------------------------------------------------------------------
+// Near-duplicates (agent-memory plan D16, Phase 3.4)
+// ---------------------------------------------------------------------------
+// "Uses Postgres 16 at work" and "Works with Postgres 16" are one memory.
+// Exact text was the only check, so the assistant and the review re-added
+// rewordings. Two memories are near-duplicates when they are the same kind,
+// say the same numbers, agree on negation, and either share most content
+// words (Jaccard over light stems) or, when both have cached vectors, sit
+// very close.
+//
+// The thresholds are from a pairs table (test-memory.mjs, measured with
+// bge-small on 2026-12-01): 11 rewordings, 4 changes, 8 close but different.
+// Cosine alone cannot separate them: "Works as a data engineer" against
+// "... data analyst" scores 0.918, above three real rewordings (0.903-0.914).
+// Jaccard >= 0.66 or cosine >= 0.94 catches 8 of 11 rewordings and none of
+// the other 12. A miss costs a duplicate (what happened before); a false
+// match costs the assistant's save (memory_save answers with the existing
+// memory) or turns a review's add into an update the user decides.
+//
+// A NUMBER CHANGED IS NEVER A DUPLICATE (implementation doc R4): "Uses
+// Postgres 16" and "Uses Postgres 17 now" share every word but one, and the
+// second is news. tokens() drops one-character words, so without this rule
+// "Chapter 2 ... done" and "Chapter 3 ... done" score 1.0. Same for a
+// negation: "Deploys on Fridays" / "Never deploys on Fridays".
+
+export const NEAR_DUP_JACCARD = 0.66   // two words of three: "Lives in Leipzig" / "..., Germany"
+export const NEAR_DUP_COSINE = 0.94
+
+const lightStem = (w) => w.replace(/(ing|ed|es|s)$/, '').slice(0, 6)
+const NEGATION = /\b(?:not|no|never|none|nothing|without|cannot|no longer|stopped|\w+n['’]t)\b/i
+
+/** Share of content words two texts have in common (light stems). */
+export function wordOverlap(a, b) {
+  const A = new Set(tokens(a).map(lightStem))
+  const B = new Set(tokens(b).map(lightStem))
+  if (A.size === 0 || B.size === 0) return 0
+  let both = 0
+  for (const w of A) if (B.has(w)) both++
+  return both / (A.size + B.size - both)
+}
+
+const numbersIn = (t) => [...new Set(String(t).match(/\d+(?:[.,]\d+)*/g) ?? [])].sort().join(' ')
+
+/** Could these two be one memory at all? (kind, numbers, negation) */
+export function comparable(a, b) {
+  return (a.kind ?? 'fact') === (b.kind ?? 'fact')
+    && numbersIn(a.text) === numbersIn(b.text)
+    && NEGATION.test(a.text) === NEGATION.test(b.text)
+}
+
+/**
+ * The memory in `list` that `candidate` near-duplicates, best first, or null.
+ * `vector` is the candidate's and `vectors` the list's cached ones; either
+ * missing, words alone decide.
+ *
+ * @param {{ text: string, kind?: string }} candidate
+ * @param {{ id: string, text: string, kind?: string }[]} list
+ * @param {{ vector?: Float32Array | null, vectors?: Map<string, Float32Array> | null, jaccard?: number, cosine?: number }} [opts]
+ */
+export function findNearDuplicate(candidate, list, { vector = null, vectors = null, jaccard = NEAR_DUP_JACCARD, cosine = NEAR_DUP_COSINE } = {}) {
+  let best = null
+  for (const m of list) {
+    if (!comparable(candidate, m)) continue
+    const j = wordOverlap(candidate.text, m.text)
+    const v = vector && vectors ? vectors.get(m.id) : null
+    const c = v ? cosineSimilarity(vector, v) : 0
+    if (j < jaccard && c < cosine) continue
+    const score = Math.max(j, c)
+    if (!best || score > best.score) best = { memory: m, score }
+  }
+  return best?.memory ?? null
 }
 
 export function cosineSimilarity(a, b) {

@@ -461,6 +461,7 @@ export function filterOps(answer, { userMemories = [], projectMemories = [], pro
         if (replaces.some((id) => known.get(id)?.scope !== target.scope)) continue
       }
       seen.add(lower)
+      seen.add(`update:${target.m.id}`)
       out.push({
         op: 'update', text: norm.text, scope: target.scope, ...scoped(target.scope),
         targetId: target.m.id, previousText: target.m.text,
@@ -476,6 +477,16 @@ export function filterOps(answer, { userMemories = [], projectMemories = [], pro
     const scope = kind === 'state' ? (project ? 'project' : 'user') : (raw.scope === 'project' ? 'project' : 'user')
     if (scope === 'project' && !project) continue
     seen.add(lower)
+    // A rewording of a kept memory is an update of it, not a second memory
+    // (agent-memory D16): "Lives in Leipzig, Germany" beside "Lives in
+    // Leipzig". Words only here; the vectors are the consolidation pass's.
+    const near = memory.findNearDuplicate({ text: norm.text, kind }, scope === 'project' ? projectMemories : userMemories)
+    if (near) {
+      if (seen.has(`update:${near.id}`)) continue
+      seen.add(`update:${near.id}`)
+      out.push({ op: 'update', text: norm.text, scope, ...scoped(scope), targetId: near.id, previousText: near.text, ...extra })
+      continue
+    }
     out.push({ op: 'add', text: norm.text, scope, ...scoped(scope), ...extra })
   }
   return out
