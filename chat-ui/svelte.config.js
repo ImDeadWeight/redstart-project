@@ -15,6 +15,17 @@ const config = {
 		paths: {
 			relative: true
 		},
+		// One version per build. SvelteKit names the page's startup global
+		// after it (`__sveltekit_<hash of version.name>`), and its default is
+		// Date.now() taken each time the config is validated. withPwa's extra
+		// build pass validated it again, so index.html and the bundle could
+		// name different globals, and the app died on start with
+		// "Cannot read properties of undefined (reading 'data')": a black
+		// window (found 2026-11-30). The env var holds one value for this
+		// process and any build it spawns.
+		version: {
+			name: (process.env.CHAT_UI_BUILD_VERSION ??= Date.now().toString())
+		},
 		router: { type: 'hash' },
 		adapter: adapter({
 			pages: outDir,

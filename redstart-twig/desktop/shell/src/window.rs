@@ -12,17 +12,34 @@
 //! opens in a new window (a chat answer's citation, say) goes to the system
 //! browser if it is http(s) or mailto, and is dropped otherwise. Electron let
 //! those open as new app windows with the preload in them.
+//!
+//! Artifact popouts (`artifact_window`): the viewer's "open in a window" opens
+//! the artifact in a second Twig window instead of the system browser, so
+//! working on one with the agent needs no browser beside Twig. One window per
+//! artifact, labelled `artifact-<id>`. It is the chat UI again, on its own
+//! artifact page in window mode (`#/artifacts/<id>?window=1`: Twig's title
+//! bar, the viewer's toolbar, no sidebar), built exactly as the main window is
+//! (`app_window`), so the artifact sits in the same sandboxed frame it does
+//! beside a chat. An earlier version loaded Nest's content URL straight into
+//! the window: no toolbar, and an OS title bar that could not match Twig.
+//!
+//! It is NOT owned by the main window: Windows keeps an owned window in front
+//! of its owner whatever you click, so Twig could never be brought in front of
+//! its own popout (found 2026-11-30).
 
 use serde_json::json;
 use tauri::webview::NewWindowResponse;
 use tauri::window::Color;
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::bridge::BRIDGE_JS;
 use crate::{log, protocol};
 
 pub const LABEL: &str = "main";
+
+/// Artifact popouts are `artifact-<artifact id>`.
+pub const ARTIFACT_PREFIX: &str = "artifact-";
 
 /// The chat-ui renders a little large for a desktop window at 100%, so the
 /// whole page is zoomed, as Electron Twig did (UI_ZOOM 0.8). Uniformly, so
@@ -77,17 +94,32 @@ pub fn open_or_focus(app: &AppHandle) {
         return;
     }
     let origin = Url::parse(protocol::origin_url()).expect("origin URL");
-    let nav_origin = origin.clone();
+    if let Err(e) = app_window(app, LABEL, origin, "Redstart Twig", (1280.0, 860.0)) {
+        log::event("app", "window_failed", json!({ "reason": e.to_string() }));
+    }
+}
+
+/// A Twig window showing the chat UI at `url` (on the `twig` origin): the main
+/// window, or an artifact popout. Same frame, bridge, theme, zoom and
+/// containment for both.
+fn app_window(app: &AppHandle, label: &str, url: Url, title: &str, size: (f64, f64)) -> tauri::Result<WebviewWindow> {
+    let nav_origin = url.clone();
     let opener = app.clone();
-    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::CustomProtocol(origin))
-        .title("Redstart Twig")
-        .inner_size(1280.0, 860.0)
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::CustomProtocol(url))
+        .title(title)
+        .inner_size(size.0, size.1)
         .min_inner_size(480.0, 360.0);
     #[cfg(target_os = "macos")]
     let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
     #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false).shadow(true);
     let built = builder
+        // Redstart is dark-only (app.html). Without this the window follows
+        // the system theme, and Tauri hands that theme to WebView2's
+        // PreferredColorScheme, which is what draws WebView2's own UI: the
+        // right-click menu, native tooltips and pickers came out light on a
+        // light-mode system. The setting is per profile, so popouts share it.
+        .theme(Some(tauri::Theme::Dark))
         .background_color(BACKGROUND)
         .initialization_script(BRIDGE_JS)
         .on_new_window(move |url, _| {
@@ -107,14 +139,77 @@ pub fn open_or_focus(app: &AppHandle) {
             }
             ok
         })
-        .build();
-    match built {
-        Ok(w) => {
-            if let Err(e) = w.set_zoom(UI_ZOOM) {
-                log::event("app", "zoom_failed", json!({ "reason": e.to_string() }));
+        .build()?;
+    if let Err(e) = built.set_zoom(UI_ZOOM) {
+        log::event("app", "zoom_failed", json!({ "reason": e.to_string() }));
+    }
+    Ok(built)
+}
+
+/// The popout's label, from the artifact's id (a UUID). Anything else is
+/// refused rather than escaped: the label is only ever built from an id.
+pub fn artifact_label(id: &str) -> Option<String> {
+    let ok = !id.is_empty() && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
+    ok.then(|| format!("{ARTIFACT_PREFIX}{id}"))
+}
+
+fn artifact_title(title: Option<&str>) -> String {
+    match title.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => format!("{} \u{2014} Redstart Twig", t.chars().take(120).collect::<String>()),
+        None => "Artifact \u{2014} Redstart Twig".into(),
+    }
+}
+
+/// The popout's page: the chat UI's artifact page in window mode. The id is
+/// already label-safe (`artifact_label`), so it needs no escaping.
+pub fn artifact_page_url(id: &str) -> Url {
+    let mut u = Url::parse(protocol::origin_url()).expect("origin URL");
+    u.set_fragment(Some(&format!("/artifacts/{id}?window=1")));
+    u
+}
+
+/// The page tells a popout its artifact changed (`twig://artifact-changed`).
+pub const ARTIFACT_CHANGED: &str = "twig://artifact-changed";
+
+/// What the main window asked of an artifact popout (`twig_artifact_window`).
+pub enum ArtifactAction<'a> {
+    /// Open it, or bring the open one forward.
+    Open { title: Option<&'a str> },
+    /// The agent changed the artifact: the popout's viewer reloads, as the
+    /// panel's does. Never opens one. Ok(true) if it was open.
+    Changed,
+    Close,
+}
+
+pub fn artifact_window(app: &AppHandle, id: &str, action: ArtifactAction) -> Result<bool, String> {
+    let label = artifact_label(id).ok_or("Not an artifact id")?;
+    let existing = app.get_webview_window(&label);
+    match action {
+        ArtifactAction::Close => match existing {
+            Some(w) => w.close().map(|_| true).map_err(|e| e.to_string()),
+            None => Ok(false),
+        },
+        ArtifactAction::Changed => {
+            if existing.is_none() {
+                return Ok(false);
             }
+            app.emit_to(label.as_str(), ARTIFACT_CHANGED, json!({ "id": id })).map_err(|e| e.to_string())?;
+            Ok(true)
         }
-        Err(e) => log::event("app", "window_failed", json!({ "reason": e.to_string() })),
+        ArtifactAction::Open { title } => {
+            if let Some(w) = existing {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+                return Ok(true);
+            }
+            app_window(app, &label, artifact_page_url(id), &artifact_title(title), (1100.0, 820.0)).map_err(|e| {
+                log::event("app", "artifact_window_failed", json!({ "reason": e.to_string() }));
+                e.to_string()
+            })?;
+            log::event("app", "artifact_window_opened", serde_json::Value::Null);
+            Ok(true)
+        }
     }
 }
 
@@ -157,6 +252,28 @@ mod tests {
         for u in no {
             assert!(!is_artifact_view(&Url::parse(u).unwrap()), "{u}");
         }
+    }
+
+    #[test]
+    fn popout_labels_come_only_from_plain_ids() {
+        assert_eq!(
+            artifact_label("3f2c9a1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f").as_deref(),
+            Some("artifact-3f2c9a1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f")
+        );
+        // A plain word still cannot name the main window: it gets the prefix.
+        assert_eq!(artifact_label("main").as_deref(), Some("artifact-main"));
+        let long = "x".repeat(65);
+        for bad in ["", "../x", "a b", "a/b", "a:b", long.as_str()] {
+            assert!(artifact_label(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn popouts_show_the_chat_ui_artifact_page_on_the_twig_origin() {
+        let u = artifact_page_url("3f2c9a1e-7b4d");
+        let o = Url::parse(protocol::origin_url()).unwrap();
+        assert!(same_origin(&u, &o));
+        assert_eq!(u.fragment(), Some("/artifacts/3f2c9a1e-7b4d?window=1"));
     }
 
     #[test]

@@ -148,7 +148,33 @@ export interface TwigUpdatesApi {
 	onStatus: (cb: (status: TwigUpdateStatus) => void) => () => void;
 }
 
+/**
+ * Artifact popouts: a second Twig window with the artifact's own page in it
+ * (`#/artifacts/<id>?window=1`), where a browser would open a tab. One per
+ * artifact. The agent's writes are seen in the main window, which passes them
+ * on with `changed`; the popout hears them through `onChanged`.
+ */
+export interface TwigArtifactsApi {
+	/** Open the artifact's window, or bring the open one forward. Main window only. */
+	popout: (id: string, title?: string) => Promise<boolean>;
+	/** Tell its window (if one is open) the artifact changed. Main window only. */
+	changed: (id: string) => Promise<boolean>;
+	/** Close its window: from the main window, or a popout closing itself. */
+	close: (id: string) => Promise<boolean>;
+	/** In a popout: the main window says this artifact changed. Returns unsubscribe. */
+	onChanged: (cb: (id: string) => void) => () => void;
+}
+
+/**
+ * Whether this page is an artifact popout window rather than the app: the
+ * layout then shows only the title bar and the artifact. Read once, at load,
+ * so navigating inside the window (to a fork, say) keeps it a window.
+ */
+export const isArtifactWindow: boolean =
+	typeof location !== 'undefined' && /[?&]window=1(&|$)/.test(location.hash);
+
 interface TwigApi {
+	artifacts?: TwigArtifactsApi;
 	fs?: TwigFsApi;
 	mcp?: TwigMcpApi;
 	shell?: TwigShellApi;
@@ -164,6 +190,21 @@ function twigApi(): TwigApi | null {
 /** The Twig window controls, or null outside the Tauri Twig shell. */
 export function twigWindowApi(): TwigWindowApi | null {
 	return twigApi()?.window ?? null;
+}
+
+/** Twig's artifact popouts, or null outside the Tauri Twig shell (or an older one). */
+export function twigArtifactsApi(): TwigArtifactsApi | null {
+	return twigApi()?.artifacts ?? null;
+}
+
+/**
+ * The mascot the page shows (greeting, login, loading screen): the bird on its
+ * twig inside Twig, the bird in its nest everywhere else. The chat UI is one
+ * build for both apps, so it picks at runtime. tooling/make-mascot-assets.mjs
+ * writes both files.
+ */
+export function mascotSrc(): string {
+	return twigApi() ? '/redstart-twig.svg' : '/redstart.svg';
 }
 
 /** Twig's updater, or null outside the Tauri Twig shell. */

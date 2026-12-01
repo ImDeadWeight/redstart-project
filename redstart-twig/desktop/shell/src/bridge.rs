@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::window::{artifact_window, ArtifactAction};
 use crate::{log, shell, update};
 
 pub const BRIDGE_JS: &str = include_str!("bridge.js");
@@ -122,6 +123,39 @@ pub fn twig_window(window: WebviewWindow, action: String) -> Result<Value, Strin
     r.map(|_| Value::Null).map_err(|e| e.to_string())
 }
 
+/// The artifact viewer's popout: a second window showing an artifact
+/// (window.rs, `artifact_window`). Only the main window may ask; the popouts
+/// themselves have no IPC at all.
+///
+/// `async` is load-bearing: a synchronous command runs on the main thread, and
+/// building a window there deadlocks on Windows (the new WebView2 waits on the
+/// thread that is waiting for it). That froze the whole app, with a blank
+/// popout whose close button did nothing (found 2026-11-30).
+#[tauri::command]
+pub async fn twig_artifact_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    action: String,
+    id: String,
+    title: Option<String>,
+) -> Result<Value, String> {
+    let label = window.label();
+    let from_main = label == crate::window::LABEL;
+    // A popout may close itself (its artifact was deleted there), nothing else.
+    let own = label.strip_prefix(crate::window::ARTIFACT_PREFIX) == Some(id.as_str());
+    if !(from_main || (own && action == "close")) {
+        log::event("security", "artifact_window_caller_denied", Value::Null);
+        return Err("Not available here".into());
+    }
+    let action = match action.as_str() {
+        "open" => ArtifactAction::Open { title: title.as_deref() },
+        "changed" => ArtifactAction::Changed,
+        "close" => ArtifactAction::Close,
+        other => return Err(format!("Unknown artifact window action: {other}")),
+    };
+    artifact_window(&app, &id, action).map(|open| json!(open))
+}
+
 /// Settings → Updates. `status` is cheap; `check` blocks for the download.
 #[tauri::command]
 pub async fn twig_update(app: AppHandle, action: String, value: Option<bool>) -> Result<Value, String> {
@@ -171,7 +205,7 @@ mod tests {
 
     #[test]
     fn the_script_calls_only_commands_that_exist() {
-        for cmd in ["'twig'", "'twig_pick_root'", "'twig_window'", "'twig_update'"] {
+        for cmd in ["'twig'", "'twig_pick_root'", "'twig_window'", "'twig_update'", "'twig_artifact_window'"] {
             assert!(BRIDGE_JS.contains(cmd), "bridge.js never calls {cmd}");
         }
     }

@@ -69,7 +69,8 @@ fn main() {
             bridge::twig,
             bridge::twig_pick_root,
             bridge::twig_window,
-            bridge::twig_update
+            bridge::twig_update,
+            bridge::twig_artifact_window
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -191,7 +192,8 @@ pub fn quit(app: &AppHandle, relaunch: bool) {
     log::event("app", "quit", json!({ "relaunch": relaunch }));
     // The window goes at once, so closing feels like closing; the rest is
     // invisible (or the installer's own progress bar).
-    if let Some(w) = app.get_webview_window(window::LABEL) {
+    // Artifact popouts too.
+    for w in app.webview_windows().values() {
         let _ = w.hide();
     }
     let twigd = s.twigd.lock().unwrap().clone();

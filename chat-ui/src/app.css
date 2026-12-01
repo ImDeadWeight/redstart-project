@@ -274,6 +274,14 @@ html.twig-desktop .min-h-svh {
 	min-height: calc(100svh - var(--twig-titlebar-height));
 }
 
+/* A Twig artifact popout (+layout adds the class): the artifact runs edge to
+ * edge, so body's reserved scrollbar gutter (`scrollbar-gutter: stable`
+ * above), invisible beside the app's dark panels, showed as a dark bar down
+ * the right side only. Nothing in the window scrolls the body anyway. */
+html.artifact-window body {
+	scrollbar-gutter: auto;
+}
+
 /* The sidebar container is position:fixed (ignores body padding) — shift it
  * below the strip and shorten it by the same amount. */
 html.twig-desktop [data-slot='sidebar-container'] {

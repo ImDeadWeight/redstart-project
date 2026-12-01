@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mascotSrc } from '$lib/utils/twig';
 	import { fadeInView } from '$lib/actions/fade-in-view.svelte';
 	import { serverStore } from '$lib/stores/server.svelte';
 
@@ -17,7 +18,7 @@
 	use:fadeInView={{ duration: 300 }}
 >
 	<img
-		src="/redstart.svg"
+		src={mascotSrc()}
 		alt="Redstart"
 		class="mx-auto mb-5"
 		style="width: 80px; height: 80px; image-rendering: pixelated;"
