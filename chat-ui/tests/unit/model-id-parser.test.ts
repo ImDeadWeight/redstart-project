@@ -26,6 +26,26 @@ describe('parseModelId', () => {
 		});
 	});
 
+	it('reads a model file path as the file name, never its drive or folders', () => {
+		// Upstream llama-server reports the loaded file's path as the model id.
+		for (const raw of [
+			'E:/Redstart/Models/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf',
+			'C:\\Users\\someone\\Models\\Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf',
+			'/home/someone/models/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf',
+			'Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf'
+		]) {
+			expect(parseModelId(raw)).toMatchObject({
+				raw,
+				orgName: null,
+				modelName: 'Qwen3.6',
+				params: '35B',
+				activatedParams: 'A3B'
+			});
+		}
+		// An org/name:quant id is not a path.
+		expect(parseModelId('unsloth/Qwen3-8B:Q4_K_M')).toMatchObject({ orgName: 'unsloth', quantization: 'Q4_K_M' });
+	});
+
 	it('extracts model parameters correctly', () => {
 		expect(parseModelId('model-100B-BF16')).toMatchObject({ params: '100B' });
 		expect(parseModelId('model-100B:Q4_K_M')).toMatchObject({ params: '100B' });
