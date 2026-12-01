@@ -43,6 +43,7 @@ import * as memory from './memory-storage.mjs'
 import * as store from './memory-review-store.mjs'
 import { completionsInFlight, getUpstreamPort, onCompletionBegin } from './completion-activity.mjs'
 import { readTheWebRecently } from './memory-tool.mjs'
+import { cachedVectors, currentEmbedder } from './memory-vectors.mjs'
 import { logEvent } from './logger.mjs'
 
 export const MAX_MESSAGE_CHARS = 2000
@@ -213,6 +214,43 @@ const INSTRUCTIONS = [
   'At most three ops. An empty list is right when the conversation holds nothing worth keeping.',
 ].join('\n\n')
 
+// ---------------------------------------------------------------------------
+// Which kept memories the reviewer sees (agent-memory D15, Phase 3.5)
+// ---------------------------------------------------------------------------
+// At most MAX_EXISTING_SHOWN per scope. They used to be the newest, so past
+// sixty an update or a merge could never reach an older memory, and the
+// reviewer re-added it in other words. Over the cap, the sixty are the ones
+// the branch's user text is about (the share of a memory's words the user
+// said; a cached vector's closeness when the caller has them), then the
+// newest; and they are listed newest first as before, so a scope under the
+// cap gets exactly the request it always did.
+
+/**
+ * @param {object[]} list newest first
+ * @param {string} userText the branch's user messages
+ * @param {{ vector?: Float32Array | null, vectors?: Map<string, Float32Array> | null }} [opts]
+ */
+export function memoriesForReview(list, userText, { vector = null, vectors = null } = {}) {
+  if (list.length <= MAX_EXISTING_SHOWN) return list
+  const score = (m) => {
+    const kw = memory.keywordScore(m.text, userText)
+    const v = vector && vectors ? vectors.get(m.id) : null
+    const c = v ? memory.cosineSimilarity(vector, v) : 0
+    return Math.max(kw, c >= memory.RECALL_COSINE_FLOOR ? c : 0)
+  }
+  const keep = new Set(list
+    .map((m, i) => ({ m, i, s: score(m) }))
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .slice(0, MAX_EXISTING_SHOWN)
+    .map((x) => x.m.id))
+  return list.filter((m) => keep.has(m.id))
+}
+
+function pendingLine(p) {
+  const what = p.op === 'add' ? `add (${p.kind ?? 'fact'})` : p.op === 'update' ? `update of [${p.targetId}]` : `forget [${p.targetId}]`
+  return `- ${what}: ${p.text}`
+}
+
 function memoryLine(m, now) {
   const kind = m.kind ?? 'fact'
   let label = kind
@@ -229,15 +267,25 @@ function memoryLine(m, now) {
  * `think` is the profile's memoryReview.think (8.3): off unless a profile
  * turns it on.
  */
-export function buildReviewRequest({ turns, userMemories = [], projectMemories = [], project = null, model = null, now = Date.now(), think = false }) {
+//
+// `pending` is the scope's suggestions still waiting for the user (D15; the
+// ACTION-ITEMS bug: a second review reworded what the first proposed).
+// `vector` / `vectors`: the branch's and the kept memories' cached vectors,
+// for which memories are shown (memoriesForReview).
+export function buildReviewRequest({ turns, userMemories = [], projectMemories = [], project = null, pending = [], vector = null, vectors = null, model = null, now = Date.now(), think = false }) {
+  const userText = turns.filter((t) => t.role === 'user').map((t) => t.text).join('\n')
   const lines = (list, label) => list.length
-    ? list.slice(0, MAX_EXISTING_SHOWN).map((m) => memoryLine(m, now)).join('\n')
+    ? memoriesForReview(list, userText, { vector, vectors }).map((m) => memoryLine(m, now)).join('\n')
     : `(none ${label})`
   const parts = [`Kept about the user:\n${lines(userMemories, 'yet')}`]
   if (project) {
     parts.push(`This conversation is in the user's project "${project.name}". Use scope "project" for the project's work and its state, and "user" for the user. Kept for the project:\n${lines(projectMemories, 'yet')}`)
   } else {
     parts.push('This conversation is in no project: use scope "user".')
+  }
+  const waiting = pending.filter((p) => p.scope !== 'project' || (project && p.projectId === project.id))
+  if (waiting.length) {
+    parts.push(`Already suggested and waiting for the user to decide. Do not propose any of these again, in any wording:\n${waiting.map(pendingLine).join('\n')}`)
   }
   let n = 0
   const body = turns.map((t) => {
@@ -393,7 +441,7 @@ const FUNCTION_WORDS = new Set([
  *
  * @returns {{ op, text, kind?, why?, scope, projectId?, targetId?, previousText?, replaces?, quote }[]}
  */
-export function filterOps(answer, { userMemories = [], projectMemories = [], project = null, isDismissed = () => false, turns = null, conversation = null, refused = null } = {}) {
+export function filterOps(answer, { userMemories = [], projectMemories = [], project = null, pending = [], isDismissed = () => false, turns = null, conversation = null, refused = null } = {}) {
   const ops = Array.isArray(answer?.ops) ? answer.ops : []
   const branchTurns = turns ?? (conversation ? branchForReview(conversation, new Set()).turns : [])
   const userTexts = branchTurns.filter((t) => t.role === 'user').map((t) => t.text)
@@ -440,6 +488,10 @@ export function filterOps(answer, { userMemories = [], projectMemories = [], pro
     if (norm.error || looksSecret(norm.text) || looksSecret(why)) continue
     const lower = norm.text.toLowerCase()
     if (remembered.has(lower) || seen.has(lower) || isDismissed(norm.text)) continue
+    // Already waiting for the user in other words (D15): in Automatic mode
+    // it would be applied beside the suggestion the user has yet to decide.
+    const peers = pending.filter((p) => p.op === raw.op && (raw.op === 'add' || p.targetId === cleanId(raw.id)))
+    if (memory.findNearDuplicate({ text: norm.text, kind }, peers.map((p) => ({ ...p, kind: p.kind ?? 'fact' })))) continue
     const quote = citedQuote(raw.quote, userTexts, `${norm.text} ${why}`)
     if (!quote) continue
     if (kind !== 'guidance') {
@@ -656,11 +708,15 @@ export async function reviewConversation({ account, conversationId, config, now 
   const unsubscribe = onCompletionBegin(() => yielded.abort())
   const call = (b) => callModel(b, { signal: yielded.signal })
   try {
+    // What is already waiting for the user (D15), and the vectors that pick
+    // which sixty memories are shown when a scope has more (memoriesForReview).
+    const pending = store.listSuggestions(account)
+    const shownBy = await reviewVectors(account, project, turns, userMemories, projectMemories)
     let ops
     let repaired = 0
     try {
-      ({ ops, repaired } = await runReview(call, buildReviewRequest({ turns, userMemories, projectMemories, project, model, now, think }), {
-        userMemories, projectMemories, project, turns,
+      ({ ops, repaired } = await runReview(call, buildReviewRequest({ turns, userMemories, projectMemories, project, pending, ...shownBy, model, now, think }), {
+        userMemories, projectMemories, project, turns, pending,
         isDismissed: (text) => store.isDismissed(account, text),
       }))
     } catch (err) {
@@ -694,6 +750,27 @@ export async function reviewConversation({ account, conversationId, config, now 
   } finally {
     unsubscribe()
     running.delete(key)
+  }
+}
+
+/**
+ * The branch's vector and the kept memories' cached ones, only when a scope
+ * is over the shown cap (otherwise every memory is shown and nothing is
+ * asked of the sidecar). Never throws; {} without a sidecar.
+ */
+async function reviewVectors(account, project, turns, userMemories, projectMemories) {
+  if (userMemories.length <= MAX_EXISTING_SHOWN && projectMemories.length <= MAX_EXISTING_SHOWN) return {}
+  const embed = currentEmbedder()
+  if (!embed) return {}
+  try {
+    const text = turns.filter((t) => t.role === 'user').map((t) => t.text).join('\n')
+    const v = await embed([text], { timeoutMs: 2000 })
+    if (!Array.isArray(v) || !v[0]) return {}
+    const vectors = new Map(cachedVectors(memory.scopeKey(account), userMemories))
+    if (project) for (const [id, x] of cachedVectors(memory.scopeKey(account, project.id), projectMemories)) vectors.set(id, x)
+    return { vector: v[0], vectors }
+  } catch {
+    return {}
   }
 }
 

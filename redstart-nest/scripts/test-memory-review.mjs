@@ -895,6 +895,58 @@ await test('a near-duplicate of a pending suggestion is not added, from any chat
   eq(reviewStore.addSuggestions(ED, [{ op: 'add', text: 'Runs Pi-hole on a Raspberry Pi', kind: 'fact', quote: 'q three' }], { conversationId: 'c-2' }).length, 1, 'a different fact was blocked')
 })
 
+console.log('\n-- what the reviewer is shown (agent-memory plan D15, Phase 3.5) --')
+
+await test('over sixty, the memories the branch is about are shown, newest first; under, the request is unchanged', () => {
+  const turns = [U('u1', 'We finally moved the billing database off Postgres to SQLite.')]
+  const filler = Array.from({ length: 70 }, (_, i) => ({ id: `f${i}`, text: `Enjoys hiking trail number ${i} in spring`, kind: 'fact', createdAt: 1000 + i }))
+  const old = { id: 'pg', text: 'Uses Postgres 16 for billing', kind: 'fact', createdAt: 1 }
+  const list = [...filler].reverse().concat(old)   // newest first, the Postgres memory oldest
+  const shown = review.memoriesForReview(list, turns[0].text)
+  eq(shown.length, review.MAX_EXISTING_SHOWN, 'how many shown')
+  assert(shown.some((m) => m.id === 'pg'), 'the old memory the chat is about was not shown')
+  assert(shown.every((m, i) => i === 0 || m.createdAt <= shown[i - 1].createdAt), 'not newest first')
+  const c = review.buildReviewRequest({ turns, userMemories: list }).messages[1].content
+  assert(c.includes('[pg] (fact) Uses Postgres 16 for billing'), 'the request lacks the old memory')
+  const few = list.slice(0, 10)
+  eq(review.memoriesForReview(few, turns[0].text), few, 'under the cap, changed')
+})
+
+await test('the pending suggestions are listed, this project\'s and the user\'s only; none, no section', () => {
+  const turns = [U('u1', 'I keep bees.')]
+  const pending = [
+    { op: 'add', kind: 'fact', text: 'Keeps bees', scope: 'user' },
+    { op: 'update', kind: 'state', text: 'Hive two is split', scope: 'project', projectId: 'p1', targetId: 's1' },
+    { op: 'forget', kind: 'fact', text: 'Has no garden', scope: 'project', projectId: 'other', targetId: 'g9' },
+  ]
+  const c = review.buildReviewRequest({ turns, project: { id: 'p1', name: 'Apiary' }, pending }).messages[1].content
+  assert(c.includes('waiting for the user to decide') && c.includes('- add (fact): Keeps bees') && c.includes('- update of [s1]: Hive two is split'), c)
+  assert(!c.includes('Has no garden'), 'another project\'s suggestion was shown')
+  assert(!review.buildReviewRequest({ turns }).messages[1].content.includes('waiting for the user'), 'a section with nothing pending')
+})
+
+await test('an op that rewords a pending suggestion is dropped (same op, same target)', () => {
+  const turns = [U('u1', 'My Home Assistant box is a Raspberry Pi, and the thesis chapter two is finished now.')]
+  const pending = [
+    { op: 'add', kind: 'fact', text: 'Runs Home Assistant on a Raspberry Pi' },
+    { op: 'update', kind: 'state', text: 'Thesis chapter two is finished', targetId: 'th' },
+  ]
+  const userMemories = [{ id: 'th', text: 'Writing thesis chapter two', kind: 'state', createdAt: 1 }, { id: 'zz', text: 'Writing a novel', kind: 'state', createdAt: 2 }]
+  const run = (op) => review.filterOps({ ops: [op] }, { turns, userMemories, pending })
+  eq(run({ op: 'add', kind: 'fact', text: 'Home Assistant runs on their Raspberry Pi', why: '', quote: 'My Home Assistant box is a Raspberry Pi' }).length, 0, 'a reworded pending add')
+  eq(run({ op: 'update', id: 'th', kind: 'state', text: 'The thesis chapter two is finished', why: '', quote: 'the thesis chapter two is finished now' }).length, 0, 'a reworded pending update')
+  eq(run({ op: 'update', id: 'zz', kind: 'state', text: 'The thesis chapter two is finished', why: '', quote: 'the thesis chapter two is finished now' }).length, 1, 'an update of another memory was dropped')
+})
+
+await test('a review shows the model what is pending', async () => {
+  const FRED = { id: 'fred-12', username: 'fred' }
+  reviewStore.addSuggestions(FRED, [{ op: 'add', text: 'Plays the cello on weekends', kind: 'fact', quote: 'I play the cello' }], { conversationId: 'elsewhere' })
+  chat('v35-1', FRED.id)
+  fakeModel({ ops: [] })
+  await review.reviewConversation({ account: FRED, conversationId: 'v35-1', config: CFG })
+  assert(calls.length === 1 && calls[0].messages[1].content.includes('- add (fact): Plays the cello on weekends'), 'the pending suggestion was not in the request')
+})
+
 review._setTestSeams()
 const failed = results.filter((r) => !r.pass)
 console.log(`\n${results.length - failed.length}/${results.length} passed`)

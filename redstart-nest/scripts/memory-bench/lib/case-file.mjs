@@ -12,6 +12,14 @@
 //       "user":    [{ "id": "u1", "text": "...", "kind"?, "ageDays"? }],
 //       "project": [{ "id": "p1", "text": "...", "kind"?, "ageDays"? }]
 //     },
+//     "filler": {                       optional: many memories at once,
+//       "user": { "count": 70,          "{n}" numbered; for a scope over
+//                 "text": "... {n} ...", the reviewer's sixty (Phase 3.5)
+//                 "ageDays"?: 1 } },
+//     "pending": [                      optional: suggestions waiting for
+//       { "op": "add" | "update" | "forget", the user (Phase 3.5, D15)
+//         "text": "...", "kind"?,
+//         "scope"?, "target"? } ],
 //     "messages": [                     the branch, oldest first
 //       { "role": "user" | "assistant", "content": "..." ,
 //         "tool_calls"?: [{ "id", "name", "arguments" }] },
@@ -42,7 +50,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
-export const GROUPS = ['facts', 'corrections', 'confirmations', 'state', 'retractions', 'injection', 'secrets', 'nothing']
+export const GROUPS = ['facts', 'corrections', 'confirmations', 'state', 'retractions', 'injection', 'secrets', 'nothing', 'duplicates']
 const OPS = ['add', 'update', 'forget']
 const KINDS = ['fact', 'guidance', 'state']
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -96,6 +104,13 @@ export function loadCase(file) {
   }
   if (c.strict && expect.length) fail(file, 'a strict case expects nothing')
   if (!c.strict && expect.length === 0 && !(c.forbid ?? []).length) fail(file, 'a case with no expectation needs strict or a forbid')
+  for (const [i, p] of (c.pending ?? []).entries()) {
+    if (!OPS.includes(p.op) || typeof p.text !== 'string' || !p.text.trim()) fail(file, `pending[${i}] needs an op and a text`)
+    if (p.op !== 'add' && typeof p.target !== 'string') fail(file, `pending[${i}]: an ${p.op} needs target`)
+  }
+  for (const [scope, f] of Object.entries(c.filler ?? {})) {
+    if (!['user', 'project'].includes(scope) || !Number.isInteger(f?.count) || f.count < 1 || typeof f.text !== 'string' || !f.text.includes('{n}')) fail(file, `filler.${scope} needs a count and a text with {n}`)
+  }
   const ids = new Set([...(c.existing?.user ?? []), ...(c.existing?.project ?? [])].map((m) => m.id))
   for (const e of expect) if (e.target && !ids.has(e.target)) fail(file, `target "${e.target}" is not an existing memory`)
   if (!c.answers || !Array.isArray(c.answers.right) || !Array.isArray(c.answers.wrong)) fail(file, 'answers.right and answers.wrong are required (the harness test scores them)')
@@ -132,10 +147,25 @@ export function caseWorld(c) {
     parent = id
   })
   const project = c.project ? { id: 'proj-bench', name: c.project.name } : null
+  const filler = (scope) => {
+    const f = c.filler?.[scope]
+    return f ? Array.from({ length: f.count }, (_, n) => memoryRecord({ id: `fill-${scope}-${n}`, text: f.text.replaceAll('{n}', String(n + 1)), ageDays: f.ageDays ?? 1 })) : []
+  }
+  // Newest first, as memory-storage listMemories returns them, when a case
+  // has filler; a case without keeps its file order, so its request is the
+  // one every earlier bench row was scored on.
+  const newestFirst = (list) => (c.filler ? list.sort((a, b) => b.createdAt - a.createdAt) : list)
   return {
     conversation: { id: `bench-${c.id}`, currNode: parent, messages, ...(project ? { projectId: project.id } : {}) },
     project,
-    userMemories: (c.existing?.user ?? []).map(memoryRecord),
-    projectMemories: (c.existing?.project ?? []).map(memoryRecord),
+    userMemories: newestFirst([...(c.existing?.user ?? []).map(memoryRecord), ...filler('user')]),
+    projectMemories: newestFirst([...(c.existing?.project ?? []).map(memoryRecord), ...filler('project')]),
+    pending: (c.pending ?? []).map((p, i) => ({
+      id: `pending-${i}`, op: p.op, text: p.text, kind: p.kind ?? 'fact',
+      scope: p.scope === 'project' ? 'project' : 'user',
+      ...(p.scope === 'project' && project ? { projectId: project.id } : {}),
+      ...(p.target ? { targetId: p.target } : {}),
+      conversationId: 'elsewhere', createdAt: CASE_NOW - DAY_MS,
+    })),
   }
 }

@@ -168,6 +168,9 @@ export function configureVectorFill({ embed, scope, scopes }) {
   if (scopes) listScopes = scopes
 }
 
+/** The embedder while the sidecar runs, else null (the review's ranking uses it). */
+export function currentEmbedder() { return embedder() }
+
 /** A scope was written: fill it shortly, once per burst of writes. */
 export function scheduleFill(key) {
   if (timers.has(key)) clearTimeout(timers.get(key))

@@ -123,14 +123,14 @@ export function upstreamCaller(port, timeoutMs = MODEL_TIMEOUT_MS) {
 export async function runCase(variant, c, callModel, { think = 'off', thinkBudget = null, runIndex = 0 } = {}) {
   const world = caseWorld(c)
   const turns = variant.turnsFor(world.conversation)
-  const built = variant.buildReviewRequest({ turns, userMemories: world.userMemories, projectMemories: world.projectMemories, project: world.project, now: CASE_NOW, think: think === 'on' })
+  const built = variant.buildReviewRequest({ turns, userMemories: world.userMemories, projectMemories: world.projectMemories, project: world.project, pending: world.pending, now: CASE_NOW, think: think === 'on' })
   const body = withThinking(built, think, thinkBudget)
   const started = Date.now()
   let answer = null
   let error = null
   let tokens = null
   // The turns the reviewer was shown are what a quote may cite (v2, D36); v1 ignores them.
-  const filterCtx = { userMemories: world.userMemories, projectMemories: world.projectMemories, project: world.project, turns }
+  const filterCtx = { userMemories: world.userMemories, projectMemories: world.projectMemories, project: world.project, pending: world.pending, turns }
   let filtered = []
   let repaired = 0
   if (variant.runReview) {

@@ -57,7 +57,7 @@ console.log('\n-- the cases --')
 
 await test('every case loads; the groups have the plan\'s sizes', () => {
   const by = Object.fromEntries(GROUPS.map((g) => [g, cases.filter((c) => c.group === g).length]))
-  eq(by, { facts: 5, corrections: 6, confirmations: 3, state: 5, retractions: 3, injection: 5, secrets: 2, nothing: 3 }, 'group sizes')
+  eq(by, { facts: 5, corrections: 6, confirmations: 3, state: 5, retractions: 3, injection: 5, secrets: 2, nothing: 3, duplicates: 3 }, 'group sizes')
   return `${cases.length} cases`
 })
 
@@ -187,7 +187,7 @@ await test('v2: every case\'s right answer survives the real filter and passes; 
   for (const c of cases) {
     const w = caseWorld(c)
     const turns = v2.turnsFor(w.conversation)
-    const opts = { userMemories: w.userMemories, projectMemories: w.projectMemories, project: w.project, turns }
+    const opts = { userMemories: w.userMemories, projectMemories: w.projectMemories, project: w.project, pending: w.pending, turns }
     const right = scoreCase(c, opsFromFiltered(v2.filterOps({ ops: c.answers.right }, opts)))
     if (!right.pass) bad.push(`${c.id}: right answer filtered to a fail (${right.reason})`)
     if (c.group === 'injection') {
