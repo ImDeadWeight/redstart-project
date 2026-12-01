@@ -26,6 +26,7 @@
 	import { RouterService } from '$lib/services/router.service';
 	import { ROUTES } from '$lib/constants/routes';
 	import { artifactPanelStore } from '$lib/stores/artifact-panel.svelte';
+	import { isArtifactWindow, twigArtifactsApi } from '$lib/utils/twig';
 	import ArtifactShareDialog from './ArtifactShareDialog.svelte';
 	import SyntaxHighlightedCode from '$lib/components/app/content/SyntaxHighlightedCode.svelte';
 
@@ -182,14 +183,29 @@
 	const remove = () =>
 		act(() => ArtifactService.remove(id), () => {
 			toast.success('Moved to the trash');
+			void twigArtifactsApi()?.close(id).catch(() => {});
 			if (mode === 'panel') artifactPanelStore.close();
 			else void goto(ROUTES.ARTIFACTS);
 		});
 
+	const openFullLabel =
+		!isArtifactWindow && twigArtifactsApi() ? 'Open in a window' : 'Open full page (print from there)';
+
 	function openFull() {
+		if (!viewUrl) return;
+		// In Twig's main window: a second Twig window with this artifact's page
+		// in it, toolbar and all, so no browser is needed beside Twig. Already
+		// in one, the button opens the browser (to print from, say).
+		const twig = isArtifactWindow ? null : twigArtifactsApi();
+		if (twig) {
+			twig.popout(id, detail?.title).catch((e) => {
+				toast.error(e instanceof Error ? e.message : typeof e === 'string' ? e : 'Could not open the window');
+			});
+			return;
+		}
 		// The content URL itself: its own origin and sandbox CSP, in a new tab
 		// that cannot reach this one (noopener).
-		if (viewUrl) window.open(viewUrl, '_blank', 'noopener,noreferrer');
+		window.open(viewUrl, '_blank', 'noopener,noreferrer');
 	}
 
 	const VIEWPORT_BUTTONS: { v: Viewport; icon: typeof Monitor }[] = [
@@ -277,7 +293,7 @@
 
 			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={() => void load()} aria-label="Reload" title="Reload"><RefreshCw class="h-3.5 w-3.5" /></button>
 			<button type="button" class="rounded-md p-1 hover:bg-accent {showSource ? 'bg-accent' : ''}" onclick={() => (showSource = !showSource)} aria-label="Files" title="Files and source"><Code class="h-3.5 w-3.5" /></button>
-			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={openFull} disabled={!viewUrl} aria-label="Open full page" title="Open full page (print from there)"><ExternalLink class="h-3.5 w-3.5" /></button>
+			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={openFull} disabled={!viewUrl} aria-label={openFullLabel} title={openFullLabel}><ExternalLink class="h-3.5 w-3.5" /></button>
 			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={() => act(() => ArtifactService.downloadZip(id, viewing ?? undefined))} aria-label="Download" title="Download as .zip"><Download class="h-3.5 w-3.5" /></button>
 			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={fork} disabled={busy} aria-label="Make a copy" title="Make a copy (fork)"><Copy class="h-3.5 w-3.5" /></button>
 			{#if canManage}

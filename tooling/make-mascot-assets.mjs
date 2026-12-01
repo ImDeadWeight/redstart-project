@@ -13,7 +13,11 @@
  * - Android: launcher icons (legacy, round and adaptive foreground) and the
  *   splash screens.
  *
- * All of these show the nest drawing: the chat UI is one build shared by both
+ * - redstart-twig.svg: the twig drawing, which the chat UI shows in those
+ *   same places when it runs inside Twig (mascotSrc() in
+ *   chat-ui/src/lib/utils/twig.ts).
+ *
+ * The rest show the nest drawing: the chat UI is one build shared by both
  * apps. Twig's own app icons come from make-icon.mjs --variant twig.
  */
 
@@ -40,6 +44,7 @@ const svg = toSvg(nest)
 const chatUi = 'chat-ui'
 for (const rel of ['redstart-nest/public/redstart.svg', 'redstart-nest/assets/redstart.svg', `${chatUi}/static/redstart.svg`, `${chatUi}/static/favicon.svg`]) write(rel, svg)
 write(`${chatUi}/static/favicon-dark.svg`, toSvg(withOutline(nest, 'W')))
+write(`${chatUi}/static/redstart-twig.svg`, toSvg(loadMascot('twig')))
 
 // ── Android ──────────────────────────────────────────────────────────────────
 const res = `${chatUi}/android/app/src/main/res`

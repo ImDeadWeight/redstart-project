@@ -31,7 +31,8 @@
 	import * as Tooltip from '$lib/components/ui/tooltip';
 	import { isRouterMode, serverStore } from '$lib/stores/server.svelte';
 	import { config, settingsStore } from '$lib/stores/settings.svelte';
-	import { twigShellApi, twigWindowApi } from '$lib/utils/twig';
+	import { isArtifactWindow, twigShellApi, twigWindowApi } from '$lib/utils/twig';
+	import { installTitleTooltips } from '$lib/utils/title-tooltips';
 	import TwigTitleBar from '$lib/components/app/misc/TwigTitleBar.svelte';
 	import NotEncryptedBanner from '$lib/components/app/misc/NotEncryptedBanner.svelte';
 	import { ROUTES } from '$lib/constants/routes';
@@ -343,6 +344,9 @@
 		goto(RouterService.settings('server'));
 	}
 
+	// Every `title` tooltip in the app's own style, not the system theme's.
+	onMount(() => installTitleTooltips());
+
 	onMount(() => {
 		// Route every authenticated request's 401 through the auth store so a
 		// dead session drops back to the login gate. Registered here at runtime
@@ -358,7 +362,8 @@
 		// Twig desktop only (no-op elsewhere): mirror local stdio MCP servers
 		// from twig-mcp.json into the settings list. Runs on mount, not on
 		// server-props load, because local servers exist without a Nest.
-		void mcpStore.syncLocalServersFromTwig();
+		// The main window's job: a popout only shows an artifact.
+		if (!isArtifactWindow) void mcpStore.syncLocalServersFromTwig();
 
 		// Handle QR deep links while the app is already running
 		if (isCapacitorAndroid()) {
@@ -389,6 +394,7 @@
 	const twigWindow = twigWindowApi();
 	$effect(() => {
 		if (inTwigShell) document.documentElement.classList.add('twig-desktop');
+		if (isArtifactWindow) document.documentElement.classList.add('artifact-window');
 	});
 
 	// Sync settings when server props are loaded
@@ -466,7 +472,7 @@
 	// re-check on every unrelated settings change.
 	let healthCheckKey: string | null = null;
 	$effect(() => {
-		if (!browser) return;
+		if (!browser || isArtifactWindow) return;
 
 		// Auth unresolved: a check now would be sent with a stale token or none.
 		if (!authStore.checked) return;
@@ -568,6 +574,12 @@
 			onRetry={retryConnect}
 			onOpenSettings={onNative ? openServerSettings : undefined}
 		/>
+	{:else if isArtifactWindow}
+		<!-- A Twig artifact popout: the title bar above, the artifact's page,
+		     and nothing of the app around it. -->
+		<div class="flex h-dvh w-full flex-col overflow-hidden">
+			{@render children?.()}
+		</div>
 	{:else}
 		<Sidebar.Provider bind:open={sidebarOpen}>
 			<div class="flex h-dvh w-full">

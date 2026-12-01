@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mascotSrc } from '$lib/utils/twig';
 	import { authStore } from '$lib/stores/auth.svelte';
 
 	let username = $state('');
@@ -30,7 +31,7 @@
      in step with it, or the two pre-chat screens differ from each other. -->
 <div class="fixed inset-0 z-9999 flex items-center justify-center bg-background">
 	<form onsubmit={handleSubmit} class="flex w-full max-w-xs flex-col items-center gap-6 px-6">
-		<img src="/redstart.svg" alt="Redstart" width="64" height="64" style="image-rendering: pixelated" />
+		<img src={mascotSrc()} alt="Redstart" width="64" height="64" style="image-rendering: pixelated" />
 
 		<div class="flex flex-col items-center gap-1">
 			<h1 class="text-xl font-bold tracking-tight text-white">Redstart</h1>

@@ -5,7 +5,8 @@
 // load. It is Electron's preload, rebuilt over Tauri's IPC: the same object
 // shape, so the chat-ui's feature detection and call sites are unchanged
 // (chat-ui/src/lib/utils/twig.ts). New since Electron:
-// `window` (the page draws its own title bar buttons) and `updates`.
+// `window` (the page draws its own title bar buttons), `updates` and
+// `artifacts` (popout windows).
 //
 // Tauri's internals are read lazily, inside each call, never at the top level:
 // this script makes no assumption about running after Tauri's own.
@@ -79,6 +80,16 @@
       setAuto: (on) => invoke('twig_update', { action: 'set-auto', value: !!on }),
       install: () => invoke('twig_update', { action: 'install' }),
       onStatus: (cb) => subscribe('twig://update-status', cb),
+    },
+    // Artifact popouts: a second Twig window with the artifact's own page in
+    // it (window.rs), instead of a browser tab. `changed` reaches only one
+    // that is already open (it resolves false otherwise); the popout hears it
+    // through `onChanged`.
+    artifacts: {
+      popout: (id, title) => invoke('twig_artifact_window', { action: 'open', id, title: title ?? null }),
+      changed: (id) => invoke('twig_artifact_window', { action: 'changed', id }),
+      close: (id) => invoke('twig_artifact_window', { action: 'close', id }),
+      onChanged: (cb) => subscribe('twig://artifact-changed', (p) => cb(p.id)),
     },
     // Local stdio MCP servers. twigd spawns them from twig-mcp.json and pipes
     // newline-framed JSON-RPC; the chat-ui's MCP SDK client speaks the protocol.

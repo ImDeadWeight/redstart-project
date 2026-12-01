@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mascotSrc } from '$lib/utils/twig';
 	// Shares the login page's shell (see LoginForm.svelte) so the pre-chat states
 	// — loading, connection error — look like one continuous screen. The chat is
 	// never revealed behind this; the layout gates on it.
@@ -47,7 +48,7 @@
 <div class="fixed inset-0 z-9999 flex items-center justify-center bg-background">
 	<div class="flex w-full max-w-xs flex-col items-center gap-6 px-6">
 		<img
-			src="/redstart.svg"
+			src={mascotSrc()}
 			alt="Redstart"
 			width="64"
 			height="64"

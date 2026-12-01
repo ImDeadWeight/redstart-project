@@ -11,6 +11,8 @@
  * draft while you hold one).
  */
 
+import { twigArtifactsApi } from '$lib/utils/twig';
+
 interface OpenArtifact {
 	id: string;
 	/** The chat it was opened from; null on the artifact's own page. */
@@ -47,6 +49,9 @@ class ArtifactPanelStore {
 	 * is the open one.
 	 */
 	noteResult(conversationId: string, id: string, created: boolean) {
+		// A Twig popout showing this artifact reloads too (no-op elsewhere, or
+		// when it has no window).
+		void twigArtifactsApi()?.changed(id).catch(() => {});
 		if (this.open?.id === id) {
 			this.revision++;
 			return;
