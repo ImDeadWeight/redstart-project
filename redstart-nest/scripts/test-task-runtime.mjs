@@ -503,6 +503,27 @@ await test('the model goes away mid-task: waiting_model, then the task goes on f
   eq(w.calls.length, 1, 'the tool ran once, not again')
 })
 
+await test('the model is still loading (503 "Loading model"): waiting_model, then it runs, not failed', async () => {
+  // llama-server's port opens before the weights are loaded; until they are,
+  // every completion is a 503. A task that started then used to fail.
+  const loading = () => new Response('{"error":{"message":"Loading model","type":"unavailable_error","code":503}}', { status: 503 })
+  fakeWorld([loading, say('ready now')])
+  const conv = newConversation()
+  const t = start(conv)
+  await waitFor(() => ended(t.id), 'end')
+  eq(statusOf(t.id), 'done', 'done, not failed')
+  assert(store.readEvents(t.id).some((e) => e.status === 'waiting_model'), 'was waiting_model')
+  eq(branchOf(conv).at(-1).content, 'ready now', 'the reply')
+})
+
+await test('any other upstream error still fails the task', async () => {
+  fakeWorld([() => new Response('{"error":{"message":"bad request"}}', { status: 400 })])
+  const conv = newConversation()
+  const t = start(conv)
+  await waitFor(() => ended(t.id), 'end')
+  eq(statusOf(t.id), 'failed', 'failed')
+})
+
 await test('a chat\'s completion in flight goes first (D29)', async () => {
   let busy = 1
   const w = fakeWorld([say('after the chat')], { completionsInFlight: () => busy })

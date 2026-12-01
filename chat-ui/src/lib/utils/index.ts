@@ -19,6 +19,7 @@ export {
 } from './api-fetch';
 export { getServerBaseUrl, isCapacitorAndroid } from './server-url';
 export { validateApiKey } from './api-key-validation';
+export { visionUnavailableText } from './vision-hint';
 
 // Attachment utilities
 export { getAttachmentDisplayItems, isMcpPrompt, isMcpResource } from './attachment-display';

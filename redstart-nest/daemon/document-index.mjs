@@ -34,6 +34,9 @@ import * as path from 'path'
 import initSqlJs from 'sql.js'
 import { TRASH_DIR_NAME } from './trash.mjs'
 import { logEvent } from './logger.mjs'
+import { CHATS_DIR } from './conversation-workspace.mjs'
+
+const CHAT_WORKSPACES_PREFIX = `${CHATS_DIR}/`
 
 export const INDEX_FILE = 'document-index.sqlite'
 export const INDEXABLE_EXTENSIONS = new Set(['.pdf', '.docx', '.xlsx', '.txt', '.md', '.csv', '.json', '.html', '.py', '.js'])
@@ -317,11 +320,19 @@ export async function syncScope({ dir, scope, grantId = null, root, extract, emb
 }
 
 /** One source's chunks, filtered by folder in JS (a "%" or "_" in a name is not a wildcard). */
-function sourceChunks(h, { scope, grantId = null, pathPrefix = null, pathPrefixes = null }) {
+function sourceChunks(h, { scope, grantId = null, pathPrefix = null, pathPrefixes = null, onlyChatWorkspace }) {
   const g = grantCond(grantId)
   let all = rows(h, `SELECT path, ord, text, vector FROM chunks WHERE scope = ? AND ${g.cond}`, [scope, ...g.params])
     .map((r) => ({ path: r.path, ord: r.ord, text: r.text, vector: fromBlob(r.vector), scope, grantId: grantId ?? null }))
   if (pathPrefix) all = all.filter((c) => c.path.startsWith(pathPrefix))
+  // Chat workspaces (chats/<id>/): only the one named, or none for null.
+  // Left undefined, every one is searched. A chat's workspace holds what that
+  // chat made and unpacked: one unzipped repo there topped every other chat's
+  // searches (found 2026-11-30).
+  if (onlyChatWorkspace !== undefined) {
+    const keep = onlyChatWorkspace ? `${onlyChatWorkspace}/` : null
+    all = all.filter((c) => !c.path.startsWith(CHAT_WORKSPACES_PREFIX) || (keep !== null && c.path.startsWith(keep)))
+  }
   // A grant scope narrowed to folders: only chunks under one of them. []
   // matches nothing, never everything.
   if (Array.isArray(pathPrefixes)) all = all.filter((c) => pathPrefixes.some((pre) => c.path.startsWith(pre)))
@@ -334,9 +345,9 @@ function sourceChunks(h, { scope, grantId = null, pathPrefix = null, pathPrefixe
  * of the scope's root, for a project chat (projects-plan D14). It narrows
  * inside the scope and can never widen it.
  */
-export async function searchScope({ dir, scope, grantId = null, query, queryVector = null, limit = 6, pathPrefix = null, pathPrefixes = null }) {
+export async function searchScope({ dir, scope, grantId = null, query, queryVector = null, limit = 6, pathPrefix = null, pathPrefixes = null, onlyChatWorkspace }) {
   const { db: h } = await db(dir)
-  return rankChunks(sourceChunks(h, { scope, grantId, pathPrefix, pathPrefixes }), query, queryVector).slice(0, limit)
+  return rankChunks(sourceChunks(h, { scope, grantId, pathPrefix, pathPrefixes, onlyChatWorkspace }), query, queryVector).slice(0, limit)
 }
 
 /**
@@ -344,7 +355,7 @@ export async function searchScope({ dir, scope, grantId = null, query, queryVect
  * the set, so ranking each alone and merging would not compare). Each hit's
  * chunk says which scope and grant it came from.
  *
- * @param {{ dir: string, sources: { scope: string, grantId?: string | null, pathPrefix?: string | null, pathPrefixes?: string[] | null }[], query: string, queryVector?: Float32Array | null, limit?: number }} args
+ * @param {{ dir: string, sources: { scope: string, grantId?: string | null, pathPrefix?: string | null, pathPrefixes?: string[] | null, onlyChatWorkspace?: string | null }[], query: string, queryVector?: Float32Array | null, limit?: number }} args
  */
 export async function searchSources({ dir, sources, query, queryVector = null, limit = 6 }) {
   const { db: h } = await db(dir)

@@ -9,7 +9,8 @@
 //     links, oversized and unreadable files are skipped; a time budget leaves
 //     the rest pending and says so
 //   - ISOLATION: one account's search never returns another account's passage
-//   - conversation workspaces (chats/<id>/) are searched (Phase 1 uploads)
+//   - a conversation's workspace (chats/<id>/) is searched from that
+//     conversation only (Phase 1 uploads; other chats' since 2026-11-30)
 //   - the result numbers passages, names files, links each source (Phase 2)
 //   - the store keeps grant_id (5b needs no schema change), persists across a
 //     reopen, and a corrupt index is rebuilt rather than fatal
@@ -156,13 +157,31 @@ await test('🔍 ISOLATION: Alice\'s search never returns Bob\'s passage, and th
   assert(both.content[0].text.includes('bob.md') && !both.content[0].text.includes('handbook.md'), both.content[0].text)
 })
 
-await test('conversation workspaces are searched, and results cite, link and say words-only', async () => {
-  const r = await tool.callTool('search_documents', { query: 'BLUEFINCH launch' }, CFG, { account: ALICE })
+await test("a conversation's workspace is searched from that conversation, and results cite, link and say words-only", async () => {
+  const r = await tool.callTool('search_documents', { query: 'BLUEFINCH launch' }, CFG, { account: ALICE, conversationId: 'conv-9' })
   const text = r.content[0].text
   assert(/^\[1\] chats\/conv-9\/notes\.txt \(part 1\)/m.test(text), text)
   assert(/Cite each claim/.test(text) && /words only/.test(text), text)
   const link = r.content.find((c) => c.type === 'resource_link')
   assert(link && link.uri === '/files/download?path=' + encodeURIComponent('chats/conv-9/notes.txt'), JSON.stringify(r.content))
+})
+
+await test("🔍 another chat's workspace is not searched, nor any from a call with no chat (2026-11-30)", async () => {
+  // A repo one chat unzipped into its workspace had topped every other
+  // chat's searches. Your own documents outside chats/ are still searched.
+  for (const ctx of [{ account: ALICE, conversationId: 'conv-other' }, { account: ALICE }]) {
+    const r = await tool.callTool('search_documents', { query: 'BLUEFINCH launch codename' }, CFG, ctx)
+    assert(!r.content[0].text.includes('notes.txt') && !r.content[0].text.includes('codename is BLUEFINCH'), `${JSON.stringify(ctx)}: ${r.content[0].text}`)
+    assert(!r.content.some((c) => c.type === 'resource_link' && c.uri.includes('chats')), 'a link into another chat')
+    const own = await tool.callTool('search_documents', { query: 'four weeks notice' }, CFG, ctx)
+    assert(/handbook\.md/.test(own.content[0].text), own.content[0].text)
+  }
+  // A folder merely named like a chat id prefix is not a workspace of it.
+  fs.mkdirSync(path.join(aliceRoot, 'chats', 'conv-90'), { recursive: true })
+  fs.writeFileSync(path.join(aliceRoot, 'chats', 'conv-90', 'x.txt'), 'KINGFISHER lives in conv-90.')
+  const near = await tool.callTool('search_documents', { query: 'KINGFISHER' }, CFG, { account: ALICE, conversationId: 'conv-9' })
+  assert(!near.content[0].text.includes('lives in conv-90') && !near.content[0].text.includes('x.txt'), near.content[0].text)
+  fs.rmSync(path.join(aliceRoot, 'chats', 'conv-90'), { recursive: true, force: true })
 })
 
 await test('with an embedder: vectors are stored and a paraphrase finds the passage', async () => {

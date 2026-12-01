@@ -115,6 +115,12 @@ export function addSuggestions(account, proposals, { conversationId, now = Date.
   const list = data.suggestions[key] || []
   const dismissed = new Set(data.dismissed[key] || [])
   const pending = new Set(list.map(suggestionKey))
+  // The same words of the same chat, proposed again in other words: the
+  // reviewer is not shown what is pending, so a second review of a chat
+  // rewords what the first one proposed. Found 2026-11-30: two suggestions,
+  // "…mainly due to…" and "…due to its…", one quote, one conversation.
+  const quoteKey = (conv, op, quote) => (conv && quote ? `${conv}\u0000${op}\u0000${textHash(quote)}` : null)
+  const pendingQuotes = new Set(list.map((s) => quoteKey(s.conversationId, s.op, s.quote)).filter(Boolean))
   const added = []
   for (const p of proposals) {
     const norm = normalizeText(p.text)
@@ -122,7 +128,10 @@ export function addSuggestions(account, proposals, { conversationId, now = Date.
     const op = p.op === 'update' || p.op === 'forget' ? p.op : 'add'
     const h = suggestionKey({ op, text: norm.text })
     if (dismissed.has(h) || pending.has(h)) continue
+    const q = quoteKey(conversationId, op, p.quote)
+    if (q && pendingQuotes.has(q)) continue
     pending.add(h)
+    if (q) pendingQuotes.add(q)
     const s = {
       id: crypto.randomUUID(),
       op,

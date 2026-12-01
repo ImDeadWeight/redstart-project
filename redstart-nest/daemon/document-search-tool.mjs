@@ -33,6 +33,7 @@ import { fileLink } from './tool-result-links.mjs'
 import { configDir } from './platform-paths.mjs'
 import { logEvent } from './logger.mjs'
 import { projectForCall, ensureProjectFiles } from './projects-storage.mjs'
+import { workspaceRelative } from './conversation-workspace.mjs'
 
 export const TOOL_NAME = 'search_documents'
 const SNIPPET_CHARS = 900
@@ -73,7 +74,7 @@ export function toolDefs(cfg) {
   return [{
     name: TOOL_NAME,
     description:
-      'Search the text of the user\'s own documents on this server: files they uploaded or attached to chats, documents you created, and files in their conversation workspaces (pdf, docx, xlsx, txt, md, csv, json, html). ' +
+      'Search the text of the user\'s own documents on this server: files they uploaded, documents you created, and the files of THIS conversation (attached or made in it) (pdf, docx, xlsx, txt, md, csv, json, html). Other conversations\' files are not searched. ' +
       'Returns the most relevant passages, numbered, each naming its file. Use it when the user asks what their documents say, or refers to a file they gave you. ' +
       'Cite every claim from a passage with its number and file name, e.g. [2] contract.pdf, and say plainly when nothing relevant was found rather than answering from memory. ' +
       'When the organization has a shared documents folder it searches the parts of it this user may read too, and marks those passages "Shared:". ' +
@@ -196,7 +197,11 @@ export async function callTool(name, args, cfg, ctx) {
       logEvent('documents', 'project_folder_failed', { reason: err.message })
     }
   }
-  const everywhere = [{ scope }, ...sharedSrc, ...(projectSrc ? [projectSrc] : [])]
+  // The user's own documents, with this chat's workspace but no other chat's
+  // (decided 2026-11-30): a repo one chat unzipped had topped every other
+  // chat's searches. A call with no conversation sees no workspace.
+  const ownSrc = { scope, onlyChatWorkspace: ctx?.conversationId ? workspaceRelative(ctx.conversationId) : null }
+  const everywhere = [ownSrc, ...sharedSrc, ...(projectSrc ? [projectSrc] : [])]
   const projectFirst = projectSrc && args?.scope !== 'all'
   let hits = projectFirst
     ? await searchScope({ dir: indexDir(), scope: projectSrc.scope, grantId: PROJECT_GRANT, query, queryVector, limit })

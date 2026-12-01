@@ -75,7 +75,12 @@ export class ModelGone extends Error {}
 export function isModelGoneError(err) {
   if (err instanceof ModelGone) return true
   const text = `${err?.message ?? ''} ${err?.cause?.code ?? ''} ${err?.cause?.message ?? ''}`
-  return /fetch failed|ECONNREFUSED|ECONNRESET|socket hang up|terminated|other side closed|UND_ERR/i.test(text)
+  if (/fetch failed|ECONNREFUSED|ECONNRESET|socket hang up|terminated|other side closed|UND_ERR/i.test(text)) return true
+  // llama-server listens before its weights are in memory and answers every
+  // completion with 503 "Loading model" until they are. The port is up, so
+  // refresh() lets the turn through; without this the task failed on a model
+  // that was a few seconds from ready (found in a real chat, 2026-11-24).
+  return /HTTP 503\b[\s\S]*loading model/i.test(text)
 }
 
 export function sleep(ms, signal) {

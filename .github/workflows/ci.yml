@@ -159,6 +159,9 @@ jobs:
       - name: "Security: vision projectors (saved names, pairing, --mmproj)"
         run: node scripts/test-projector.mjs
 
+      - name: "Security: Add vision (exact-match repo lookup, projector-only download, pairing)"
+        run: node scripts/test-vision-finder.mjs
+
       - name: "Security: view_image and linked images (byte-sniffed, own folder only)"
         run: node scripts/test-view-image.mjs
 

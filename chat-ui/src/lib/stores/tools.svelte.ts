@@ -6,6 +6,7 @@ import { config } from '$lib/stores/settings.svelte';
 import { twigFsApi } from '$lib/utils/twig';
 import { isDestructiveClass } from '$lib/stores/tools/tool-class';
 import { toolDisplayName } from '$lib/stores/tools/tool-display';
+import { clientToolsForServerRun, type ClientToolSpec } from '$lib/stores/tools/server-run-tools';
 import {
 	LOCAL_OVERRIDDEN_CAPABILITY,
 	suppressedServerToolNames
@@ -410,27 +411,13 @@ class ToolsStore {
 	 * 7.1): every enabled tool that is not Nest's own (Nest offers those
 	 * itself), and not ask_user / update_plan (the server answers those).
 	 * Twig's local files, llama-server's built-ins, the sandbox, and MCP
-	 * servers this browser reaches directly. At most 64, as Nest accepts.
+	 * servers this browser reaches directly, plus artifact_check (Nest's, but
+	 * answered here). At most 64, as Nest accepts. See server-run-tools.ts.
 	 */
-	getClientToolsForServerRun(): {
-		name: string;
-		description: string;
-		inputSchema: Record<string, unknown>;
-	}[] {
-		const hostResolved = new Set(['ask_user', 'update_plan']);
-		return this.getEnabledToolsForLLM()
-			.filter(
-				(def) => !hostResolved.has(def.function.name) && !mcpStore.isNestTool(def.function.name)
-			)
-			.slice(0, 64)
-			.map((def) => ({
-				name: def.function.name,
-				description: def.function.description ?? '',
-				inputSchema: (def.function.parameters as Record<string, unknown>) ?? {
-					type: 'object',
-					properties: {}
-				}
-			}));
+	getClientToolsForServerRun(): ClientToolSpec[] {
+		return clientToolsForServerRun(this.getEnabledToolsForLLM(), (name) =>
+			mcpStore.isNestTool(name)
+		);
 	}
 
 	get allToolDefinitions(): OpenAIToolDefinition[] {

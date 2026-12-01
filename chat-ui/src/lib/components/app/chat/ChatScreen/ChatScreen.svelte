@@ -36,13 +36,14 @@
 	import { config } from '$lib/stores/settings.svelte';
 	import { serverLoading, serverError, isRouterMode } from '$lib/stores/server.svelte';
 	import { modelsStore, modelOptions, selectedModelId } from '$lib/stores/models.svelte';
-	import { isFileTypeSupported, filterFilesByModalities } from '$lib/utils';
+	import { isFileTypeSupported, filterFilesByModalities, visionUnavailableText } from '$lib/utils';
 	import { parseFilesToMessageExtras, processFilesToChatUploaded } from '$lib/utils/browser-only';
 	import { workspaceAvailable, isWorkspaceOnlyFile } from '$lib/utils/workspace-upload';
 	import { onMount } from 'svelte';
 	import ChatScreenGreeting from './ChatScreenGreeting.svelte';
 	import ChatScreenTaskBar from './ChatScreenTaskBar.svelte';
 	import { tasksStore } from '$lib/stores/tasks.svelte';
+	import { authStore } from '$lib/stores/auth.svelte';
 	import { isChatRun } from '$lib/services/task.service';
 
 	let { showCenteredEmpty = false } = $props();
@@ -335,7 +336,8 @@
 		};
 		const { supportedFiles, unsupportedFiles, modalityReasons } = filterFilesByModalities(
 			generallySupported,
-			capabilities
+			capabilities,
+			visionUnavailableText(authStore.isAdmin)
 		);
 
 		const allUnsupportedFiles = [...generallyUnsupported, ...unsupportedFiles];

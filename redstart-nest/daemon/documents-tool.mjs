@@ -33,6 +33,14 @@ import { resolveUserRoot } from './user-scope.mjs'
 import { fileLink } from './tool-result-links.mjs'
 import { inspectImageFile, IMAGE_EXTENSIONS } from './image-info.mjs'
 import { isWellFormedConversationId, workspaceRelative } from './conversation-workspace.mjs'
+import { modelHasVision } from './linked-images.mjs'
+import { getUpstreamPort } from './completion-activity.mjs'
+
+// Whether the model loaded on this server reads images. A seam so the suite
+// can answer it without a llama-server.
+let visionProbe = () => modelHasVision(getUpstreamPort())
+/** Test seam: replace the vision probe (null restores the real one). */
+export function _setVisionProbe(fn) { visionProbe = fn ?? (() => modelHasVision(getUpstreamPort())) }
 
 const FORMATS = [
   'markdown', 'docx', 'pdf',
@@ -573,7 +581,7 @@ export const VIEW_IMAGE_MAX_BYTES = 4 * 1024 * 1024
  * (chat UI, or the task runner) fetches a linked image for a model that can
  * see, for that request only, so the transcript holds one line, not base64.
  */
-function viewImage(docCfg, args, conversationId) {
+async function viewImage(docCfg, args, conversationId) {
   const imgPath = args?.path
   if (!imgPath || typeof imgPath !== 'string') {
     return { isError: true, content: [{ type: 'text', text: 'Missing required argument: path' }] }
@@ -595,10 +603,15 @@ function viewImage(docCfg, args, conversationId) {
   const size = info.width && info.height ? `${info.width}×${info.height} ` : ''
   const kb = Math.round(info.bytes / 1024)
   const lines = [`${relativePath}: ${size}${info.mimeType.slice(6).toUpperCase()}, ${kb} KB.`]
-  if (info.bytes > VIEW_IMAGE_MAX_BYTES) {
+  // Said as a fact, not "if you cannot see it…": a text-only model cannot
+  // tell that a picture is missing, and on 2026-11-20 Ornith (no projector)
+  // described three generated pictures in detail from its own prompts.
+  if (!await visionProbe()) {
+    lines.push('The model loaded on this Redstart server cannot read images (it has no vision projector), so the picture is NOT shown to you. Do not describe what is in it: tell the user you cannot see images with the current model. The user can still see it.')
+  } else if (info.bytes > VIEW_IMAGE_MAX_BYTES) {
     lines.push(`It is larger than ${VIEW_IMAGE_MAX_BYTES / 1048576} MB, so it is not shown to you. Describe it from its name and size, or make a smaller copy with run_python and view that.`)
   } else {
-    lines.push('The picture is attached to this result for you to look at. If you cannot see it, the model loaded on this server cannot read images: say so rather than guessing.')
+    lines.push('The picture is attached to this result for you to look at.')
   }
   return { content: [{ type: 'text', text: lines.join('\n') }, fileLink(relativePath, { bytes: info.bytes, mimeType: info.mimeType })] }
 }
@@ -742,7 +755,7 @@ export async function callTool(name, args, cfg, ctx) {
   }
   if (name === 'view_image') {
     try {
-      return viewImage(docCfg, args, ctx?.conversationId)
+      return await viewImage(docCfg, args, ctx?.conversationId)
     } catch (err) {
       return { isError: true, content: [{ type: 'text', text: `Failed to open image: ${err.message}` }] }
     }

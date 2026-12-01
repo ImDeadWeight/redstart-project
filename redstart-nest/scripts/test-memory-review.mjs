@@ -588,6 +588,22 @@ await test('a dismissed forget does not block the same text being proposed as an
   eq(added.length, 1, 'the add was blocked by the dismissed forget')
 })
 
+await test('🔍 a reworded suggestion of the same words in the same chat is not added twice', () => {
+  // Found 2026-11-30: two reviews of one chat proposed the same fact in two
+  // wordings, citing one quote; both sat in the user's pending list.
+  const quote = 'i am generally against ai, mostly because of the environmental impact'
+  const [first] = reviewStore.addSuggestions(CAROL, [{ op: 'add', text: 'Is against AI, mainly due to environmental impact.', kind: 'fact', quote }], { conversationId: 'dup-1' })
+  assert(first, 'the first was not added')
+  const again = reviewStore.addSuggestions(CAROL, [{ op: 'add', text: 'Is generally against AI due to its environmental impact.', kind: 'fact', quote }], { conversationId: 'dup-1' })
+  eq(again.length, 0, 'the rewording was added')
+  // Another chat quoting the same words, or another op on them, is its own.
+  eq(reviewStore.addSuggestions(CAROL, [{ op: 'add', text: 'Dislikes AI for environmental reasons.', kind: 'fact', quote }], { conversationId: 'dup-2' }).length, 1, 'another chat blocked')
+  eq(reviewStore.addSuggestions(CAROL, [{ op: 'update', text: 'Strongly against AI.', kind: 'fact', quote, targetId: 'm1' }], { conversationId: 'dup-1' }).length, 1, 'an update blocked by an add')
+  // Once decided, the words may be proposed again.
+  reviewStore.takeSuggestion(CAROL, first.id)
+  eq(reviewStore.addSuggestions(CAROL, [{ op: 'add', text: 'Against AI (environment).', kind: 'fact', quote }], { conversationId: 'dup-1' }).length, 1, 'still blocked after the first was taken')
+})
+
 review._setTestSeams()
 const failed = results.filter((r) => !r.pass)
 console.log(`\n${results.length - failed.length}/${results.length} passed`)
