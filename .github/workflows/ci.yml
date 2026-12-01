@@ -293,7 +293,7 @@ jobs:
         run: node scripts/test-profiles-last.mjs
 
   security-platform:
-    name: Security: network, TLS, shell, plugins
+    name: "Security: network, TLS, shell, plugins"
     runs-on: ubuntu-latest
     env:
       # The security tests stub Electron (scripts/electron-stub.mjs via
@@ -520,7 +520,7 @@ jobs:
         run: node scripts/test-plugin-install-network.mjs
 
   chat-ui:
-    name: chat-ui: tests and types
+    name: "chat-ui: tests and types"
     runs-on: ubuntu-latest
     env:
       # The security tests stub Electron (scripts/electron-stub.mjs via

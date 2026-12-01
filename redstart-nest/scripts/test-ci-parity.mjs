@@ -136,6 +136,25 @@ test('a job that runs the Caddy suites fetches the pinned Caddy first', () => {
   }
 })
 
+// 2026-11-30: PR #68 named two jobs `Security: network, …` and `chat-ui: …`
+// unquoted. YAML reads "key: value" there as a nested mapping, the whole file
+// is invalid, and GitHub ran none of CI's jobs (only CodeQL, a separate
+// workflow) until it was found by eye. Every check above reads the file as
+// text, so they all passed. No YAML parser is a dependency, so this is the
+// rule for that one mistake: a plain scalar may not contain ": ".
+test('🔍 no unquoted name, run or other plain value in the workflow contains ": " (invalid YAML)', () => {
+  const bad = []
+  fs.readFileSync(workflow, 'utf8').split(/\r?\n/).forEach((line, i) => {
+    if (/^\s*#/.test(line)) return
+    const m = /^\s*(?:- )?[A-Za-z_][\w-]*: (.*)$/.exec(line)
+    if (!m) return
+    const value = m[1].replace(/\s+#.*$/, '')
+    if (/^["'|>[{&*!]/.test(value) || value.startsWith('${{')) return
+    if (/: /.test(value)) bad.push(`line ${i + 1}: ${line.trim()}`)
+  })
+  assert(bad.length === 0, `quote these values:\n        ${bad.join('\n        ')}`)
+})
+
 const passed = results.filter(r => r.pass).length
 console.log(`\n${passed}/${results.length} passed`)
 process.exit(passed === results.length ? 0 : 1)
