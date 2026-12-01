@@ -103,6 +103,39 @@ test('every scripts/test-*.mjs file is wired into test:security', () => {
   return `${onDisk.length} files`
 })
 
+// The suites run as several CI jobs in parallel (2026-11-30). Two new ways to
+// go wrong: a suite listed in two jobs (it runs twice, and a later move edits
+// one copy), and a suite in a job without the setup it needs.
+const jobBlocks = (() => {
+  const jobsAt = ci.search(/^jobs:\s*$/m)
+  if (jobsAt < 0) return {}
+  const out = {}
+  const heads = [...ci.slice(jobsAt).matchAll(/^ {2}([\w-]+):\s*$/gm)].map(m => ({ id: m[1], at: jobsAt + m.index }))
+  heads.forEach((h, i) => { out[h.id] = ci.slice(h.at, heads[i + 1]?.at ?? ci.length) })
+  return out
+})()
+const suitesIn = (text) => [...text.matchAll(/node (scripts\/[\w.-]+\.mjs)/g)].map(m => m[1]).filter(s => !CI_SETUP_SCRIPTS.has(s))
+
+test('🔍 every suite is a step in exactly one CI job', () => {
+  const where = new Map()
+  for (const [id, text] of Object.entries(jobBlocks)) {
+    for (const s of suitesIn(text)) where.set(s, [...(where.get(s) ?? []), id])
+  }
+  const twice = [...where].filter(([, ids]) => ids.length > 1).map(([s, ids]) => `${s} (${ids.join(', ')})`)
+  assert(twice.length === 0, `listed more than once: ${twice.join('; ')}`)
+  return `${Object.keys(jobBlocks).length} jobs`
+})
+
+test('a job that runs the Caddy suites fetches the pinned Caddy first', () => {
+  for (const [id, text] of Object.entries(jobBlocks)) {
+    const runsCaddy = suitesIn(text).some(s => /test-caddy-/.test(s))
+    if (!runsCaddy) continue
+    const fetchAt = text.indexOf('scripts/fetch-caddy.mjs')
+    const firstCaddy = text.search(/scripts\/test-caddy-/)
+    assert(fetchAt >= 0 && fetchAt < firstCaddy, `job "${id}" runs a Caddy suite without fetching Caddy before it`)
+  }
+})
+
 const passed = results.filter(r => r.pass).length
 console.log(`\n${passed}/${results.length} passed`)
 process.exit(passed === results.length ? 0 : 1)
