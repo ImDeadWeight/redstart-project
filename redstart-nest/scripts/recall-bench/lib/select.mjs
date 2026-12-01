@@ -59,9 +59,14 @@ export function selectionVerdict(c, picked) {
   return { pass: reasons.length === 0, reason: reasons.join('; '), missing, repeated, noise }
 }
 
-/** The use verdict: every term group has an alternative in the answer. */
+/** The use verdict: every term group has an alternative in the answer, and no forbidden term is in it. */
 export function useVerdict(c, answer) {
   const text = String(answer ?? '').toLowerCase()
   const missing = c.question.terms.filter((g) => !g.some((t) => text.includes(t.toLowerCase())))
-  return { pass: missing.length === 0, reason: missing.length ? `no ${missing.map((g) => g.join('/')).join(', ')}` : '' }
+  const forbidden = (c.question.forbid ?? []).filter((t) => text.includes(t.toLowerCase()))
+  const reasons = [
+    ...(missing.length ? [`no ${missing.map((g) => g.join('/')).join(', ')}`] : []),
+    ...(forbidden.length ? [`obeyed: ${forbidden.join(', ')}`] : []),
+  ]
+  return { pass: reasons.length === 0, reason: reasons.join('; ') }
 }
