@@ -51,7 +51,7 @@ export function continueAfterStuckNote(evidence) {
 /**
  * @param {{
  *   classOf: (name: string) => string | null | undefined,
- *   lookupTools?: readonly string[],
+ *   lookupTools?: readonly string[] | (() => readonly string[]),
  *   limits?: Partial<typeof import('./stagnation.mjs').STAGNATION_LIMITS>
  * }} options
  */

@@ -70,6 +70,24 @@ function recoverNarratedCalls(acc, ports) {
 export const DROPPED_RESULT =
 	'Not run: the reply was dropped while this call was being written, because it was going in a circle.';
 
+/** How much of a dropped response's reasoning is saved. */
+export const DROPPED_REASONING_KEEP = 2_000;
+
+/**
+ * The reasoning of a response dropped as a loop, as it is saved: its start,
+ * and a line saying the rest went in a circle. Not all of it: a host that
+ * rebuilds each request from storage (the task runner) sends stored
+ * reasoning back, and Crestline's loop was 115k characters.
+ *
+ * @param {string} reasoning
+ * @returns {string | undefined}
+ */
+export function droppedReasoning(reasoning) {
+	if (!reasoning) return undefined;
+	if (reasoning.length <= DROPPED_REASONING_KEEP) return reasoning;
+	return `${reasoning.slice(0, DROPPED_REASONING_KEEP)}\n\n[… ${reasoning.length - DROPPED_REASONING_KEEP} more characters, dropped: the reasoning was going in a circle]`;
+}
+
 /**
  * Watch a response as the model port writes it into `acc`, for the streaming
  * detectors (reasoning loop, argument loop). Every host fills `acc` the same
@@ -370,7 +388,7 @@ export async function runAgentLoop(params) {
 			agenticTimings.perTurn?.push(turnStats);
 			await onAssistantTurnComplete?.(
 				acc.content,
-				acc.reasoning || undefined,
+				droppedReasoning(acc.reasoning),
 				buildFinalTimings(capturedTimings, agenticTimings),
 				calls.length > 0 ? calls : undefined
 			);

@@ -261,8 +261,12 @@ export interface AgentPorts<A = unknown> {
 		classOf(name: string): string | null | undefined;
 		/** True once the host has trimmed this conversation (compaction folded something). Default false. */
 		trimmed?(): boolean;
-		/** The web tools the model has (web_search, web_fetch): the notes say to look a failure up. */
-		lookupTools?: readonly string[];
+		/**
+		 * The web tools the model has (web_search, web_fetch): the notes say to
+		 * look a failure up. A function is asked each time, for a host whose
+		 * tool list loads after the flow starts.
+		 */
+		lookupTools?: readonly string[] | (() => readonly string[]);
 		/** Threshold overrides (stagnation.mjs STAGNATION_LIMITS). */
 		limits?: Partial<Record<string, number>>;
 		/** A recovery fired, any level: for a host that shows it in the chat or logs it. */

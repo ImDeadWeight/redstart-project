@@ -28,7 +28,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { runAgentLoop, createTurnAccumulator, DROPPED_RESULT } from '../../shared/agent-core/loop.mjs'
+import { runAgentLoop, createTurnAccumulator, DROPPED_RESULT, DROPPED_REASONING_KEEP, droppedReasoning } from '../../shared/agent-core/loop.mjs'
 import { readChatStream, mergeToolCallDeltas, streamErrorMessage } from '../../shared/agent-core/chat-stream.mjs'
 import { parseToolCallsFromTurn } from '../../shared/agent-core/tool-call-parser.mjs'
 import { formatMcpToolResult } from '../../shared/agent-core/tool-result.mjs'
@@ -1865,6 +1865,14 @@ await test('streaming: an argument loop drops the response when the host throws 
   eq(h.toolResults[0].content, DROPPED_RESULT, 'answered')
   assert(/write a long file in parts/.test(h.sentMessages[1].at(-1).content), h.sentMessages[1].at(-1).content)
   eq(count(h.calls, 'onFlowComplete'), 1, 'completes once')
+})
+
+await test('streaming: a dropped turn keeps only the start of its reasoning', () => {
+  eq(droppedReasoning(''), undefined, 'none')
+  eq(droppedReasoning('short'), 'short', 'short is kept whole')
+  const long = 'x'.repeat(DROPPED_REASONING_KEEP + 500)
+  const kept = droppedReasoning(long)
+  assert(kept.startsWith('x'.repeat(DROPPED_REASONING_KEEP)) && /500 more characters, dropped/.test(kept) && kept.length < DROPPED_REASONING_KEEP + 120, kept.slice(-120))
 })
 
 await test('streaming: Stop during a watched stream is still a Stop', async () => {
