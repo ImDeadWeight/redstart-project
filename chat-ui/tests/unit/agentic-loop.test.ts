@@ -586,3 +586,66 @@ describe('a call to a tool that does not exist', () => {
 		);
 	});
 });
+
+/**
+ * Run state (agent-memory plan Phase 1): the browser host turns on the
+ * stagnation monitor and working state (shared/agent-core/run-state.mjs).
+ * The core's own suite pins what it does; this pins that chat-ui wires it.
+ */
+describe('run state in the browser host', () => {
+	it('answers a fourth identical call without a permission card, and says the run looked stuck', async () => {
+		const sent: unknown[][] = [];
+		let turn = 0;
+		sendMessage.mockImplementation(
+			async (messages: unknown[], opts: Record<string, (s: string) => void>) => {
+				sent.push(structuredClone(messages));
+				turn += 1;
+				if (turn <= 4) {
+					opts.onToolCallChunk?.(
+						JSON.stringify([
+							{ id: `call_${turn}`, type: 'function', function: { name: 't', arguments: '{"x":1}' } }
+						])
+					);
+					return undefined;
+				}
+				opts.onChunk?.('giving up');
+				return undefined;
+			}
+		);
+
+		const { rec, done } = runLoop({ agenticConfig: { enabled: true, maxTurns: 8 } });
+		let cards = 0;
+		let finished = false;
+		void done.then(() => (finished = true));
+		while (!finished) {
+			if (agenticStore.session.pendingPermissionRequest('conv-loop')) {
+				cards++;
+				agenticStore.session.resolvePermission('conv-loop', 'once' as never);
+			}
+			await new Promise((r) => setTimeout(r, 0));
+		}
+		await done;
+
+		expect(cards).toBe(3);
+		const results = (sent[4] as Array<{ role: string; content: unknown }>).filter((m) => m.role === 'tool');
+		expect(String(results[3].content)).toMatch(/^Not run: you have called t with these exact arguments 3 times/);
+		expect(rec.callbacks.onFlowComplete).toHaveBeenCalledTimes(1);
+		// The same failure three times (t has no server here) fired level 1.
+		expect(agenticStore.session.stuckNotice('conv-loop')).toMatch(/came back 3 times/);
+	});
+
+	it('a stuck run raises the continue card with its summary', async () => {
+		agenticStore.session.pendingContinueRequests.set('conv-loop', false);
+		const asking = (agenticStore as unknown as {
+			requestContinue: (id: string, s?: AbortSignal, r?: unknown) => Promise<boolean>;
+		}).requestContinue('conv-loop', undefined, { kind: 'stuck', summary: 'I stopped. How next?', evidence: 'x' });
+		expect(agenticStore.session.pendingContinueRequest('conv-loop')).toBe(true);
+		expect(agenticStore.session.pendingContinueReason('conv-loop')).toEqual({
+			kind: 'stuck',
+			summary: 'I stopped. How next?',
+			evidence: 'x'
+		});
+		agenticStore.session.resolveContinue('conv-loop', false);
+		await expect(asking).resolves.toBe(false);
+	});
+});

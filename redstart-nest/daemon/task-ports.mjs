@@ -32,10 +32,11 @@ import { callToolTarget } from '../../shared/agent-core/approval.mjs'
 import { unknownToolText } from '../../shared/agent-core/teaching.mjs'
 import { UPDATE_PLAN_TOOL, NUDGE_PREFIX } from '../../shared/agent-core/update-plan.mjs'
 import { parseArtifactLines } from '../../shared/agent-core/artifact-lines.mjs'
+import { LOOKUP_TOOLS } from '../../shared/agent-core/lookup.mjs'
 import * as store from './task-store.mjs'
 import * as conversations from './conversations-storage.mjs'
 import { accountForTask, surfacePermitted } from './auth.mjs'
-import { approvalRule, isApprovalEnforced } from './tools-definitions.mjs'
+import { approvalRule, classifyTool, isApprovalEnforced } from './tools-definitions.mjs'
 import { covers as grantCovers } from './approval-grants.mjs'
 import * as ledger from './approval-ledger.mjs'
 import { beginCompletion } from './completion-activity.mjs'
@@ -253,6 +254,9 @@ export function createPass({ task, l, conv, generation, seams }) {
     /** Artifact ids whose draft this pass wrote; sealed when it ends (task-runner). */
     artifactsTouched: new Set(),
     planSteps: Array.isArray(conv.plan?.steps) ? conv.plan.steps : null,
+    /** Compaction has folded or capped something in this conversation: the
+     *  loop's working state rides from then on (run-state.mjs). */
+    trimmed: !!conv.contextSummary,
     /** The assistant message the current turn writes. */
     current: { id: crypto.randomUUID(), parent: tipId },
     /** Assistant messages already stored this pass (patched, not re-added). */
@@ -414,7 +418,11 @@ async function compact(pass, stored, current, ready, t, overheadTokens = 0) {
     const texts = stored.map((m) => messageText(m))
     const counts = countsFromTotal(texts, await pass.seams.tokenize(ready.port, texts.join('\n')))
     const plan = planCompaction({ messages: stored, counts, usable: budget.usable, stored: current.contextSummary })
-    if (plan.action === 'send') return plan.messages
+    if (plan.action === 'send') {
+      if (plan.compacted) pass.trimmed = true
+      return plan.messages
+    }
+    pass.trimmed = true
     let summary = plan.existingSummary
     if (plan.toSummarize.length) {
       try {
@@ -715,10 +723,38 @@ export function planPort(pass) {
   }
 }
 
-/** The turn limit parks in waiting_user with the continue question (D30). */
+/**
+ * The turn limit parks in waiting_user with the continue question (D30). So
+ * does a stuck run in a chat, with the monitor's summary of what was tried
+ * for the card to show (`stuck`). A background task (`/task`) has no one
+ * watching: a stuck one stops at once, and the loop saves the summary as its
+ * answer (agent-memory plan U1).
+ */
 export function limitPort(pass) {
   return {
-    askContinue: async () => pass.waitForAnswer('continue', { kind: 'continue', turns: pass.task.limits.maxTurns }, false),
+    askContinue: async (_sig, reason) => {
+      const stuck = reason?.kind === 'stuck' ? reason.summary : null
+      if (stuck && pass.task.origin !== 'chat') return false
+      return pass.waitForAnswer('continue', { kind: 'continue', turns: pass.task.limits.maxTurns, ...(stuck ? { stuck } : {}) }, false)
+    },
+  }
+}
+
+/**
+ * Run state (agent-memory plan Phase 1): the loop's stagnation monitor and
+ * working state. Classes are Nest's own table, which also knows Twig's fs_*
+ * tools; the web tools are the ones this turn's list holds, read when a note
+ * is written, since the list is loaded inside the first turn.
+ */
+export function runStatePort(pass) {
+  return {
+    classOf: (name) => classifyTool(name),
+    trimmed: () => pass.trimmed,
+    lookupTools: () => LOOKUP_TOOLS.filter((name) => pass.turnCtx.toolNames.has(name)),
+    onRecovery: (r) => {
+      store.appendEvent(pass.task.id, { type: 'stuck', detector: r.detector, level: r.level, evidence: r.evidence })
+      logEvent('task', 'stuck', { detector: r.detector, level: r.level, note: preview(r.evidence) })
+    },
   }
 }
 
@@ -731,6 +767,8 @@ export function buildPorts(pass) {
     ask: askPort(pass),
     plan: planPort(pass),
     limit: limitPort(pass),
+    // Off only when asked (the bench's --run-state off, plan D9).
+    ...(pass.generation.runState === false ? {} : { runState: runStatePort(pass) }),
     steering: { pending: () => pass.l.steering.length > 0 },
     fallbackParser: () => ({ patterns: FALLBACK_PARSER_PATTERNS, availableTools: pass.turnCtx.mcpTools.map((t) => ({ name: t.name })) }),
     log: (m) => logEvent('task', 'loop', { note: preview(m) }),

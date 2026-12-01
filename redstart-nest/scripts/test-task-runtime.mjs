@@ -788,6 +788,93 @@ await test('compaction off (the client\'s setting) sends the history whole', asy
   eq(w.bodies[0].messages.length, 11, 'all of it')
 })
 
+console.log('\n-- run state: stagnation and working state (agent-memory Phase 1) --')
+
+await test('a fourth identical call is answered, not run', async () => {
+  const same = call('r', 'read_document', { path: 'notes.md' })
+  const w = fakeWorld([same, same, same, same, say('done')])
+  const conv = newConversation()
+  const t = start(conv)
+  await waitFor(() => ended(t.id), 'end')
+  eq(statusOf(t.id), 'done', `status (${store.getTask(t.id).error})`)
+  eq(w.calls.length, 3, 'three ran')
+  const results = branchOf(conv).filter((m) => m.role === 'tool').map((m) => m.content)
+  assert(/^Not run: you have called read_document with these exact arguments 3 times/.test(results[3]), results[3])
+})
+
+await test("generation.runState false turns it off: the bench's before row (D9)", async () => {
+  const same = call('r', 'read_document', { path: 'notes.md' })
+  const w = fakeWorld([same, same, same, same, say('done')])
+  const t = start(newConversation(), 'do it', { generation: { runState: false } })
+  await waitFor(() => ended(t.id), 'end')
+  eq([statusOf(t.id), w.calls.length], ['done', 4], 'all four ran')
+})
+
+await test('a stuck background task ends with the summary as its answer, without parking (U1)', async () => {
+  const script = Array.from({ length: 12 }, (_, i) => call(`c${i}`, 'read_document', { path: `missing-${i}.md` }))
+  const w = fakeWorld(script, {
+    callToolAs: async (account, name, args) => {
+      w.calls.push({ name, args })
+      return { content: [{ type: 'text', text: 'Error: Cannot find module "vite"' }], isError: true }
+    },
+  })
+  const conv = newConversation()
+  const t = start(conv)
+  await waitFor(() => ended(t.id), 'end')
+  eq(statusOf(t.id), 'done', `status (${store.getTask(t.id).error})`)
+  const stuck = store.readEvents(t.id).filter((e) => e.type === 'stuck')
+  eq(stuck.map((e) => e.level), [1, 2, 3], 'three firings, logged as events')
+  assert(!store.readEvents(t.id).some((e) => e.waiting?.kind === 'continue'), 'never parked on the continue question')
+  const last = branchOf(conv).at(-1)
+  assert(last.role === 'assistant' && /^I stopped because I was not making progress\./.test(last.content), last.content)
+  assert(/\[You seem to be stuck\. The same error came back 3 times/.test(w.bodies[3].messages.at(-1).content), 'the level 1 note rode on the fourth request')
+})
+
+await test('a stuck chat parks on the continue card with the summary; "keep going" sends the change-approach note', async () => {
+  const { continueAfterStuckNote } = await import('../../shared/agent-core/run-state.mjs')
+  const script = [...Array.from({ length: 9 }, (_, i) => call(`c${i}`, 'read_document', { path: `missing-${i}.md` })), say('trying something else')]
+  const w = fakeWorld(script, {
+    callToolAs: async (account, name, args) => {
+      w.calls.push({ name, args })
+      return { content: [{ type: 'text', text: 'Error: Cannot find module "vite"' }], isError: true }
+    },
+  })
+  const conv = newConversation()
+  const t = start(conv, 'do it', { origin: 'chat' })
+  const waiting = await waitFor(() => store.getTask(t.id).status === 'waiting_user' && store.getTask(t.id).waiting, 'parked')
+  eq(waiting.kind, 'continue', 'the continue question')
+  assert(/^I stopped because I was not making progress\./.test(waiting.stuck), `the summary: ${waiting.stuck}`)
+  const stuck = store.readEvents(t.id).filter((e) => e.type === 'stuck').at(-1)
+  eq(runner.answerTask(t.id, { continue: true }), { ok: true }, 'answered')
+  await waitFor(() => ended(t.id), 'end')
+  eq(statusOf(t.id), 'done', `status (${store.getTask(t.id).error})`)
+  eq(w.bodies.at(-1).messages.at(-1).content, continueAfterStuckNote(stuck.evidence), 'the next request carries the note')
+})
+
+await test('working state rides once compaction has folded something, and is never stored', async () => {
+  const { WORKING_STATE_HEADER } = await import('../../shared/agent-core/working-state.mjs')
+  const w = fakeWorld([], {
+    effectiveConfigFor: async () => ({ ctxSize: 4096 }),
+    tokenize: async (_port, content) => content.length,
+    fetchCompletion: async (_port, body) => {
+      if (body.stream === false) return new Response(JSON.stringify({ choices: [{ message: { content: 'Earlier talk.' } }] }))
+      w.bodies.push(body)
+      return sse(w.bodies.length === 1 ? call('r1', 'read_document', { path: 'sales.md' }) : say('done'))
+    },
+  })
+  const conv = newConversation()
+  let parent = convs.appendMessage(SCOPE, conv, { id: 'root-ws', parent: null, type: 'root', role: 'system', content: '' }).id
+  for (let i = 0; i < 20; i++) {
+    parent = convs.appendMessage(SCOPE, conv, { id: `ws${i}`, parent, type: 'text', role: i % 2 ? 'assistant' : 'user', content: `turn ${i} ${'x'.repeat(400)}` }).id
+  }
+  const t = start(conv, 'write the report')
+  await waitFor(() => ended(t.id), 'end')
+  eq(statusOf(t.id), 'done', `status (${store.getTask(t.id).error})`)
+  const tail = w.bodies[1].messages.at(-1)
+  assert(tail.role === 'user' && tail.content.startsWith(WORKING_STATE_HEADER) && /read_document sales\.md: read_document ran/.test(tail.content), JSON.stringify(tail))
+  assert(!branchOf(conv).some((m) => String(m.content).startsWith(WORKING_STATE_HEADER)), 'not stored')
+})
+
 console.log('\n-- the routes (3.6, D31) --')
 
 const { handleTaskRoute, isTaskRoute } = await import('../daemon/gateway/task-routes.mjs')

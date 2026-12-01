@@ -32,7 +32,9 @@
 		agenticPendingPermissionRequest,
 		agenticResolvePermission,
 		agenticPendingContinueRequest,
+		agenticPendingContinueReason,
 		agenticResolveContinue,
+		agenticStuckNotice,
 		agenticLastError
 	} from '$lib/stores/agentic.svelte';
 	import { config } from '$lib/stores/settings.svelte';
@@ -123,6 +125,14 @@
 			}
 		}
 	});
+
+	const continueReason = $derived(pendingContinue ? agenticPendingContinueReason(message.convId) : null);
+
+	// The run looked stuck and the model was told to change approach (run
+	// state levels 1-2): said here, so the person sees why it turned.
+	const stuckNotice = $derived(
+		isStreaming && isLastAssistantMessage ? agenticStuckNotice(message.convId) : null
+	);
 
 	function handleContinue(shouldContinue: boolean) {
 		continueDismissed = true;
@@ -528,8 +538,17 @@
 		/>
 	{/if}
 
+	{#if stuckNotice && !(pendingContinue && !continueDismissed)}
+		<p class="text-xs text-muted-foreground" data-testid="stuck-notice">
+			Looked stuck: {stuckNotice} Asked the model to change approach.
+		</p>
+	{/if}
+
 	{#if pendingContinue && !continueDismissed}
-		<ChatMessageActionCardContinueRequest onDecision={handleContinue} />
+		<ChatMessageActionCardContinueRequest
+			onDecision={handleContinue}
+			stuckSummary={continueReason?.kind === 'stuck' ? continueReason.summary : null}
+		/>
 	{/if}
 </div>
 

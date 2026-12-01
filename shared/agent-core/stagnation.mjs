@@ -399,15 +399,18 @@ function targetName(call) {
  * response, and ask again with the note).
  *
  * @param {Partial<typeof STAGNATION_LIMITS>} [overrides]
- * @param {{ lookupTools?: readonly string[] }} [options] lookupTools: the web
- *   tools the model has (web_search, web_fetch), first named in the notes
+ * @param {{ lookupTools?: readonly string[] | (() => readonly string[]) }} [options]
+ *   lookupTools: the web tools the model has (web_search, web_fetch), first
+ *   named in the notes. A function is asked each time: a host whose tool list
+ *   is loaded after the run starts (the task runner) gives one.
  */
 export function createStagnationMonitor(overrides = {}, options = {}) {
 	const limits = { ...STAGNATION_LIMITS, ...overrides };
-	const lookupTools = options.lookupTools ?? [];
-	const lookup = lookupTools[0] ?? null;
+	const given = options.lookupTools;
+	/** @returns {readonly string[]} */
+	const lookupTools = () => (typeof given === 'function' ? given() : given ?? []);
 	/** @param {CallInfo} call */
-	const isLookup = (call) => lookupTools.includes(targetName(call));
+	const isLookup = (call) => lookupTools().includes(targetName(call));
 	/** Lookups already made: a new one is new evidence.
 	 *  @type {Set<string>} */
 	const lookedUp = new Set();
@@ -491,7 +494,7 @@ export function createStagnationMonitor(overrides = {}, options = {}) {
 		const recovery =
 			lvl === 3
 				? { detector, level: lvl, evidence, note: stopSummary(evidence), stop: true }
-				: { detector, level: lvl, evidence, note: modelNote(lvl, evidence, refuse, lookup), stop: false };
+				: { detector, level: lvl, evidence, note: modelNote(lvl, evidence, refuse, lookupTools()[0] ?? null), stop: false };
 		if (lvl === 2) {
 			blocked = refuse;
 			recovery.action = refuse;
@@ -734,6 +737,18 @@ export function createStagnationMonitor(overrides = {}, options = {}) {
 			}
 			round++;
 			return recovery;
+		},
+
+		/**
+		 * The person answered a question the run asked them (ask_user): new
+		 * evidence, as a new read is, and it lifts a level 2 refusal. A host
+		 * answers ask_user itself, so record() never sees it; without this, a
+		 * run that searched, found nothing and then asked was "making no
+		 * progress" (Ornith, p1-two-unknowns, a run that passed, 2026-12-01).
+		 */
+		heard() {
+			progress();
+			blocked = null;
 		},
 
 		/** Every recovery so far, oldest first (the run log, the benchmark record). */

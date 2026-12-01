@@ -89,10 +89,10 @@ function toAgenticMessages(messages: ApiChatMessageData[]): AgenticMessage[] {
 import { AgenticSessionState } from '$lib/stores/agentic/agentic-session.svelte';
 import { AgenticToolExec } from '$lib/stores/agentic/agentic-tool-exec';
 import { AgenticTurn } from '$lib/stores/agentic/agentic-turn';
-import { runAgentLoop, parseArtifactLines } from '$lib/agent-core';
+import { runAgentLoop, parseArtifactLines, LOOKUP_TOOLS } from '$lib/agent-core';
 import { artifactPanelStore } from '$lib/stores/artifact-panel.svelte';
 import { ArtifactService } from '$lib/services/artifact.service';
-import type { AskAnswer } from '$lib/agent-core';
+import type { AskAnswer, ContinueReason } from '$lib/agent-core';
 
 class AgenticStore {
 	/**
@@ -128,7 +128,12 @@ class AgenticStore {
 		};
 	}
 
-	private async requestContinue(conversationId: string, signal?: AbortSignal): Promise<boolean> {
+	private async requestContinue(
+		conversationId: string,
+		signal?: AbortSignal,
+		reason?: ContinueReason
+	): Promise<boolean> {
+		this.session.continueReasons.set(conversationId, reason ?? null);
 		this.session.pendingContinueRequests.set(conversationId, true);
 
 		return new Promise<boolean>((resolve) => {
@@ -215,13 +220,16 @@ class AgenticStore {
 	}
 
 	async runAgenticFlow(params: AgenticFlowParams): Promise<AgenticFlowResult> {
-		const { conversationId, messages, options = {}, callbacks, signal, perChatOverrides } = params;
+		const { conversationId, messages, options = {}, callbacks, signal, perChatOverrides, trimmed } =
+			params;
 
 		// Clear any pending permissions/continue requests for this conversation when starting a new flow
 		this.session.pendingPermissions.set(conversationId, null);
 		this.session.permissionResolvers.delete(conversationId);
 		this.session.pendingContinueRequests.set(conversationId, false);
+		this.session.continueReasons.set(conversationId, null);
 		this.session.continueResolvers.delete(conversationId);
+		this.session.stuckNotices.set(conversationId, null);
 		this.session.pendingQuestions.set(conversationId, null);
 		this.session.questionResolvers.delete(conversationId);
 		this.session.steeringMessages.delete(conversationId);
@@ -296,7 +304,8 @@ class AgenticStore {
 				tools,
 				agenticConfig,
 				callbacks,
-				signal
+				signal,
+				trimmed: trimmed === true
 			});
 			return { handled: true };
 		} catch (error) {
@@ -331,8 +340,12 @@ class AgenticStore {
 		agenticConfig: AgenticConfig;
 		callbacks: AgenticFlowCallbacks;
 		signal?: AbortSignal;
+		/** The send compacted this conversation's history (run state's trimming gate). */
+		trimmed?: boolean;
 	}): Promise<void> {
 		const { conversationId, messages, options, tools, agenticConfig, callbacks, signal } = params;
+		const trimmed = params.trimmed === true;
+		const offered = new Set(tools.map((t) => t.function.name));
 		const effectiveModel = options.model || modelsStore.models[0]?.model || '';
 
 		// Artifacts (artifacts plan D7, §10): every result naming one ends with
@@ -384,7 +397,21 @@ class AgenticStore {
 						get: () => conversationsStore.getPlanSteps(conversationId),
 						save: (steps) => conversationsStore.setConversationPlan(conversationId, steps)
 					},
-					limit: { askContinue: (s) => this.requestContinue(conversationId, s) },
+					limit: {
+						askContinue: (s, reason) => this.requestContinue(conversationId, s, reason)
+					},
+					// Run state (agent-memory plan Phase 1): the stagnation monitor
+					// and working state. Classes as the permission card reads them,
+					// Nest's and Twig's. A level 1-2 firing is shown while the run
+					// goes on; level 3 raises the continue card with its summary.
+					runState: {
+						classOf: (name) => toolsStore.getToolClass(name),
+						trimmed: () => trimmed,
+						lookupTools: LOOKUP_TOOLS.filter((name) => offered.has(name)),
+						onRecovery: (recovery) => {
+							if (!recovery.stop) this.session.stuckNotices.set(conversationId, recovery.evidence);
+						}
+					},
 					steering: { pending: () => this.session.steeringMessages.has(conversationId) },
 					fallbackParser: () => {
 						const settings = config();
@@ -451,6 +478,16 @@ export function agenticResolveQuestion(conversationId: string, answer: AskAnswer
 
 export function agenticPendingContinueRequest(conversationId: string) {
 	return agenticStore.session.pendingContinueRequest(conversationId);
+}
+
+/** Why the continue card is up, when it is not the turn limit (a stuck run). */
+export function agenticPendingContinueReason(conversationId: string) {
+	return agenticStore.session.pendingContinueReason(conversationId);
+}
+
+/** The latest time this run looked stuck and the model was told to change approach. */
+export function agenticStuckNotice(conversationId: string) {
+	return agenticStore.session.stuckNotice(conversationId);
 }
 
 export function agenticResolveContinue(conversationId: string, shouldContinue: boolean) {

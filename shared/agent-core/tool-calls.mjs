@@ -195,13 +195,18 @@ export async function answerRemaining(calls, from, text, messages, createToolRes
  *   ports: import('./types').AgentPorts<A>,
  *   callbacks: import('./types').AgentStoreCallbacks<A>,
  *   signal?: AbortSignal,
- *   maxToolCalls?: number
- * }} params `maxToolCalls`: default MAX_TOOL_CALLS_PER_REPLY
+ *   maxToolCalls?: number,
+ *   runState?: ReturnType<typeof import('./run-state.mjs').createRunState> | null
+ * }} params `maxToolCalls`: default MAX_TOOL_CALLS_PER_REPLY. `runState`: the
+ *   loop's, when the host opted in: it may refuse a call before the gate (an
+ *   exact repeat, or an action paused while the run is stuck), and is told
+ *   what came of every call the host does not answer itself.
  * @returns {Promise<ToolCallsOutcome>}
  */
 export async function runToolCalls(params) {
 	const { calls, messages, agenticTimings, turnStats, capturedTimings, ports, callbacks, signal } =
 		params;
+	const runState = params.runState ?? null;
 	const { onFlowComplete, createToolResultMessage, onAttachments } = callbacks;
 	const now = ports.now ?? (() => performance.now());
 	const yieldToHost = ports.yield ?? macrotask;
@@ -244,10 +249,16 @@ export async function runToolCalls(params) {
 		const planning = !!ports.plan && toolCall.function.name === UPDATE_PLAN_TOOL;
 		const hostResolved = asking || planning;
 
-		const allowed = hostResolved ? true : await ports.gate.approve(toolCall, signal);
+		// Run state may refuse it before the person is asked about it: a call
+		// that will not run should not raise a permission card. The refusal is
+		// its result; the call is still answered.
+		const refusal = hostResolved || !runState ? null : runState.before(toolCall);
+		if (refusal) ports.log?.(`Not run (${refusal.reason}): ${toolCall.function.name}`);
+
+		const allowed = hostResolved || refusal ? true : await ports.gate.approve(toolCall, signal);
 
 		// Let the host repaint (the browser hides the permission card here).
-		if (!hostResolved) await yieldToHost();
+		if (!hostResolved && !refusal) await yieldToHost();
 
 		if (signal?.aborted) return stopped();
 
@@ -257,7 +268,10 @@ export async function runToolCalls(params) {
 		let result;
 		let toolSuccess = true;
 
-		if (asking) {
+		if (refusal) {
+			result = refusal.text;
+			toolSuccess = false;
+		} else if (asking) {
 			const asked = await runAskUser(
 				toolCall,
 				/** @type {NonNullable<typeof ports.ask>} */ (ports.ask),
@@ -267,6 +281,7 @@ export async function runToolCalls(params) {
 			if (asked.stopped) return stopped();
 			result = asked.result;
 			toolSuccess = asked.success;
+			if (asked.answered) runState?.heard();
 			// The time the person took to answer is not tool time.
 			if (asked.answered) toolStartTime = now();
 		} else if (planning) {
@@ -303,6 +318,15 @@ export async function runToolCalls(params) {
 		turnStats.toolsMs += Math.round(toolDurationMs);
 
 		if (signal?.aborted) return stopped();
+
+		if (runState && !hostResolved) {
+			runState.after(toolCall, {
+				ok: toolSuccess,
+				text: result,
+				...(refusal ? { refused: refusal.reason } : {}),
+				...(!allowed ? { rejected: true } : {})
+			});
+		}
 
 		const { text: cleanedResult, attachments } = ports.tools.extractAttachments
 			? ports.tools.extractAttachments(result)

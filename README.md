@@ -25,6 +25,8 @@ Redstart includes its own clients and applications, but its broader purpose is t
 
 **Documentation:** [Mission](docs/mission.md) · [Architecture](docs/architecture.md) · [Security](docs/security.md) · [Capabilities](docs/capabilities.md) · [Configuration](docs/configuration.md) · [Development](docs/development.md) · [Deployment](deploy/README.md) · [Roadmap](docs/roadmap.md)
 
+> **Also see [Redstart Yellowscript](https://github.com/ImDeadWeight/redstart-yellowscript)**, a VS Code extension with a coding agent that runs on your own Nest instead of a cloud model. It finds Nest on your network without setup, signs in with your Redstart account, and gives the agent tools that work in your open workspace.
+
 ---
 
 > **AI Assistance Disclosure**
