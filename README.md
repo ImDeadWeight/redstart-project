@@ -36,12 +36,37 @@ Redstart includes its own clients and applications, but its broader purpose is t
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/tour.png" width="100%" alt="A tour of Redstart, advancing every few seconds: a chat answering with a comparison table; the Nest admin panel's Overview, Model and Images pages; Nest paused while it makes a picture, and the picture in the chat; Nest's Tools, Network & access and Terminal pages; then the chat's Accounts, Roles and Workflows settings." />
+  <img src="docs/screenshots/tour.png" width="100%" alt="A tour of Redstart, advancing every few seconds: the chat comparing three printer quotes; a donor letter drafted in a project; meeting notes turned into tasks with a memory suggestion; a project page with its tasks; My tasks; Nest pausing to make a picture, and the picture in the chat; a dashboard artifact beside the chat; Nest's Overview, Model, Hugging Face, Tools and Network pages; People & access and a custom role; and Redstart Twig working in a local folder and showing an artifact in its own window." />
 </p>
 
 **The chat** — served by Nest to any browser on your network, or through Redstart Twig.
 
-<a href="docs/screenshots/chat-conversation.png"><img src="docs/screenshots/chat-conversation.png" width="100%" alt="The chat UI answering a question with a comparison table, with recent conversations and a project in the sidebar." /></a>
+<a href="docs/screenshots/chat-conversation.png"><img src="docs/screenshots/chat-conversation.png" width="100%" alt="The chat comparing three printer leasing quotes from an attached file: a table of 36-month totals, with projects and recent conversations in the sidebar." /></a>
+
+**Projects, tasks and memory** — paste meeting notes into a project chat and the assistant adds the action items as tasks for the right people and groups, asking first. After the chat it suggests what to remember, quoting your own words; nothing is saved until you choose Save.
+
+<a href="docs/screenshots/chat-memory-suggest.png"><img src="docs/screenshots/chat-memory-suggest.png" width="100%" alt="In the Spring Fundraiser project, the assistant lists four tasks it added from meeting notes, each with an assignee and due date, and below it a memory suggestion that quotes the user's message, with Save and Dismiss." /></a>
+
+<details>
+<summary><b>More of projects and tasks</b> — a project page, the approval card, a project chat, My tasks</summary>
+<br>
+
+**A project** — its chats, its tasks for people and groups, and its own instructions (importable from and exportable to `AGENTS.md`).
+
+<a href="docs/screenshots/project-page.png"><img src="docs/screenshots/project-page.png" width="100%" alt="The Spring Fundraiser project page: two chats, and nine open tasks given to people and the Intake group, with due dates and a comment count." /></a>
+
+**Asking first** — adding tasks is a write, so the assistant waits for your decision.
+
+<a href="docs/screenshots/chat-tasks-approval.png"><img src="docs/screenshots/chat-tasks-approval.png" width="100%" alt="An approval card asking whether to allow assignment_create, with the call's arguments shown underneath." /></a>
+
+**Instructions at work** — a chat in the project picks up the organization's name, the event details and the goal from the project's instructions.
+
+<a href="docs/screenshots/chat-project.png"><img src="docs/screenshots/chat-project.png" width="100%" alt="A donor letter drafted in the project: Riverside Community Pantry, 312 families served, the April 18 dinner at the Grange Hall and the $40,000 goal, all from the project instructions." /></a>
+
+**My tasks** — everything given to you or your groups, across every project.
+
+<a href="docs/screenshots/tasks-mine.png"><img src="docs/screenshots/tasks-mine.png" width="100%" alt="My tasks: one due this week and one with no due date, each showing its project." /></a>
+</details>
 
 **Pictures, made on your GPU** — the model can call `generate_image`. Nest pauses the chat model, starts the separate image-generation engine, and brings the chat model back when the image is ready.
 
@@ -49,7 +74,7 @@ Redstart includes its own clients and applications, but its broader purpose is t
 
 **Artifacts** — ask for a page, a prototype or a mockup and the model builds it as an artifact that opens beside the chat. Every change is kept as a revision you can go back to, and it runs in a sandbox on its own address, so its scripts can't reach your login or the server.
 
-<a href="docs/screenshots/chat-artifact.png"><img src="docs/screenshots/chat-artifact.png" width="100%" alt="The chat after the model built a team dashboard mockup: the artifact card in the conversation, and the dashboard itself (a dark sidebar, four KPI cards and a weekly bar chart) running in the artifact panel beside the chat, with width, revision, source, download, copy and share controls above it." /></a>
+<a href="docs/screenshots/chat-artifact.png"><img src="docs/screenshots/chat-artifact.png" width="100%" alt="The chat after the model built a team dashboard mockup: the description in the conversation, and the dashboard itself (a sidebar, KPI cards, a weekly bar chart and a recent-activity table) running in the artifact panel beside the chat." /></a>
 
 <details>
 <summary><b>Sharing an artifact</b></summary>
@@ -59,29 +84,46 @@ Redstart includes its own clients and applications, but its broader purpose is t
 
 </details>
 
+**Redstart Twig** — the desktop app. It finds Nest on the network and signs in with your Redstart account, and it can give the assistant one folder on your own computer to read and write in.
+
+<a href="docs/screenshots/twig-chat.png"><img src="docs/screenshots/twig-chat.png" width="100%" alt="Twig on Windows: the assistant listed a folder, read an agenda and a spreadsheet from it with fs_read_file, and wrote three talking points from the numbers; the granted folder is shown under the composer." /></a>
+
+<details>
+<summary><b>More of Redstart Twig</b> — an artifact in its own window, Server settings</summary>
+<br>
+
+**Artifacts in their own windows**
+
+<a href="docs/screenshots/twig-artifact-window.png"><img src="docs/screenshots/twig-artifact-window.png" width="100%" alt="The team dashboard artifact open in its own Twig window, with its revision, viewport, source, download, share and history controls." /></a>
+
+**Server settings** — the Nest it connects to, the granted folder, and local MCP servers.
+
+<a href="docs/screenshots/twig-settings.png"><img src="docs/screenshots/twig-settings.png" width="100%" alt="Twig's Server settings: the server address, network discovery, the granted local folder, and local MCP servers." /></a>
+</details>
+
 **Redstart Nest** — the administration interface for managing the server, model configuration, tools and network access.
 
 <a href="docs/screenshots/nest-overview.png"><img src="docs/screenshots/nest-overview.png" width="100%" alt="Nest's Overview page: the model in use, who can connect, tools on, a setup checklist and a QR code for phones." /></a>
 
 <details>
-<summary><b>More of Redstart Nest</b> — Model, Images, Tools, Plugins, Network &amp; access, Terminal</summary>
+<summary><b>More of Redstart Nest</b> — Model, Images, Tools, Plugins, Network &amp; access, Activity, System, Terminal</summary>
 <br>
 
 **Model** — model selection, hardware information and memory settings, with llama.cpp flags under Advanced.
 
 <a href="docs/screenshots/nest-model.png"><img src="docs/screenshots/nest-model.png" width="100%" alt="Nest's Model page." /></a>
 
-**Finding a model** — browse supported publishers on Hugging Face, inspect model files and compare their sizes against available GPU memory and RAM before downloading.
+**Finding a model** — browse supported publishers on Hugging Face and compare each size against your GPU memory and RAM. Before you download, it checks the model will run on this Nest and shows Hugging Face's security scan. Nest contacts Hugging Face only when you ask it to.
 
-<a href="docs/screenshots/nest-hf-models.png"><img src="docs/screenshots/nest-hf-models.png" width="100%" alt="The Find models on Hugging Face browser." /></a>
+<a href="docs/screenshots/nest-hf-models.png"><img src="docs/screenshots/nest-hf-models.png" width="100%" alt="The Find models on Hugging Face browser with Qwen3.6-35B-A3B selected: a check that this Nest's llama.cpp supports it, a clean security scan, and each size drawn against the GPU and RAM." /></a>
 
-**Images** — configure the separate image-generation model and its engine.
+**Images** — configure the separate image-generation model and its engine. Here Nest has paused the chat model while a picture is made.
 
-<a href="docs/screenshots/nest-images.png"><img src="docs/screenshots/nest-images.png" width="100%" alt="Nest's Images page." /></a>
+<a href="docs/screenshots/nest-images-paused.png"><img src="docs/screenshots/nest-images-paused.png" width="100%" alt="Nest's Images page, with the header showing the chat model paused while it makes an image." /></a>
 
-**Finding image models** — browse supported image-model families and their shared files.
+**Finding image models** — browse supported image-model families and their files.
 
-<a href="docs/screenshots/nest-hf-images.png"><img src="docs/screenshots/nest-hf-images.png" width="100%" alt="The Find image models on Hugging Face browser." /></a>
+<a href="docs/screenshots/nest-hf-images.png"><img src="docs/screenshots/nest-hf-images.png" width="100%" alt="The Find image models on Hugging Face browser, filtered to FLUX.1 schnell, with one build's files drawn against the GPU and RAM." /></a>
 
 **Tools** — configure the capabilities available to connected applications.
 
@@ -89,11 +131,19 @@ Redstart includes its own clients and applications, but its broader purpose is t
 
 **Adding a plugin** — browse the official MCP registry for servers that run on your Nest. Each result shows what it installs and what settings it needs before you install it.
 
-<a href="docs/screenshots/nest-plugins.png"><img src="docs/screenshots/nest-plugins.png" width="100%" alt="The Add a plugin dialog browsing the MCP registry: a search for filesystem showing the seven servers that run on this Nest, with three more counted that can't, and Filesystem MCP opened on the right with its pinned npm package, the optional settings it asks for, and the name it will be saved under." /></a>
+<a href="docs/screenshots/nest-plugins.png"><img src="docs/screenshots/nest-plugins.png" width="100%" alt="The Add a plugin dialog browsing the MCP registry: a search for filesystem showing the servers that run on this Nest, and Filesystem opened on the right with its pinned npm package and the name it will be saved under." /></a>
 
 **Network &amp; access** — manage connection settings, addresses, QR codes, HTTPS and sign-in.
 
 <a href="docs/screenshots/nest-network.png"><img src="docs/screenshots/nest-network.png" width="100%" alt="Nest's Network & access page." /></a>
+
+**Activity** — background jobs, and the decision log of denials and "Always allow" changes; never what anyone's chat is about.
+
+<a href="docs/screenshots/nest-activity.png"><img src="docs/screenshots/nest-activity.png" width="100%" alt="Nest's Activity page: background jobs with their account and state, and the decision log." /></a>
+
+**System** — profiles, the model engine, and shutting Nest down.
+
+<a href="docs/screenshots/nest-system.png"><img src="docs/screenshots/nest-system.png" width="100%" alt="Nest's System page." /></a>
 
 **Terminal** — live output from the underlying model server.
 
@@ -101,22 +151,26 @@ Redstart includes its own clients and applications, but its broader purpose is t
 </details>
 
 <details>
-<summary><b>More of the chat</b> — on a phone, Accounts, Roles, Workflows, System prompt</summary>
+<summary><b>More of the chat</b> — on a phone, People &amp; access, Roles, Memory, Workflows, System prompt</summary>
 <br>
 
 **On a phone** — the same chat interface, with no app required.
 
-<p align="center"><a href="docs/screenshots/chat-phone.png"><img src="docs/screenshots/chat-phone.png" width="390" alt="The chat on a phone-sized screen." /></a></p>
+<p align="center"><a href="docs/screenshots/chat-phone.png"><img src="docs/screenshots/chat-phone.png" width="390" alt="The chat on a phone-sized screen, in a project, with a memory suggestion above the composer." /></a></p>
 
-**Accounts** — each person signs in with their own account, with separate files and conversation history.
+**People &amp; access** — users, groups, roles and every project on one page. Roles add up, given directly or through a group.
 
-<a href="docs/screenshots/chat-accounts.png"><img src="docs/screenshots/chat-accounts.png" width="100%" alt="Chat account management." /></a>
+<a href="docs/screenshots/chat-people.png"><img src="docs/screenshots/chat-people.png" width="100%" alt="People & access with a volunteer selected: her Volunteer role, her Intake group, and a summary of what she can do." /></a>
 
-**Roles** — control which capabilities and resources an account can access.
+**Roles** — choose exactly which capabilities, shared folders and web sources a role allows.
 
-<a href="docs/screenshots/chat-roles.png"><img src="docs/screenshots/chat-roles.png" width="100%" alt="Chat role management." /></a>
+<a href="docs/screenshots/chat-roles.png"><img src="docs/screenshots/chat-roles.png" width="100%" alt="A custom Volunteer role that allows only Document search." /></a>
 
-**Workflows** — saved instructions for recurring tasks, personal or shared.
+**Memory** — what the assistant remembers about you: how you want it to work, facts about you, and where work stands. Edit or delete any of it.
+
+<a href="docs/screenshots/chat-memory.png"><img src="docs/screenshots/chat-memory.png" width="100%" alt="The Memory settings page: automatic memory set to Suggest, and memories grouped as how to work, about you, and where things stand." /></a>
+
+**Workflows** — saved instructions for recurring tasks, stored as Agent Skills, personal or shared.
 
 <a href="docs/screenshots/chat-workflows.png"><img src="docs/screenshots/chat-workflows.png" width="100%" alt="Chat workflow management." /></a>
 
@@ -125,7 +179,7 @@ Redstart includes its own clients and applications, but its broader purpose is t
 <a href="docs/screenshots/chat-system-prompt.png"><img src="docs/screenshots/chat-system-prompt.png" width="100%" alt="Chat system prompt configuration." /></a>
 </details>
 
-<sub>All captured from this repository's own code. The Nest pages and image-generation example are from a real run on the tested hardware below: Qwen3.6-35B-A3B answering, FLUX.1 schnell drawing, with the network address replaced by a stand-in. Other chat screens were captured against a stand-in model server, so those answers are scripted.</sub>
+<sub>All captured from this repository's own code in a real run on the tested hardware below: Qwen3.6-35B-A3B answering every chat and FLUX.1 schnell drawing. The people, the organization and its files are made up for the demo, and the network address and install path are replaced by stand-ins.</sub>
 
 ---
 

@@ -9,6 +9,7 @@ import {
 	detectThinkingSupportWithReason
 } from '$lib/utils/chat-template-thinking-detector';
 import { TTLCache } from '$lib/utils';
+import { meaningfulAliases } from '$lib/utils/model-aliases';
 import {
 	MODEL_PROPS_CACHE_TTL_MS,
 	MODEL_PROPS_CACHE_MAX_ENTRIES,
@@ -373,7 +374,7 @@ class ModelsStore {
 				details: details?.details,
 				meta: item.meta ?? null,
 				parsedId: ModelsService.parseModelId(modelId),
-				aliases: item.aliases ?? [],
+				aliases: meaningfulAliases(item.aliases, item.id, modelId),
 				tags: item.tags ?? []
 			};
 		});

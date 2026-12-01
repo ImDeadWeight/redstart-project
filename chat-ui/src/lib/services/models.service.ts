@@ -118,6 +118,13 @@ export class ModelsService {
 	 *
 	 */
 
+	/** A model file's path, as upstream llama-server reports one, rather than
+	 *  an `org/name:quant` id: a drive letter, a leading or back slash, or a
+	 *  `.gguf` name. */
+	static isModelFilePath(id: string): boolean {
+		return /^[A-Za-z]:[\\/]/.test(id) || /^[\\/]/.test(id) || id.includes('\\') || /\.gguf$/i.test(id);
+	}
+
 	/**
 	 * Parse a model ID string into its structured components.
 	 *
@@ -128,9 +135,16 @@ export class ModelsService {
 	 * @param modelId - Raw model identifier string
 	 * @returns Structured {@link ParsedModelId} with all detected fields
 	 */
-	static parseModelId(modelId: string): ParsedModelId {
+	static parseModelId(rawId: string): ParsedModelId {
+		// Upstream llama-server reports the path it loaded the model from as the
+		// id (`E:/Redstart/Models/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf`). Its drive
+		// letter's colon read as the `:quantization` separator, naming the model
+		// "E", and its folders read as an org. The file's name is the model.
+		const modelId = ModelsService.isModelFilePath(rawId)
+			? (rawId.split(/[\\/]/).pop() ?? rawId).replace(/\.gguf$/i, '')
+			: rawId;
 		const result: ParsedModelId = {
-			raw: modelId,
+			raw: rawId,
 			orgName: null,
 			modelName: null,
 			params: null,
