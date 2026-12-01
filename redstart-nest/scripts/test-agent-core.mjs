@@ -58,6 +58,8 @@ import {
   repeatingTail,
 } from '../../shared/agent-core/stagnation.mjs'
 import { createWorkingState, WORKING_STATE_HEADER } from '../../shared/agent-core/working-state.mjs'
+import { classifyToolCall } from '../../shared/agent-core/call-kind.mjs'
+import { continueAfterStuckNote } from '../../shared/agent-core/run-state.mjs'
 import { lookupGuidance, majorOf, newerThanKnown, manifestNote, KNOWN_MAJORS } from '../../shared/agent-core/lookup.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -108,6 +110,8 @@ function harness(opts = {}) {
     ask,
     // { steps?, completionCheck?, save? }: a plan port over an in-memory list.
     plan,
+    // the runState port, as given (run-state.mjs)
+    runState,
   } = opts
 
   const calls = []
@@ -171,9 +175,9 @@ function harness(opts = {}) {
       },
     },
     limit: {
-      askContinue: async () => {
-        calls.push('askContinue')
-        return askContinue()
+      askContinue: async (_s, reason) => {
+        calls.push(reason ? `askContinue:${reason.kind}` : 'askContinue')
+        return askContinue(reason)
       },
     },
     steering: { pending: () => steering() },
@@ -191,6 +195,7 @@ function harness(opts = {}) {
       invalid: (c) => { calls.push(`plan-invalid:${c.id}`) },
       ...(plan.completionCheck === false ? { completionCheck: false } : {}),
     } } : {}),
+    ...(runState ? { runState } : {}),
     progress: (patch) => progress.push(patch),
     now: () => clock,
     yield: async () => {},
@@ -1658,6 +1663,164 @@ await test('working state: an error is closed when the same action succeeds; the
   for (let i = 0; i < 30; i++) ws.observe(search(`pattern${i}`), { ok: true, text: `match ${i} in a file that says something long enough to take room` })
   assert(ws.render().length <= 400, `${ws.render().length} characters`)
   assert(/pattern29/.test(ws.render()) && !/pattern0:/.test(ws.render()), 'the newest discoveries are kept')
+})
+
+console.log('\n-- call kinds (call-kind.mjs) --')
+
+const NEST_CLASSES = {
+  write_file: 'write', edit_file: 'write', delete_file: 'destructive', create_document: 'write',
+  read_document: 'read', read_text_file: 'read', search_files: 'read', web_search: 'network',
+  web_fetch: 'network', run_python: 'write', artifact_edit: 'write', artifact_create: 'write',
+  fs_delete_file: 'destructive', terminal_run: 'execute',
+}
+const classOf = (name) => NEST_CLASSES[name] ?? null
+const kindOf = (name, args = {}) => classifyToolCall(call('k', name, JSON.stringify(args)), classOf)
+
+await test('call kinds: each class becomes the kind run state counts, with what it read or wrote', () => {
+  const w = kindOf('write_file', { path: 'a.txt', content: 'hi' })
+  eq([w.kind, w.writes], ['write', [{ path: 'a.txt', after: 'hi' }]], 'a full write carries its content')
+  const e = kindOf('edit_file', { path: 'a.txt', edits: [] })
+  eq([e.kind, e.writes[0].path, e.writes[0].after.startsWith('edit_file')], ['write', 'a.txt', true], 'an edit carries its arguments')
+  eq(kindOf('delete_file', { path: 'a.txt' }).writes, [{ path: 'a.txt', isDeleted: true, after: '' }], 'a delete')
+  eq(kindOf('fs_delete_file', { path: 'b' }).writes[0].isDeleted, true, "Twig's delete")
+  eq(kindOf('create_document', { title: 'Notes', content: 'x' }).writes, [{ path: 'Notes', isNew: true, after: 'x' }], 'a create')
+  eq(kindOf('artifact_edit', { id: 'a1', path: 'index.html', old_string: 'x', new_string: 'y' }).writes[0].path, 'artifact:a1/index.html', 'an artifact file')
+  eq([kindOf('read_document', { path: 'r.md' }).kind, kindOf('read_document', { path: 'r.md' }).reads], ['read', ['r.md']], 'a read')
+  eq(kindOf('search_files', { pattern: 'x' }).kind, 'search', 'a read-class search')
+  eq(kindOf('web_search', { query: 'x' }).kind, 'search', 'a web search')
+  eq([kindOf('web_fetch', { url: 'https://x' }).kind, kindOf('web_fetch', { url: 'https://x' }).reads], ['read', ['https://x']], 'a fetch reads its URL')
+  eq(kindOf('run_python', { code: 'print(1)' }).kind, 'command', 'run_python is a command, whatever its class')
+  eq(kindOf('terminal_run', { command: 'ls' }).kind, 'command', 'an execute-class tool')
+  eq(kindOf('artifact_check', { id: 'a' }).kind, 'diagnostics', 'artifact_check checks')
+  eq([kindOf('ask_user').kind, kindOf('update_plan').kind, kindOf('search_tools').kind], ['other', 'other', 'other'], 'host tools')
+  eq(kindOf('mystery_tool', { path: 'p' }).kind, 'read', 'unknown reads as read, as classifyTool does')
+  const wrapped = kindOf('call_tool', { name: 'write_file', arguments: { path: 'w.txt', content: 'c' } })
+  eq([wrapped.name, wrapped.kind, wrapped.writes[0].path], ['write_file', 'write', 'w.txt'], 'call_tool is unwrapped')
+  eq(kindOf('write_file', 'not json').writes, [], 'unreadable arguments: a write with no target')
+})
+
+console.log('\n-- run state in the loop (run-state.mjs) --')
+
+const fails = (text) => async () => ({ text, isError: true })
+const cmdCall = (id, command) => call(id, 'terminal_run', JSON.stringify({ command }))
+const runStatePort = (extra = {}) => ({ classOf, ...extra })
+
+await test('run state: a host without it runs a fifth identical call, as before', async () => {
+  const same = async (acc) => { acc.toolCalls = [call('c', 'read_document', '{"path":"a"}')] }
+  const h = harness({ maxTurns: 5, turns: [same, same, same, same, same] })
+  await h.done
+  eq(h.calls.filter((c) => c.startsWith('execute:')).length, 5, 'every call ran')
+})
+
+await test('run state: a fourth identical call is answered, not run, and raises no permission card', async () => {
+  let n = 0
+  const same = async (acc) => { acc.toolCalls = [call(`c${n++}`, 'read_document', '{"path":"a"}')] }
+  const h = harness({ maxTurns: 4, turns: [same, same, same, same], runState: runStatePort() })
+  await h.done
+  eq(h.calls.filter((c) => c.startsWith('execute:')).length, 3, 'three ran')
+  assert(!h.calls.includes('approve:c3'), 'the refused call never reached the gate')
+  assert(/Not run: you have called read_document with these exact arguments 3 times/.test(h.toolResults[3].content), h.toolResults[3].content)
+  eq(h.toolResults.length, 4, 'the refused call is still answered')
+})
+
+await test('run state: a repeated failure leaves one note on the next request only, after the plan note', async () => {
+  let n = 0
+  const failing = async (acc) => { acc.toolCalls = [cmdCall(`c${n}`, `npm run build --try ${n++}`)] }
+  const h = harness({
+    maxTurns: 6,
+    turns: [failing, failing, failing, async () => {}, failing],
+    execute: fails('Error: Cannot find module "vite"'),
+    plan: { steps: [S('Build it', 'in_progress')] },
+    runState: runStatePort(),
+  })
+  await h.done
+  const fourth = lastSent(h, 3).content
+  assert(fourth.startsWith(planTailNote([S('Build it', 'in_progress')])), `plan note first: ${fourth}`)
+  assert(/\[You seem to be stuck\. The same error came back 3 times/.test(fourth), fourth)
+  assert(!/You seem to be stuck/.test(String(lastSent(h, 4).content)), 'owed once, not carried on')
+  const fired = h.calls.filter((c) => c === 'askContinue:stuck').length
+  eq(fired, 0, 'level 1 does not ask')
+})
+
+await test('run state: level 2 refuses the stuck action before the gate; another action still runs', async () => {
+  let n = 0
+  const failing = async (acc) => { acc.toolCalls = [cmdCall(`c${n}`, `npm run build --try ${n++}`)] }
+  const other = async (acc) => { acc.toolCalls = [cmdCall('ok1', 'npm install vite')] }
+  const recoveries = []
+  const h = harness({
+    maxTurns: 10,
+    turns: [failing, failing, failing, failing, failing, failing, failing, other],
+    execute: async (c) => (c.id === 'ok1' ? { text: 'added 1 package', isError: false } : fails('Error: Cannot find module "vite"')()),
+    runState: runStatePort({ onRecovery: (r) => recoveries.push(r.level) }),
+  })
+  await h.done
+  eq(recoveries, [1, 2], 'two firings')
+  assert(/will not run/.test(lastSent(h, 6).content), `the level 2 note: ${lastSent(h, 6).content}`)
+  assert(!h.calls.includes('execute:c6') && !h.calls.includes('approve:c6'), 'the paused action did not run or ask')
+  assert(/Not run: this repeats what has already failed \(npm run build\)/.test(h.toolResults[6].content), h.toolResults[6].content)
+  assert(h.calls.includes('execute:ok1'), 'a different command runs')
+})
+
+await test('run state: level 3 asks the person with the summary; "no" saves it as the answer', async () => {
+  let n = 0
+  const failing = async (acc) => { acc.toolCalls = [cmdCall(`c${n}`, `npm run build --try ${n++}`)] }
+  const asked = []
+  const h = harness({
+    maxTurns: 20,
+    turns: Array.from({ length: 12 }, () => failing),
+    execute: fails('Error: Cannot find module "vite"'),
+    askContinue: (reason) => { asked.push(reason); return false },
+    runState: runStatePort(),
+  })
+  await h.done
+  eq(asked.length, 1, 'asked once')
+  eq(asked[0].kind, 'stuck', 'as a stuck run, not the turn limit')
+  assert(/^I stopped because I was not making progress\./.test(asked[0].summary), asked[0].summary)
+  eq(h.saved.at(-1).content, asked[0].summary, 'the summary is the last saved turn')
+  eq(count(h.calls, 'onFlowComplete'), 1, 'the flow completes once')
+  eq(h.calls.slice(h.calls.indexOf('askContinue:stuck') + 1), ['createAssistantMessage', 'onAssistantTurnComplete', 'onTurnComplete', 'onFlowComplete'], 'a new assistant message holds it')
+})
+
+await test('run state: level 3 "yes" goes on with a note to change approach', async () => {
+  let n = 0
+  const failing = async (acc) => { acc.toolCalls = [cmdCall(`c${n}`, `npm run build --try ${n++}`)] }
+  const asked = []
+  const h = harness({
+    maxTurns: 20,
+    turns: [...Array.from({ length: 9 }, () => failing), async () => {}],
+    execute: fails('Error: Cannot find module "vite"'),
+    askContinue: (reason) => { asked.push(reason); return true },
+    runState: runStatePort(),
+  })
+  await h.done
+  eq(asked.length, 1, 'asked once')
+  eq(lastSent(h, 9).content, continueAfterStuckNote(asked[0].evidence), 'the next request carries the note')
+})
+
+await test('run state: working state rides only once the host has trimmed, and never enters the history', async () => {
+  let trimmed = false
+  const turns = [
+    async (acc) => { acc.toolCalls = [call('w', 'write_file', '{"path":"out.txt","content":"x"}')] },
+    async (acc) => { trimmed = true; acc.toolCalls = [call('r', 'read_document', '{"path":"in.md"}')] },
+    async () => {},
+  ]
+  const h = harness({ turns, execute: async () => ({ text: 'Quarterly totals: 4 rows', isError: false }), runState: runStatePort({ trimmed: () => trimmed }) })
+  await h.done
+  eq(lastSent(h, 1).role, 'tool', 'nothing at the tail before trimming')
+  const tail = lastSent(h, 2)
+  assert(tail.role === 'user' && tail.content.startsWith(WORKING_STATE_HEADER), String(tail.content))
+  assert(/created|changed out\.txt/.test(tail.content) && /read_document in\.md: Quarterly totals/.test(tail.content), tail.content)
+  assert(!h.messages.some((m) => typeof m.content === 'string' && m.content.startsWith(WORKING_STATE_HEADER)), 'never pushed into the history')
+})
+
+await test('run state: a denied call is not a failure, and a denied write is not a change', async () => {
+  let trimmed = true
+  let n = 0
+  const writing = async (acc) => { acc.toolCalls = [call(`w${n}`, 'write_file', `{"path":"f${n++}.txt","content":"x"}`)] }
+  const h = harness({ maxTurns: 4, turns: [writing, writing, writing, async () => {}], approve: () => false, runState: runStatePort({ trimmed: () => trimmed }) })
+  await h.done
+  const sentTails = h.sentMessages.map((m) => m.at(-1)).filter((m) => m.role === 'user' && m.content !== 'hello')
+  eq(sentTails.length, 0, 'no stagnation note and no working state from denials alone')
 })
 
 const passed = results.filter((r) => r.pass).length

@@ -33,6 +33,7 @@ import {
 } from './tool-calls.mjs';
 import { createApiToolCalls, parseToolCallsFromTurn } from './tool-call-parser.mjs';
 import { completionNudge, endsInQuestion, openSteps, planTailNote } from './update-plan.mjs';
+import { createRunState } from './run-state.mjs';
 
 /** @typedef {import('./types').Timings} Timings */
 /** @typedef {import('./types').TurnAccumulator} TurnAccumulator */
@@ -161,6 +162,18 @@ export async function runAgentLoop(params) {
 	let totalToolCallCount = 0;
 	const agenticTimings = createAgenticTimings();
 
+	/**
+	 * Stagnation monitor and working state, when the host opts in
+	 * (run-state.mjs). One per flow: a new user message starts clean.
+	 */
+	const runState = ports.runState
+		? createRunState({
+				classOf: ports.runState.classOf,
+				lookupTools: ports.runState.lookupTools,
+				limits: ports.runState.limits
+			})
+		: null;
+
 	/** The completion check has fired in this flow (it fires at most once). */
 	let nudged = false;
 	/** @type {string | null} the nudge owed to the next request */
@@ -197,13 +210,17 @@ export async function runAgentLoop(params) {
 		const acc = createTurnAccumulator(capturedTimings);
 		const turnStats = createTurnStats(turn + 1);
 
-		// The plan's note rides at the tail of THIS request only (update-plan.mjs):
-		// never pushed into `messages`, so the history, and the prompt prefix the
-		// server has cached, stay as they were. A pending completion nudge takes
-		// its place for the one turn it is owed.
-		const tailNote = pendingNudge ?? (ports.plan ? planTailNote(ports.plan.get()) : null);
+		// The tail rides on THIS request only: never pushed into `messages`, so
+		// the history, and the prompt prefix the server has cached, stay as they
+		// were (plan D7). In order: the plan's note (update-plan.mjs), or the
+		// completion nudge for the one turn it is owed; the stagnation note when
+		// one fired; working state once the host has trimmed. The plan is not
+		// fed to working state: its note already carries it.
+		const planNote = pendingNudge ?? (ports.plan ? planTailNote(ports.plan.get()) : null);
 		pendingNudge = null;
-		const sent = tailNote ? [...messages, { role: 'user', content: tailNote }] : messages;
+		const notes = [planNote, ...(runState?.tail(ports.runState?.trimmed?.() ?? false) ?? [])].filter(Boolean);
+		const sent = notes.length > 0 ? [...messages, { role: 'user', content: notes.join('\n\n') }] : messages;
+		runState?.startResponse();
 
 		try {
 			await ports.model.streamTurn({ acc, messages: sent, signal });
@@ -294,7 +311,8 @@ export async function runAgentLoop(params) {
 			capturedTimings,
 			ports,
 			callbacks,
-			signal
+			signal,
+			runState
 		});
 
 		// 'stopped' means runToolCalls already called onFlowComplete; completing
@@ -312,6 +330,33 @@ export async function runAgentLoop(params) {
 		if (ports.steering.pending()) {
 			ports.log?.('Steering message detected after tool execution, exiting agentic flow');
 			return finishFlow(capturedTimings);
+		}
+
+		// The round is over: is the run stuck? Levels 1 and 2 leave a note for
+		// the next request (and level 2 refuses the repeated action from here
+		// on, in runToolCalls). Level 3 asks the person, with what was tried,
+		// through the turn-limit prompt (plan D8, U1): going on carries a note
+		// to change approach; stopping saves the summary as the answer.
+		const recovery = runState?.endRound() ?? null;
+		if (recovery) {
+			ports.log?.(`Stagnation (${recovery.detector}, level ${recovery.level}): ${recovery.evidence}`);
+			ports.runState?.onRecovery?.(recovery);
+			if (recovery.stop) {
+				const goOn = await ports.limit.askContinue(signal, {
+					kind: 'stuck',
+					summary: recovery.note,
+					evidence: recovery.evidence
+				});
+				await yieldToHost();
+				if (signal?.aborted) return finishFlow(capturedTimings);
+				if (!goOn) {
+					if (createAssistantMessage) await createAssistantMessage();
+					const stopAcc = createTurnAccumulator(capturedTimings);
+					stopAcc.content = recovery.note;
+					return finishFlow(capturedTimings, { acc: stopAcc, answer: true });
+				}
+				runState?.continued(recovery);
+			}
 		}
 
 		turn++;

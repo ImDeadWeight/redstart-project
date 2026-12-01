@@ -242,8 +242,31 @@ export interface AgentPorts<A = unknown> {
 		completionCheck?: boolean;
 	};
 	limit: {
-		/** The turn limit was reached: may the flow go on? Resolve `false` on abort. */
-		askContinue(signal?: AbortSignal): Promise<boolean>;
+		/**
+		 * May the flow go on? Resolve `false` on abort. Asked when the turn
+		 * limit is reached (no `reason`), and, for a host with `runState`, when
+		 * the run is stuck (`reason.kind === 'stuck'`: show `summary`, which
+		 * says what was tried and ends in a question). Declining a stuck run
+		 * saves the summary as the flow's answer.
+		 */
+		askContinue(signal?: AbortSignal, reason?: ContinueReason): Promise<boolean>;
+	};
+	/**
+	 * Run state (run-state.mjs): the stagnation monitor and the working state,
+	 * one per flow. Omitted: the loop behaves exactly as before, with no
+	 * refusals and no notes.
+	 */
+	runState?: {
+		/** A tool's security class (read, write, destructive, network, execute); unknown reads as 'read'. */
+		classOf(name: string): string | null | undefined;
+		/** True once the host has trimmed this conversation (compaction folded something). Default false. */
+		trimmed?(): boolean;
+		/** The web tools the model has (web_search, web_fetch): the notes say to look a failure up. */
+		lookupTools?: readonly string[];
+		/** Threshold overrides (stagnation.mjs STAGNATION_LIMITS). */
+		limits?: Partial<Record<string, number>>;
+		/** A recovery fired, any level: for a host that shows it in the chat or logs it. */
+		onRecovery?(recovery: StagnationRecovery): void;
 	};
 	steering: {
 		/** True while a user message typed mid-flow is waiting to be sent. */
@@ -262,6 +285,25 @@ export interface AgentPorts<A = unknown> {
 	/** Yield to the host between a prompt resolving and the loop going on. Default: one macrotask. */
 	yield?(): Promise<void>;
 	log?(message: string): void;
+}
+
+/** Why the loop asks to continue, when it is not the turn limit. */
+export interface ContinueReason {
+	kind: 'stuck';
+	/** For the person: what was seen and tried, ending in a question. */
+	summary: string;
+	/** What was seen, in one or two sentences. */
+	evidence: string;
+}
+
+/** stagnation.mjs's Recovery, as a host receives it. */
+export interface StagnationRecovery {
+	detector: string;
+	level: 1 | 2 | 3;
+	evidence: string;
+	note: string;
+	stop: boolean;
+	action?: string;
 }
 
 export interface AgentLoopParams<A = unknown> {
