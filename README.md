@@ -2,6 +2,12 @@
   <img src="redstart-nest/public/redstart.svg" alt="Redstart logo" width="120" />
 </p>
 
+<p align="center">
+  <a href="https://redstartdevelopment.com"><img src="https://img.shields.io/badge/Website-redstartdevelopment.com-c0392b?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Website" /></a>
+  <a href="https://buymeacoffee.com/imdeadweight"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-imdeadweight-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee" /></a>
+  <a href="https://venmo.com/u/deadweight"><img src="https://img.shields.io/badge/Venmo-@deadweight-3D95CE?style=for-the-badge&logo=venmo&logoColor=white" alt="Venmo @deadweight" /></a>
+</p>
+
 # Redstart
 
 **Local AI server infrastructure.**
