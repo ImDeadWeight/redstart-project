@@ -13,6 +13,13 @@ permissions:
   contents: read
 
 jobs:
+  # The security suites run as four jobs in parallel (2026-11-30: as one job
+  # they took ~7 minutes). Every suite still gates merges: test-ci-parity.mjs
+  # checks that each suite in test:security is a step in SOME job here. Which
+  # job a suite sits in is only about balance: daemon access, tools and
+  # runtime in `security`; the network, TLS, shell and plugin side in
+  # `security-platform`; real package downloads in `plugin-installs`; and
+  # chat-ui's own tests in `chat-ui`.
   security:
     name: Security tests + checks
     runs-on: ubuntu-latest
@@ -44,12 +51,6 @@ jobs:
       - name: Install chat-ui deps
         run: npm ci
         working-directory: chat-ui
-
-      # The pinned build (sha256-checked), so test-caddy-config.mjs can run
-      # `caddy validate` on every config Nest generates. Required here: under
-      # CI that test fails rather than skips when the binary is missing.
-      - name: Fetch the pinned Caddy
-        run: node scripts/fetch-caddy.mjs
 
       - name: Typecheck launcher (tsc --noEmit)
         run: npm run typecheck
@@ -180,9 +181,6 @@ jobs:
       - name: "Security: generate_image (refused before the GPU, always resumes, own workspace)"
         run: node scripts/test-image-gen-tool.mjs
 
-      - name: "Security: LAN exposure is a socket bind, not a firewall rule"
-        run: node scripts/test-network-binding.mjs
-
       - name: "Security: web_fetch SSRF guard (literal + DNS resolution)"
         run: node scripts/test-web-fetch-ssrf.mjs
 
@@ -261,9 +259,6 @@ jobs:
       - name: "Documents: formats written verbatim, tables, the [FILE:] marker"
         run: node scripts/test-document-formats.mjs
 
-      - name: "Security: external MCP endpoint validation"
-        run: node scripts/test-external-mcp-url.mjs
-
       - name: "Durability: atomic JSON state writes"
         run: node scripts/test-json-store.mjs
 
@@ -273,15 +268,76 @@ jobs:
       - name: "Security: OSCrypt provider reads what Electron safeStorage wrote"
         run: node scripts/test-secrets-dpapi.mjs
 
-      - name: "Security: the shell pins the secrets key and DPAPI-wraps it"
-        run: node scripts/test-shell-secrets-key.mjs
-
       # Trap 5.3 — the one step in the headless-admin-plane pass that can
       # destroy stored credentials silently. Nearly every case here asserts a
       # FAILURE path: what survives when a secret cannot be read, what is left
       # behind when the write fails, what happens to a populated target.
       - name: "Security: secrets re-key migration (trap 5.3)"
         run: node scripts/test-secrets-migration.mjs
+
+      # Which release the auto-updater moves an install to. A wrong answer is
+      # a downgrade, a stable install pulled onto an alpha, or a release with
+      # no Nest manifest. Also pins the manifest names the release writes and
+      # the Tauri shell asks for, and that an update installs only on a
+      # deliberate quit.
+      - name: "Updates: release selection (no downgrades)"
+        run: node scripts/test-update-feed.mjs
+
+      - name: "Security: log redaction contract (blocklist + audit allowlist)"
+        run: node scripts/test-logging.mjs
+
+      - name: "Packaging: escaping imports + asar-unpacked assets"
+        run: node scripts/test-packaging.mjs
+
+      - name: "Profiles: the working settings survive closing Nest"
+        run: node scripts/test-profiles-last.mjs
+
+  security-platform:
+    name: Security: network, TLS, shell, plugins
+    runs-on: ubuntu-latest
+    env:
+      # The security tests stub Electron (scripts/electron-stub.mjs via
+      # auth-test-loader.mjs), so the real ~100 MB Electron binary is never
+      # needed — skip the download to keep installs fast and non-flaky.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    defaults:
+      run:
+        working-directory: redstart-nest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # 26: the Node the desktop shell bundles and runs nestd on
+          # (tooling/stage-node.mjs), so the suites run where the daemon does.
+          # chat-ui's @capacitor/cli needs >= 22 under engine-strict anyway.
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            redstart-nest/package-lock.json
+            chat-ui/package-lock.json
+
+      - name: Install launcher / main-process deps
+        run: npm ci
+
+      - name: Install chat-ui deps
+        run: npm ci
+        working-directory: chat-ui
+
+      # The pinned build (sha256-checked), so test-caddy-config.mjs can run
+      # `caddy validate` on every config Nest generates. Required here: under
+      # CI that test fails rather than skips when the binary is missing.
+      - name: Fetch the pinned Caddy
+        run: node scripts/fetch-caddy.mjs
+
+      - name: "Security: LAN exposure is a socket bind, not a firewall rule"
+        run: node scripts/test-network-binding.mjs
+
+      - name: "Security: external MCP endpoint validation"
+        run: node scripts/test-external-mcp-url.mjs
+
+      - name: "Security: the shell pins the secrets key and DPAPI-wraps it"
+        run: node scripts/test-shell-secrets-key.mjs
 
       - name: "Process supervision: reap by PID, never by name"
         run: node scripts/test-process-supervision.mjs
@@ -291,14 +347,6 @@ jobs:
       # kill, or a pid that has been recycled by an unrelated process.
       - name: "Supervision: daemon pid file (stale + pid reuse)"
         run: node scripts/test-daemon-pidfile.mjs
-
-      # Which release the auto-updater moves an install to. A wrong answer is
-      # a downgrade, a stable install pulled onto an alpha, or a release with
-      # no Nest manifest. Also pins the manifest names the release writes and
-      # the Tauri shell asks for, and that an update installs only on a
-      # deliberate quit.
-      - name: "Updates: release selection (no downgrades)"
-        run: node scripts/test-update-feed.mjs
 
       - name: "Security: MCP plugin registry validation"
         run: node scripts/test-plugin-registry.mjs
@@ -318,17 +366,11 @@ jobs:
       - name: "Security: plugin provider adapter (dual-switch activation, namespacing, health)"
         run: node scripts/test-plugin-provider.mjs
 
-      - name: "Security: log redaction contract (blocklist + audit allowlist)"
-        run: node scripts/test-logging.mjs
-
       - name: "Security: discovery robustness (beacon)"
         run: node scripts/test-discovery-robustness.mjs
 
       - name: "Security: LAN interface selection (mDNS / advertised IP)"
         run: node scripts/test-net-interfaces.mjs
-
-      - name: "Packaging: escaping imports + asar-unpacked assets"
-        run: node scripts/test-packaging.mjs
 
       - name: "Packaging: the bundled Caddy build is pinned and never an app update"
         run: node scripts/test-caddy-build.mjs
@@ -399,9 +441,6 @@ jobs:
       - name: "File picker: breadcrumbs and paths, Windows and macOS"
         run: node scripts/test-picker-paths.mjs
 
-      - name: "Profiles: the working settings survive closing Nest"
-        run: node scripts/test-profiles-last.mjs
-
       - name: "Hardware scan: macOS unified memory, Linux, Windows fallback"
         run: node scripts/test-hardware-scan.mjs
 
@@ -441,6 +480,76 @@ jobs:
 
       - name: "Daemon: nestd under a shell (pipe protocol, shell's key, EOF stops it)"
         run: node scripts/test-shell-pipe.mjs
+
+  plugin-installs:
+    name: Plugin installs (real npm and PyPI)
+    runs-on: ubuntu-latest
+    env:
+      # The security tests stub Electron (scripts/electron-stub.mjs via
+      # auth-test-loader.mjs), so the real ~100 MB Electron binary is never
+      # needed — skip the download to keep installs fast and non-flaky.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    defaults:
+      run:
+        working-directory: redstart-nest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # 26: the Node the desktop shell bundles and runs nestd on
+          # (tooling/stage-node.mjs), so the suites run where the daemon does.
+          # chat-ui's @capacitor/cli needs >= 22 under engine-strict anyway.
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            redstart-nest/package-lock.json
+            chat-ui/package-lock.json
+
+      - name: Install launcher / main-process deps
+        run: npm ci
+
+      - name: Install chat-ui deps
+        run: npm ci
+        working-directory: chat-ui
+
+      # Real pinned installs from npm (and PyPI when uv is present): the
+      # ~2-minute half of the plugin install suite, split out 2026-11-30.
+      # Each part skips with a notice when its registry is unreachable.
+      - name: "Security: plugin installs from the real registries (npm, PyPI via uv)"
+        run: node scripts/test-plugin-install-network.mjs
+
+  chat-ui:
+    name: chat-ui: tests and types
+    runs-on: ubuntu-latest
+    env:
+      # The security tests stub Electron (scripts/electron-stub.mjs via
+      # auth-test-loader.mjs), so the real ~100 MB Electron binary is never
+      # needed — skip the download to keep installs fast and non-flaky.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    defaults:
+      run:
+        working-directory: redstart-nest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # 26: the Node the desktop shell bundles and runs nestd on
+          # (tooling/stage-node.mjs), so the suites run where the daemon does.
+          # chat-ui's @capacitor/cli needs >= 22 under engine-strict anyway.
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            redstart-nest/package-lock.json
+            chat-ui/package-lock.json
+
+      - name: Install launcher / main-process deps
+        run: npm ci
+
+      - name: Install chat-ui deps
+        run: npm ci
+        working-directory: chat-ui
 
       - name: "Security: chat-ui tool display names / file markers (vitest)"
         run: npm --prefix ../chat-ui run test:security

@@ -165,6 +165,7 @@ npm run storybook                # interactive, per-component
 ```bash
 cd redstart-nest
 npm run test:security     # the full invariant suite — see docs/security.md
+npm run test:fast         # the same, without the suites that download packages
 npm run typecheck         # tsc --noEmit for the launcher
 npm run check:mjs         # node --check across daemon + shared + bin + tooling
 ```
@@ -193,6 +194,10 @@ which states its own gap: none of those artifacts have been run on real
 hardware.
 
 Every suite in `test:security` must also appear as a step in `.github/workflows/ci.yml` — `scripts/test-ci-parity.mjs` fails the build otherwise, because a suite that runs locally but not in CI gates nothing. When you add a suite, add it in both places.
+
+In CI the suites run as four parallel jobs: `security` (daemon access, tools and runtime, plus typecheck and the parity check), `security-platform` (network, TLS, the shell, plugins; it fetches Caddy), `plugin-installs` (real npm and PyPI installs) and `chat-ui` (its vitest projects, svelte-check, browser render tests). A new suite goes in whichever job keeps them balanced; the parity check also fails if a suite is listed in two jobs, or a Caddy suite sits in a job that does not fetch Caddy.
+
+`npm run test:fast` (`scripts/run-fast.mjs`) runs the `test:security` list minus the suites in its `SKIP` map, today only `test-plugin-install-network.mjs` (about two minutes of downloads). It reads the list from `package.json` each time, so there is nothing to keep in step. Use it while working; `test:security` is the full run before a push.
 
 ---
 
