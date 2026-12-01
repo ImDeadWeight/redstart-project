@@ -32,6 +32,9 @@
  * @property {CallKind} kind
  * @property {string[]} reads paths or URLs it reads
  * @property {CallWrite[]} writes what it changes, when it succeeds
+ * @property {string} [family] what makes two calls "the same action" to the
+ *   stagnation monitor, when stagnation.mjs's actionFamily would get it wrong:
+ *   for code, the script itself (see SCRIPT_FAMILY)
  */
 
 /** Answered by the host, not run: nothing for run state to count but the plan. */
@@ -48,6 +51,25 @@ const CHECKS = new Set(['artifact_check']);
 
 /** Tools that create what they write. */
 const CREATES = new Set(['create_document', 'create_directory', 'fs_create_directory', 'artifact_create']);
+
+/**
+ * Code tools: two calls are the same action only when they run the same
+ * script. actionFamily reads a command's first three words, which for a
+ * code call are the raw JSON (`{"code": import pandas`), so three different
+ * scripts that each failed differently read as one action failing three
+ * times (Qwen3-4B, p1-two-unknowns, a run that passed, 2026-12-01). An
+ * identical error is still caught by its signature.
+ *
+ * @param {string} name @param {string} code
+ */
+function scriptFamily(name, code) {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < code.length; i++) {
+		h ^= code.charCodeAt(i);
+		h = Math.imul(h, 0x01000193);
+	}
+	return `${name}:script ${(h >>> 0).toString(16).padStart(8, '0').slice(0, 6)}`;
+}
 
 /** @param {string} args @returns {Record<string, unknown>} */
 function parse(args) {
@@ -107,7 +129,10 @@ export function classifyToolCall(call, classOf) {
 
 	if (HOST_ONLY.has(name)) return out('other');
 	if (CHECKS.has(name)) return out('diagnostics');
-	if (COMMANDS.has(name) || cls === 'execute') return out('command');
+	if (COMMANDS.has(name) || cls === 'execute') {
+		const code = firstString(a, ['code', 'script', 'source']);
+		return out('command', code !== null ? { family: scriptFamily(name, code) } : {});
+	}
 
 	if (cls === 'write' || cls === 'destructive') {
 		if (!target) return out('write');

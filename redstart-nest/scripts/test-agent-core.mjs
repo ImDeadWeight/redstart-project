@@ -1864,6 +1864,36 @@ await test('run state: an answered ask_user is new evidence (p1-two-unknowns, a 
   eq(control, ['no-progress'], 'control fires')
 })
 
+await test('run state: different scripts failing differently are not one action failing (Qwen3-4B p1-two-unknowns, 2026-12-01)', async () => {
+  const py = (id, code) => call(id, 'run_python', JSON.stringify({ code }))
+  const scripts = [
+    ['p1', "import pandas as pd\ndf = pd.read_csv('hours.csv')\nprint(df['Hours'])", "KeyError: 'Hours'"],
+    ['p2', "import pandas as pd\ndf = pd.read_csv('hours.csv')\n  total = 1", 'IndentationError: unexpected indent'],
+    ['p3', "import pandas as pd\nreturn 1", "SyntaxError: 'return' outside function"],
+  ]
+  let i = 0
+  const turn = async (acc) => { const [id, code] = scripts[i++]; acc.toolCalls = [py(id, code)] }
+  const fired = []
+  const h = harness({
+    maxTurns: 6,
+    turns: [turn, turn, turn, async (acc) => { acc.toolCalls = [py('ok', "print(open('hours.csv').read())")] }, async () => {}],
+    execute: async (c) => c.id === 'ok' ? { text: 'date,task,hours', isError: false } : { text: `Traceback (most recent call last):\n${scripts.find(([id]) => id === c.id)[2]}`, isError: true },
+    runState: runStatePort({ trimmed: () => true, onRecovery: (r) => fired.push(r.evidence) }),
+  })
+  await h.done
+  eq(fired, [], 'no firing: three rewrites, three different errors')
+  const last = lastSent(h, 4).content
+  assert(!/Open errors/.test(last) && /Fixed:/.test(last), `a working rewrite closes the errors in working state: ${last}`)
+
+  // The same error from three different scripts still fires, by its signature.
+  let j = 0
+  const same = async (acc) => { acc.toolCalls = [py(`s${j}`, `import pandas as pd\nx = ${j++}\nprint(df)`)] }
+  const fired2 = []
+  const g = harness({ maxTurns: 4, turns: [same, same, same, async () => {}], execute: async () => ({ text: "NameError: name 'df' is not defined", isError: true }), runState: runStatePort({ onRecovery: (r) => fired2.push(r.detector) }) })
+  await g.done
+  eq(fired2, ['same-failure'], 'the identical error fires')
+})
+
 console.log('\n-- run state: the streaming detectors --')
 
 const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' })

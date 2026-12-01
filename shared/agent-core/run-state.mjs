@@ -73,8 +73,14 @@ export function createRunState(options) {
 		return c;
 	};
 
-	/** @param {CallClassification} c */
-	const info = (c) => ({ name: c.name, args: c.args, kind: c.kind });
+	/** What the monitor counts: a script is its own action (call-kind.mjs). @param {CallClassification} c */
+	const info = (c) => ({ name: c.name, args: c.args, kind: c.kind, ...(c.family ? { family: c.family } : {}) });
+	/**
+	 * What working state keeps: for code, the tool, so a failed script is
+	 * closed by the next one that works (a rewrite, not a rerun).
+	 * @param {CallClassification} c
+	 */
+	const stateInfo = (c) => ({ name: c.name, args: c.args, kind: c.kind, ...(c.family ? { family: c.name } : {}) });
 
 	/**
 	 * A level 1 or 2 recovery's note is owed to the next request; a level 3
@@ -125,7 +131,7 @@ export function createRunState(options) {
 				reads: ok ? c.reads : [],
 				writes: writes.map((w) => ({ path: w.path, after: w.after }))
 			});
-			working.observe(info(c), {
+			working.observe(stateInfo(c), {
 				ok,
 				// A refused call ran nothing: no error of its own to keep.
 				rejected: !!(outcome.rejected || outcome.refused),
