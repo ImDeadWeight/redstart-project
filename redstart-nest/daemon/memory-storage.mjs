@@ -378,6 +378,27 @@ export function selectForPrompt(memories, budgetChars = DEFAULT_PROMPT_BUDGET_CH
  * tools in the request: retrieval dropping memory_save this turn must not make
  * what is remembered vanish. Used by the completions path and the admin preview.
  */
+// The budget scales with the context (agent-memory plan D13, U3). A fixed
+// 1200 chars is ~300 tokens whatever the model was launched with: guidance
+// got a third of it, three or four items with their why, on a 64k context
+// that had room for far more. `memory.promptBudgetChars` is now the floor;
+// the budget is 2.5% of the context in chars (≈4 chars a token), capped, per
+// scope. The context is the launched profile's ctxSize, fixed for the life
+// of a launch, so the block still changes only when a memory does (D3).
+export const BUDGET_CONTEXT_RATIO = 0.025
+export const BUDGET_CAP_CHARS = 6000
+const CHARS_PER_TOKEN = 4
+
+/** The per-scope memory budget for a request's config, in chars. */
+export function memoryBudgetChars(config) {
+  const floor = Number.isFinite(config?.memory?.promptBudgetChars) && config.memory.promptBudgetChars > 0
+    ? config.memory.promptBudgetChars
+    : DEFAULT_PROMPT_BUDGET_CHARS
+  const ctx = config?.ctxSize
+  if (!Number.isFinite(ctx) || ctx <= 0) return floor
+  return Math.max(floor, Math.min(BUDGET_CAP_CHARS, Math.round(ctx * CHARS_PER_TOKEN * BUDGET_CONTEXT_RATIO)))
+}
+
 export function memoriesFor(config, account, { projectId = null, query = '', latest = '' } = {}) {
   if (!config?.memory?.enabled) return {}
   try {
@@ -385,7 +406,7 @@ export function memoriesFor(config, account, { projectId = null, query = '', lat
       userMemories: listMemories(account),
       // projectId is one the caller already verified (getProject).
       projectMemories: projectId ? listMemories(account, { projectId }) : null,
-      budgetChars: config.memory.promptBudgetChars,
+      budgetChars: memoryBudgetChars(config),
       query,
       latest,
     })
