@@ -129,7 +129,16 @@ export type LocalModelFile = {
   archWarning?: string | null
   /** The projector this model launches with (--mmproj), or null. Absent from an older daemon. */
   visionProjector?: string | null
+  /** The Hugging Face repo it was downloaded from, when Nest recorded it. */
+  sourceRepo?: string | null
 }
+
+/** models:find-vision — where a model on disk came from, and its projector (vision-finder.mjs). */
+export type VisionLookup =
+  | { ok: true; found: true; via: 'recorded' | 'search'; repoId: string; revision: string | null;
+      projector: { rfilename: string; size: number | null; sha256: string | null } | null }
+  | { ok: true; found: false; searched: number }
+  | { ok: false; error: string }
 
 export type DownloadProgress = {
   repoId: string

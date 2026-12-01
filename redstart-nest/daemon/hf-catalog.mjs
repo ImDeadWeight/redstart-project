@@ -295,6 +295,25 @@ export async function getModelDetail(repoId) {
   }
 }
 
+/**
+ * A repo's files with sizes and checksums, and the revision they are at: the
+ * light half of getModelDetail, for vision-finder.mjs. No scan, no card.
+ *
+ * @returns {Promise<{ repoId: string, revision: string|null, siblings: { rfilename: string, size?: number, lfs?: { sha256?: string, size?: number } }[] }>}
+ */
+export async function getRepoFiles(repoId) {
+  assertValidRepoId(repoId)
+  const raw = await apiGet(`/api/models/${repoId}?blobs=true`)
+  return { repoId: raw.id || repoId, revision: raw.sha || null, siblings: Array.isArray(raw.siblings) ? raw.siblings : [] }
+}
+
+/** GGUF repo ids matching a search term, most downloaded first. */
+export async function searchGgufRepoIds(query, limit = 10) {
+  const params = searchParams({ query, limit }, { filter: 'gguf' })
+  const raw = await apiGet(`/api/models?${params}`)
+  return Array.isArray(raw) ? raw.map(m => m?.id).filter(isValidRepoId) : []
+}
+
 /** Whether `author` is one of TRUSTED_PUBLISHERS (the Hub's ids are case-insensitive). */
 export function isRecommendedPublisher(author) {
   const a = String(author || '').toLowerCase()

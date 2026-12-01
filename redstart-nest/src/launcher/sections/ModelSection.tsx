@@ -20,6 +20,7 @@ import type { ModelCatalogHook } from '../hooks/useModelCatalog'
 import { Card, Modal, PageHeader, SectionTitle, btnCls, inputCls } from '../components/ui'
 import { FolderPicker } from '../components/FolderPicker'
 import { ModelPickList } from '../components/ModelPickList'
+import { VisionControl } from '../components/VisionControl'
 import { HuggingFaceBrowser } from './HuggingFaceBrowser'
 import { HardwareFacts } from '../components/HubBrowser'
 
@@ -70,7 +71,7 @@ export function ModelSection({
   onGenerateCommand: () => void
 }) {
   const { hardware, scanHardware, ensureHardware, applyModelPath } = hw
-  const { modelsDir, localFiles, disk, changeFolder, deleteLocal } = catalog
+  const { modelsDir, localFiles, disk, changeFolder, deleteLocal, progress, refreshLocal } = catalog
   const [hfOpen, setHfOpen] = useState(false)
   const [advanced, setAdvanced] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<LocalModelFile | null>(null)
@@ -84,6 +85,7 @@ export function ModelSection({
   const usable = localFiles.filter(f => !f.partial && !f.embedding && !f.extraShard && !f.projector && !f.mtpHead).sort((a, b) => a.name.localeCompare(b.name))
   const others = localFiles.filter(f => f.partial || f.embedding || f.extraShard || f.projector || f.mtpHead)
   const inUse = usable.find(f => modelPath && samePath(f.path, modelPath))
+  const projectorFiles = localFiles.filter(f => f.projector && !f.partial).map(f => f.name)
   const set = <K extends keyof LlamaConfig>(k: K, v: LlamaConfig[K]) => setConfig(prev => ({ ...prev, [k]: v }))
   const ctxIsPreset = CONTEXT_PRESETS.some(p => p.value === config.ctxSize)
 
@@ -139,7 +141,8 @@ export function ModelSection({
           rows={usable.map(f => ({
             key: f.path,
             title: f.name,
-            detail: <>{gb(f.size)}{f.visionProjector && <span data-tip={`Loads with ${f.visionProjector}, so it can see images`}> · sees images</span>}
+            detail: <>{gb(f.size)}<VisionControl file={f} projectorFiles={projectorFiles} progress={progress}
+                isActiveRunning={isRunning && !!modelPath && samePath(f.path, modelPath)} onChanged={refreshLocal} />
               {f.archWarning && <span className="block text-amber-300">{f.archWarning}</span>}</>,
             active: !!modelPath && samePath(f.path, modelPath),
             onUse: () => applyModelPath(f.path),

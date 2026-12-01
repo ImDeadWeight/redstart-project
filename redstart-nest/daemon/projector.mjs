@@ -153,7 +153,7 @@ export function resolveProjector(config) {
   const none = (warning = null) => ({
     config: rest,
     decision: { source: 'none', projector: null, warning },
-    logLine: warning ? `[redstart] vision: off — ${warning}` : '[redstart] vision: off (no projector for this model)',
+    logLine: warning ? `[redstart] vision: off — ${warning}` : '[redstart] vision: off (no projector for this model; the Model page can look for one: Look for vision)',
   })
   const use = (source, file) => ({
     config: { ...rest, mmprojPath: file },

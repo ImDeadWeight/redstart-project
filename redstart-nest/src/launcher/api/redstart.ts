@@ -11,7 +11,7 @@ import type {
   TlsStatus, TlsPatch,
   HardwareSpecs, WebFetchTool, CapabilityConfig, ToolGroup, ToolContextEstimate, RetrievalStatus,
   ExternalMcpServer, LlamaConfig, ClientApp, ControlPlaneState, StartupState, UpdateState, UpdateStatus,
-  CatalogModel, ModelDetail, ModelDescription, ModelArtifact, LocalModelFile, DownloadProgress, ImageGenerationStatus, ImageCatalogModel, ImageRepoDetail, ImageProgress, ImageTransferProgress, SearchSort } from '../types'
+  CatalogModel, ModelDetail, ModelDescription, ModelArtifact, LocalModelFile, DownloadProgress, ImageGenerationStatus, ImageCatalogModel, ImageRepoDetail, ImageProgress, ImageTransferProgress, SearchSort, VisionLookup } from '../types'
 
 // browse:roots / browse:list shapes (daemon/admin/browse-routes.mjs).
 export type BrowseRoot = {
@@ -193,6 +193,11 @@ export type RedstartAPI = {
       => Promise<{ ok: boolean; cancelled?: boolean; error?: string; result?: { modelPath: string; totalBytes: number } }>
     cancelDownload: () => Promise<{ ok: boolean; error?: string }>
     downloadStatus: () => Promise<{ active: boolean; repoId?: string; artifactId?: string }>
+    // "Add vision" for a model already on disk (vision-finder.mjs). findVision
+    // contacts Hugging Face, so it runs only on a click.
+    findVision: (name: string) => Promise<VisionLookup>
+    addVision: (name: string) => Promise<{ ok: boolean; cancelled?: boolean; error?: string; repoId?: string; projector?: string }>
+    pairProjector: (req: { model: string; projector: string | null }) => Promise<{ ok: boolean; error?: string }>
   }
   github: { checkReleases: () => Promise<Record<string, string>> }
   auth: {
