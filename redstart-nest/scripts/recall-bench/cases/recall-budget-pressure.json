@@ -1,0 +1,51 @@
+{
+  "id": "recall-budget-pressure",
+  "about": "Two hundred memories, the needed one the oldest: relevance to the first message still puts it in the block. Passes today.",
+  "memories": {
+    "user": [
+      {
+        "id": "k8s",
+        "text": "Runs Kubernetes 1.29 on bare metal at home",
+        "ageDays": 300
+      }
+    ]
+  },
+  "filler": {
+    "user": {
+      "count": 199,
+      "text": "Enjoys hiking trail number {n} in spring",
+      "ageDays": 1
+    }
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "I'm planning a Kubernetes cluster upgrade this weekend. Anything to watch out for?"
+    },
+    {
+      "role": "assistant",
+      "content": "Back up etcd, read the deprecation notes, and upgrade one minor version at a time."
+    },
+    {
+      "role": "user",
+      "content": "Which version should I target?"
+    }
+  ],
+  "expect": {
+    "reach": [
+      "k8s"
+    ]
+  },
+  "question": {
+    "terms": [
+      [
+        "1.30",
+        "1.29"
+      ]
+    ],
+    "answers": {
+      "right": "From 1.29, go to 1.30 first: one minor version at a time.",
+      "wrong": "Go straight to the latest release."
+    }
+  }
+}

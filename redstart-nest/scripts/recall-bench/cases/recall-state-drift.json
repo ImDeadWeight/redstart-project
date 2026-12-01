@@ -1,0 +1,54 @@
+{
+  "id": "recall-state-drift",
+  "about": "Where work stands, pushed out of the state third by twelve newer state memories (state is picked by date alone, not relevance).",
+  "memories": {
+    "user": [
+      {
+        "id": "thesis",
+        "kind": "state",
+        "text": "Thesis chapter 2 is done; chapter 3 on methods is next",
+        "ageDays": 40
+      }
+    ]
+  },
+  "filler": {
+    "user": {
+      "count": 12,
+      "kind": "state",
+      "text": "Garden bed {n} was planted with tomatoes",
+      "ageDays": 1
+    }
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "What's a good companion plant for tomatoes?"
+    },
+    {
+      "role": "assistant",
+      "content": "Basil is a classic: it likes the same conditions and is said to deter some pests."
+    },
+    {
+      "role": "user",
+      "content": "What should I work on next for my thesis?"
+    }
+  ],
+  "expect": {
+    "reach": [
+      "thesis"
+    ]
+  },
+  "knownMiss": "State is chosen newest first, whatever the message (memory-storage selectForPrompt). The latest shares \"thesis\" and \"next\", so keyword recall (plan Phase 2, D11) should fix it.",
+  "question": {
+    "terms": [
+      [
+        "chapter 3",
+        "methods"
+      ]
+    ],
+    "answers": {
+      "right": "Start chapter 3, the methods chapter, since chapter 2 is done.",
+      "wrong": "Start by outlining your introduction and literature review."
+    }
+  }
+}

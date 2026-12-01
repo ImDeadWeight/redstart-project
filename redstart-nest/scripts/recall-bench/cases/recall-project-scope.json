@@ -1,0 +1,54 @@
+{
+  "id": "recall-project-scope",
+  "about": "A project fact the latest message needs, behind 40 newer project memories, in a chat that opened on something else.",
+  "project": {
+    "name": "Billing"
+  },
+  "memories": {
+    "project": [
+      {
+        "id": "fri",
+        "text": "The billing service deploys only on Fridays",
+        "ageDays": 90
+      }
+    ]
+  },
+  "filler": {
+    "project": {
+      "count": 40,
+      "text": "Ticket BL-{n} was triaged and closed",
+      "ageDays": 1
+    }
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "Can you summarize this week's standup notes for me?"
+    },
+    {
+      "role": "assistant",
+      "content": "Three items moved to done, two are blocked on review."
+    },
+    {
+      "role": "user",
+      "content": "When can we ship the billing hotfix?"
+    }
+  ],
+  "expect": {
+    "reach": [
+      "fri"
+    ]
+  },
+  "knownMiss": "Pinned to the first message (runtime D40). The latest shares \"billing\" with it, so keyword recall (plan Phase 2, D11) should fix it.",
+  "question": {
+    "terms": [
+      [
+        "friday"
+      ]
+    ],
+    "answers": {
+      "right": "On Friday: the billing service only deploys on Fridays.",
+      "wrong": "As soon as the tests pass and it is reviewed."
+    }
+  }
+}
