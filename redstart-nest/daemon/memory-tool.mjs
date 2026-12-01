@@ -41,6 +41,7 @@ import { getConversation, getConversationAnyAccount } from './conversations-stor
 import { classifyTool } from './tools-definitions.mjs'
 import { currentBranch } from '../../shared/agent-core/stored-messages.mjs'
 import { embedTexts, embedServerStatus } from './embed-server.mjs'
+import { cachedVectors, fillVectors } from './memory-vectors.mjs'
 import { logEvent } from './logger.mjs'
 import { memoryMark } from './system-prompt.mjs'
 
@@ -271,7 +272,19 @@ export async function callTool(name, args, cfg, ctx) {
       const all = everything().map(({ m, projectId }) => ({ ...m, scope: projectId ? 'project' : 'user' }))
       if (!all.length) return ok('Nothing has been remembered about this user yet.')
       const useEmbeddings = embedServerStatus().state === 'running'
-      const hits = await memory.searchMemories(all, String(args?.query ?? ''), { embed: useEmbeddings ? embedTexts : undefined })
+      // Cached vectors (agent-memory D17): each scope is filled first (only
+      // what is missing; usually nothing), then only the query is embedded.
+      let vectors
+      if (useEmbeddings) {
+        vectors = new Map()
+        for (const projectId of scopes) {
+          const key = memory.scopeKey(account, projectId)
+          const list = memory.listMemories(account, { projectId })
+          await fillVectors(key, list, embedTexts)
+          for (const [id, v] of cachedVectors(key, list)) vectors.set(id, v)
+        }
+      }
+      const hits = await memory.searchMemories(all, String(args?.query ?? ''), { embed: useEmbeddings ? embedTexts : undefined, vectors })
       if (!hits.length) return ok(`No memory matches "${args?.query ?? ''}". ${all.length} memories exist; try other words.`)
       // Usage (agent-memory plan D14): every search that returns it counts.
       memory.recordRecall(account, hits.map(({ memory: m }) => m), { projectId: project?.id ?? null })

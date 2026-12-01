@@ -111,6 +111,29 @@ export function migrateLegacyMemoryKeys() {
 /** Tests: drop the cached file. */
 export function _resetMemoryCache() { cache = null }
 
+// A scope whose texts changed (a save, an edit, a delete). The daemon hangs
+// the vector fill on this (memory-vectors.mjs, D17), so this module never
+// touches the embedding sidecar. A listener's failure is its own.
+const writeListeners = new Set()
+/** @param {(key: string) => void} fn  @returns {() => void} unsubscribe */
+export function onMemoryWritten(fn) {
+  writeListeners.add(fn)
+  return () => writeListeners.delete(fn)
+}
+function written(key) {
+  for (const fn of writeListeners) { try { fn(key) } catch { /* the listener's own */ } }
+}
+
+/** Every scope key with memories in it. */
+export function scopeKeys() {
+  return Object.keys(readShared().accounts).filter((k) => (readShared().accounts[k] || []).length > 0)
+}
+
+/** One scope's memories by its key, newest first (the vector fill reads them). */
+export function memoriesByKey(key) {
+  return [...(readShared().accounts[key] || [])].sort((a, b) => b.createdAt - a.createdAt).map(withKind)
+}
+
 /** The storage key for an account: its id, or the shared auth-off key. */
 export function memoryKey(account) {
   if (account === null || account === undefined) return ANONYMOUS_KEY
@@ -262,6 +285,7 @@ export function saveMemory(account, text, { conversationId = null, fromWebTurn =
   }
   data.accounts[key] = [...list, memory]
   write(data)
+  written(key)
   return { ok: true, memory }
 }
 
@@ -341,6 +365,7 @@ export function updateMemory(account, id, text, { projectId = null, kind, why, b
   list[idx] = { ...rest, text: norm.text, updatedAt: now, ...marks, ...kindFields(nextKind, nextWhy, now) }
   data.accounts[key] = list
   write(data)
+  written(key)
   return { ok: true, memory: list[idx] }
 }
 
@@ -352,6 +377,7 @@ export function deleteMemory(account, id, { projectId = null } = {}) {
   if (next.length === list.length) return false
   data.accounts[key] = next
   write(data)
+  written(key)
   return true
 }
 
@@ -363,6 +389,7 @@ export function deleteProjectMemories(account, projectId) {
   const count = (data.accounts[key] || []).length
   delete data.accounts[key]
   write(data)
+  written(key)
   return count
 }
 
@@ -392,14 +419,21 @@ export function keywordScore(query, text) {
  *
  * @param {object[]} memories
  * @param {string} query
- * @param {{ embed?: (texts: string[]) => Promise<Float32Array[]|null>, limit?: number }} [opts]
+ * @param {{ embed?: (texts: string[]) => Promise<Float32Array[]|null>, vectors?: Map<string, Float32Array>, limit?: number }} [opts]
  *   `embed` is embed-server's embedTexts, which never throws and returns null
- *   when the sidecar is down; then this is keyword-only.
+ *   when the sidecar is down; then this is keyword-only. With `vectors` (the
+ *   cache, memory-vectors.mjs) only the query is embedded, and a memory with
+ *   no cached vector ranks by keyword alone.
  */
-export async function searchMemories(memories, query, { embed, limit = 10 } = {}) {
+export async function searchMemories(memories, query, { embed, vectors: cached, limit = 10 } = {}) {
   if (!memories.length || typeof query !== 'string' || !query.trim()) return []
   let semantic = null
-  if (embed) {
+  if (embed && cached) {
+    const q = await embed([query])
+    if (Array.isArray(q) && q.length === 1 && q[0]) {
+      semantic = memories.map((m) => (cached.has(m.id) ? cosineSimilarity(q[0], cached.get(m.id)) : 0))
+    }
+  } else if (embed) {
     const vectors = await embed([query, ...memories.map((m) => m.text)])
     if (Array.isArray(vectors) && vectors.length === memories.length + 1) {
       const [qv, ...mv] = vectors
@@ -417,7 +451,7 @@ export async function searchMemories(memories, query, { embed, limit = 10 } = {}
   return scored.filter((s) => s.score > 0).sort((a, b) => b.score - a.score).slice(0, limit)
 }
 
-function cosineSimilarity(a, b) {
+export function cosineSimilarity(a, b) {
   let dot = 0, na = 0, nb = 0
   for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i] }
   return na && nb ? dot / Math.sqrt(na * nb) : 0

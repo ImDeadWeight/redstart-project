@@ -47,7 +47,7 @@ import { buildAdminApi } from './admin/api-table.mjs'
 import { setAdminApi } from './admin/api-routes.mjs'
 import { getPrimaryLanIp, startRouteProbe, stopRouteProbe } from './net-interfaces.mjs'
 import { cleanupOldConversations, allConversationIds } from './conversations-storage.mjs'
-import { migrateLegacyMemoryKeys } from './memory-storage.mjs'
+import { migrateLegacyMemoryKeys, onMemoryWritten, memoriesByKey, scopeKeys } from './memory-storage.mjs'
 import { resumeTasks, suspendAllTasks } from './task-runner.mjs'
 import { initAssignmentAgent } from './assignment-agent.mjs'
 import { sweepOrphanWorkspaces } from './conversation-workspace.mjs'
@@ -58,7 +58,8 @@ import { initGpuLease, recoverGpuLease } from './gpu-lease.mjs'
 import { SD_PID_FILE } from './sd-job.mjs'
 import { initImageGenTool } from './image-gen-tool.mjs'
 import { suspendModel, resumeModel, launchServer } from './ipc/server.mjs'
-import { startEmbedServer, stopEmbedServer, embedServerStatus } from './embed-server.mjs'
+import { startEmbedServer, stopEmbedServer, embedServerStatus, embedTexts } from './embed-server.mjs'
+import { configureVectorFill, scheduleFill, warmAllScopes } from './memory-vectors.mjs'
 import { embedModelPath, hasEmbedModel } from './embed-model.mjs'
 import { writeDaemonPid, clearDaemonPid } from './daemon-pidfile.mjs'
 import { configDir, capabilityBaseDir, isPackaged, resourcesDir } from './platform-paths.mjs'
@@ -522,6 +523,14 @@ export async function startDaemon(entrypoint = {}) {
   // Owner-keyed project memories to the project's key (agent-memory plan
   // D19: once here, so reading memories never writes). Best-effort.
   try { migrateLegacyMemoryKeys() } catch (err) { console.warn('Memory key migration failed:', err.message) }
+  // Memory vectors (agent-memory D17): a written scope is re-embedded shortly
+  // after, while the sidecar runs; nothing waits on it.
+  configureVectorFill({
+    embed: () => (embedServerStatus().state === 'running' ? embedTexts : null),
+    scope: memoriesByKey,
+    scopes: scopeKeys,
+  })
+  onMemoryWritten(scheduleFill)
   const cleanedConversations = cleanupOldConversations()
   if (cleanedConversations > 0) console.log(`Cleaned ${cleanedConversations} conversations older than 30 days`)
   // Background tasks that had not ended when the daemon last stopped (agent-
@@ -591,6 +600,8 @@ export async function startDaemon(entrypoint = {}) {
       configDir: configDir(),
       modelPath: embedModelPath(resolveModelsDir()),
     })
+    // Memories saved while the sidecar was down get their vectors now.
+    warmAllScopes().catch(() => {})
   }
 }
 

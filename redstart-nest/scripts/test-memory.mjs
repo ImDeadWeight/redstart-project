@@ -428,6 +428,90 @@ await test('reading never writes: an owner-keyed project key waits for the start
   eq(store.migrateLegacyMemoryKeys(), 0, 'a second run moved something')
 })
 
+console.log('\n-- vectors cached at save (agent-memory plan D17) --')
+
+const vec = await import('../daemon/memory-vectors.mjs')
+const { EMBED_MODEL } = await import('../daemon/embed-model.mjs')
+// A deterministic 384-d "embedding": one hot slot per word, so related texts share slots.
+function fakeVector(t) {
+  const v = new Float32Array(EMBED_MODEL.dimensions)
+  for (const w of store.tokens(t)) {
+    let h = 0
+    for (const ch of w) h = (h * 31 + ch.charCodeAt(0)) % EMBED_MODEL.dimensions
+    v[h] += 1
+  }
+  return v
+}
+function countingEmbed() {
+  const calls = []
+  const embed = async (texts) => { calls.push(texts.length); return texts.map(fakeVector) }
+  return { embed, calls, embedded: () => calls.reduce((a, b) => a + b, 0) }
+}
+const vecFile = () => path.join(configDir(), 'memory-vectors.json')
+
+await test('a fill embeds only what is missing or stale, and drops what is gone', async () => {
+  const EVE = { id: 'eve-5', username: 'eve' }
+  const key = store.scopeKey(EVE)
+  const a = store.saveMemory(EVE, 'Uses Postgres 16 at work').memory
+  const b = store.saveMemory(EVE, 'Runs a Raspberry Pi as a home server').memory
+  const e1 = countingEmbed()
+  eq(await vec.fillVectors(key, store.listMemories(EVE), e1.embed), 2, 'first fill')
+  eq(vec.cachedVectors(key, store.listMemories(EVE)).size, 2, 'both cached')
+  const e2 = countingEmbed()
+  eq(await vec.fillVectors(key, store.listMemories(EVE), e2.embed), 0, 'second fill embedded something')
+  eq(e2.embedded(), 0, 'texts sent on a full cache')
+  store.updateMemory(EVE, a.id, 'Uses Postgres 17 at work')
+  eq(vec.cachedVectors(key, store.listMemories(EVE)).size, 1, 'an edited memory kept its old vector')
+  const e3 = countingEmbed()
+  await vec.fillVectors(key, store.listMemories(EVE), e3.embed)
+  eq(e3.embedded(), 1, 'only the edited memory is re-embedded')
+  store.deleteMemory(EVE, b.id)
+  await vec.fillVectors(key, store.listMemories(EVE), countingEmbed().embed)
+  const onDisk = JSON.parse(fs.readFileSync(vecFile(), 'utf8'))
+  eq(Object.keys(onDisk.scopes[key]), [a.id], 'the deleted memory\'s vector is still stored')
+  eq(onDisk.model, EMBED_MODEL.label, 'the file names its model')
+})
+
+await test('a sidecar that fails keeps what it returned; a file from another model is dropped', async () => {
+  const FAY = { id: 'fay-6', username: 'fay' }
+  const key = store.scopeKey(FAY)
+  for (let i = 0; i < vec.FILL_BATCH + 3; i++) store.saveMemory(FAY, `Fact number ${i} about the orchard`)
+  let n = 0
+  const flaky = async (texts) => (n++ === 0 ? texts.map(fakeVector) : null)
+  eq(await vec.fillVectors(key, store.listMemories(FAY), flaky), vec.FILL_BATCH, 'the first batch was lost')
+  const data = JSON.parse(fs.readFileSync(vecFile(), 'utf8'))
+  data.model = 'some-other-model'
+  fs.writeFileSync(vecFile(), JSON.stringify(data))
+  vec._resetVectors()
+  eq(vec.cachedVectors(key, store.listMemories(FAY)).size, 0, 'another model\'s vectors were used')
+})
+
+await test('a save, an edit and a delete tell the fill; a Keep and a recall count do not', () => {
+  const GIL = { id: 'gil-7', username: 'gil' }
+  const seen = []
+  const off = store.onMemoryWritten((k) => seen.push(k))
+  const m = store.saveMemory(GIL, 'Sails a small dinghy', { by: 'assistant' }).memory
+  store.confirmMemory(GIL, m.id)
+  store.recordRecall(GIL, [{ id: m.id }])
+  store.flushRecalls()
+  store.updateMemory(GIL, m.id, 'Sails a Laser dinghy')
+  store.deleteMemory(GIL, m.id)
+  off()
+  eq(seen, ['gil-7', 'gil-7', 'gil-7'], 'notified scopes')
+})
+
+await test('search with cached vectors embeds the query alone; an uncached memory ranks by keyword', async () => {
+  const all = [
+    { id: 'v1', text: 'Uses Postgres 16 at work', createdAt: 1 },
+    { id: 'v2', text: 'Prefers British spelling', createdAt: 2 },
+  ]
+  const e = countingEmbed()
+  const vectors = new Map([['v1', fakeVector('database postgres')]])
+  const hits = await store.searchMemories(all, 'database', { embed: e.embed, vectors })
+  eq(e.calls, [1], 'texts sent per call')
+  eq(hits.map((h) => h.memory.id), ['v1'], 'hits')
+})
+
 const failed = results.filter((r) => !r.pass)
 console.log(`\n${results.length - failed.length}/${results.length} passed`)
 try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
