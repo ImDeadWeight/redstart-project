@@ -28,7 +28,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { runAgentLoop, createTurnAccumulator } from '../../shared/agent-core/loop.mjs'
+import { runAgentLoop, createTurnAccumulator, DROPPED_RESULT } from '../../shared/agent-core/loop.mjs'
 import { readChatStream, mergeToolCallDeltas, streamErrorMessage } from '../../shared/agent-core/chat-stream.mjs'
 import { parseToolCallsFromTurn } from '../../shared/agent-core/tool-call-parser.mjs'
 import { formatMcpToolResult } from '../../shared/agent-core/tool-result.mjs'
@@ -151,11 +151,11 @@ function harness(opts = {}) {
 
   const ports = {
     model: {
-      streamTurn: async ({ acc, messages }) => {
+      streamTurn: async ({ acc, messages, signal: turnSignal }) => {
         calls.push('streamTurn')
         sentMessages.push(structuredClone(messages))
         const turn = turns[turnIndex++]
-        if (turn) await turn(acc, messages)
+        if (turn) await turn(acc, messages, turnSignal)
         else acc.content += 'done'
       },
     },
@@ -1821,6 +1821,64 @@ await test('run state: a denied call is not a failure, and a denied write is not
   await h.done
   const sentTails = h.sentMessages.map((m) => m.at(-1)).filter((m) => m.role === 'user' && m.content !== 'hello')
   eq(sentTails.length, 0, 'no stagnation note and no working state from denials alone')
+})
+
+console.log('\n-- run state: the streaming detectors --')
+
+const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' })
+
+await test('streaming: a reasoning loop drops the response, its call unrun, and asks again with the note', async () => {
+  const looping = async (acc, _m, s) => {
+    for (let i = 0; i < 30; i++) acc.reasoning += 'I should read the config file again to be sure. '
+    acc.toolCalls = [call('c1', 'read_document', '{"path":"config"}')]
+    assert(s.aborted, "the turn's signal was aborted")
+  }
+  const recoveries = []
+  const h = harness({ turns: [looping, async (acc) => { acc.content += 'answered' }], runState: runStatePort({ onRecovery: (r) => recoveries.push(r.detector) }) })
+  await h.done
+  eq(recoveries, ['reasoning-loop'], 'the detector')
+  assert(!h.calls.includes('execute:c1') && !h.calls.includes('approve:c1'), 'the call did not run or ask')
+  eq(h.toolResults[0].content, DROPPED_RESULT, 'answered as dropped')
+  assert(h.saved[0].reasoning.includes('read the config file'), 'the looping turn is kept for the person')
+  const resent = h.sentMessages[1]
+  assert(!resent.some((m) => m.role === 'assistant' && m.reasoning_content), 'what it looped on is not sent back')
+  assert(/\[You seem to be stuck\. The reasoning is going in a circle/.test(resent.at(-1).content), resent.at(-1).content)
+  eq(h.saved.at(-1).content, 'answered', 'the flow went on')
+  eq(count(h.calls, 'onFlowComplete'), 1, 'completes once')
+})
+
+await test('streaming: an argument loop drops the response when the host throws on the abort', async () => {
+  const looping = async (acc, _m, s) => {
+    let args = '{"path":"out.txt","content":"'
+    for (let i = 0; i < 200; i++) {
+      if (s.aborted) throw abortError()
+      args += 'la la la la '
+      acc.toolCalls = [{ id: 'w1', type: 'function', function: { name: 'write_file', arguments: args } }]
+    }
+  }
+  const recoveries = []
+  const h = harness({ turns: [looping], runState: runStatePort({ onRecovery: (r) => recoveries.push(r) }) })
+  await h.done
+  eq(recoveries.map((r) => r.detector), ['argument-loop'], 'the detector')
+  eq(recoveries[0].action, undefined, 'level 1 pauses nothing yet')
+  assert(!h.calls.includes('execute:w1'), 'not run')
+  eq(h.toolResults[0].content, DROPPED_RESULT, 'answered')
+  assert(/write a long file in parts/.test(h.sentMessages[1].at(-1).content), h.sentMessages[1].at(-1).content)
+  eq(count(h.calls, 'onFlowComplete'), 1, 'completes once')
+})
+
+await test('streaming: Stop during a watched stream is still a Stop', async () => {
+  const controller = new AbortController()
+  const stopped = async (acc, _m, s) => {
+    acc.reasoning += 'thinking. '
+    controller.abort()
+    assert(s.aborted, "the flow's Stop reaches the turn's signal")
+    throw abortError()
+  }
+  const h = harness({ turns: [stopped, async () => {}], signal: controller.signal, runState: runStatePort() })
+  await h.done
+  eq(count(h.calls, 'streamTurn'), 1, 'no second request')
+  eq(count(h.calls, 'onFlowComplete'), 1, 'completes once')
 })
 
 const passed = results.filter((r) => r.pass).length

@@ -13,6 +13,8 @@
  * round:
  *
  *   startResponse()   before each request
+ *   streamReasoning(chunk), streamArguments(index, chunk, name)
+ *                     as the response streams: a recovery means drop it
  *   before(call)      before a call goes to the gate: a refusal, or null
  *   after(call, …)    once it has an answer
  *   endRound()        after the round's calls: a recovery, or null
@@ -74,6 +76,18 @@ export function createRunState(options) {
 	/** @param {CallClassification} c */
 	const info = (c) => ({ name: c.name, args: c.args, kind: c.kind });
 
+	/**
+	 * A level 1 or 2 recovery's note is owed to the next request; a level 3
+	 * one is the host's to put to the person (the loop asks through
+	 * limit.askContinue).
+	 *
+	 * @param {Recovery | null} recovery
+	 */
+	const owed = (recovery) => {
+		if (recovery && !recovery.stop) pendingNote = recovery.note;
+		return recovery;
+	};
+
 	return {
 		startResponse() {
 			monitor.startResponse();
@@ -121,19 +135,40 @@ export function createRunState(options) {
 		},
 
 		/**
-		 * The round's calls are done. A level 1 or 2 recovery's note is owed
-		 * to the next request; a level 3 one is the host's to put to the
-		 * person (the loop asks through limit.askContinue).
+		 * The round's calls are done: does a pattern show?
 		 *
 		 * @returns {Recovery | null}
 		 */
 		endRound() {
-			const recovery = monitor.endRound();
-			if (recovery && !recovery.stop) pendingNote = recovery.note;
-			return recovery;
+			return owed(monitor.endRound());
 		},
 
-		/** The person chose to go on after a level 3 stop. @param {Recovery} recovery */
+		/**
+		 * A chunk of the reasoning as it streams (detector d, and e's count).
+		 * A recovery means the loop drops this response.
+		 *
+		 * @param {string} chunk
+		 * @returns {Recovery | null}
+		 */
+		streamReasoning(chunk) {
+			return owed(monitor.reasoning(chunk));
+		},
+
+		/**
+		 * A chunk of one tool call's arguments as they stream (detector f).
+		 * A recovery means the loop drops this response.
+		 *
+		 * @param {number} index the call's place in the response
+		 * @param {string} chunk
+		 * @param {string} name the tool, when the stream has named it
+		 * @returns {Recovery | null}
+		 */
+		streamArguments(index, chunk, name) {
+			const kind = name ? classifyToolCall({ function: { name, arguments: '{}' } }, options.classOf).kind : undefined;
+			return owed(monitor.toolArguments(index, chunk, kind));
+		},
+
+		/** The person chose to go on after a level 3 stop. @param {{ evidence: string }} recovery */
 		continued(recovery) {
 			pendingNote = continueAfterStuckNote(recovery.evidence);
 		},

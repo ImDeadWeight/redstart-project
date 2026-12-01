@@ -14,6 +14,14 @@ declare const performance: { now(): number };
 
 interface AbortSignal {
 	readonly aborted: boolean;
+	addEventListener(type: 'abort', listener: () => void, options?: { once?: boolean }): void;
+	removeEventListener(type: 'abort', listener: () => void): void;
+}
+
+/** The loop gives each watched turn its own signal (loop.mjs watchedStream). */
+declare class AbortController {
+	readonly signal: AbortSignal;
+	abort(): void;
 }
 
 declare class DOMException extends Error {}
