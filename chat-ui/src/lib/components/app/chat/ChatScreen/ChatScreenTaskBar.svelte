@@ -96,7 +96,7 @@
 				{/if}
 			{/key}
 		{:else if waiting?.kind === 'continue'}
-			<ChatMessageActionCardContinueRequest onDecision={onContinue} />
+			<ChatMessageActionCardContinueRequest onDecision={onContinue} stuckSummary={waiting.stuck ?? null} />
 		{/if}
 	</div>
 {/if}

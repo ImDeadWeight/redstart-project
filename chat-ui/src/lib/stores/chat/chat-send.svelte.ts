@@ -242,10 +242,11 @@ export class ChatSendController {
 		// single choke point covers both the agentic and plain streaming paths.
 		// The rewrite affects only the API payload — the stored conversation and
 		// visible history are untouched.
-		({ messages: allMessages } = await ContextCompactionService.maybeCompact(
+		const compaction = await ContextCompactionService.maybeCompact(
 			assistantMessage.convId,
 			allMessages
-		));
+		);
+		allMessages = compaction.messages;
 
 		let effectiveModel = modelOverride;
 
@@ -521,7 +522,8 @@ export class ChatSendController {
 				},
 				callbacks: streamCallbacks,
 				signal: abortController.signal,
-				perChatOverrides
+				perChatOverrides,
+				trimmed: compaction.compacted
 			});
 			if (agenticResult.handled) {
 				// Check if there's a pending steering message to re-send

@@ -44,6 +44,7 @@ export {
 	streamErrorMessage
 } from '../../../shared/agent-core/chat-stream.mjs';
 export { attachmentNote } from '../../../shared/agent-core/attachment-note.mjs';
+export { LOOKUP_TOOLS } from '../../../shared/agent-core/lookup.mjs';
 export { ThinkTagRouter, routeThinkTags } from '../../../shared/agent-core/think-tags.mjs';
 /** A piece of routed content: still the answer, or thinking that leaked into it. */
 export type RoutedSegment = { kind: 'content' | 'reasoning'; text: string };
@@ -95,5 +96,7 @@ export type {
 	AgentStoreCallbacks,
 	TurnAccumulator,
 	ToolExecution,
-	ToolCallsOutcome
+	ToolCallsOutcome,
+	ContinueReason,
+	StagnationRecovery
 } from '../../../shared/agent-core/types';

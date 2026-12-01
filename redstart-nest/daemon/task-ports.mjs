@@ -724,16 +724,18 @@ export function planPort(pass) {
 }
 
 /**
- * The turn limit parks in waiting_user with the continue question (D30). A
- * stuck run does not: with no one watching it stops, and the loop saves the
- * monitor's summary of what was tried as the task's answer (agent-memory
- * plan U1).
+ * The turn limit parks in waiting_user with the continue question (D30). So
+ * does a stuck run in a chat, with the monitor's summary of what was tried
+ * for the card to show (`stuck`). A background task (`/task`) has no one
+ * watching: a stuck one stops at once, and the loop saves the summary as its
+ * answer (agent-memory plan U1).
  */
 export function limitPort(pass) {
   return {
     askContinue: async (_sig, reason) => {
-      if (reason?.kind === 'stuck') return false
-      return pass.waitForAnswer('continue', { kind: 'continue', turns: pass.task.limits.maxTurns }, false)
+      const stuck = reason?.kind === 'stuck' ? reason.summary : null
+      if (stuck && pass.task.origin !== 'chat') return false
+      return pass.waitForAnswer('continue', { kind: 'continue', turns: pass.task.limits.maxTurns, ...(stuck ? { stuck } : {}) }, false)
     },
   }
 }

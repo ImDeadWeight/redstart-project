@@ -42,7 +42,8 @@ export type TaskWaiting =
 			options?: string[];
 			multiSelect?: boolean;
 	  }
-	| { kind: 'continue'; turns?: number }
+	/** `stuck`: the run was not making progress; what was tried, for the card (run-state.mjs). */
+	| { kind: 'continue'; turns?: number; stuck?: string }
 	| {
 			kind: 'approval';
 			callId: string;

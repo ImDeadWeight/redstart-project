@@ -802,7 +802,7 @@ await test('a fourth identical call is answered, not run', async () => {
   assert(/^Not run: you have called read_document with these exact arguments 3 times/.test(results[3]), results[3])
 })
 
-await test('a stuck run ends with the summary as its answer, without parking for anyone (U1)', async () => {
+await test('a stuck background task ends with the summary as its answer, without parking (U1)', async () => {
   const script = Array.from({ length: 12 }, (_, i) => call(`c${i}`, 'read_document', { path: `missing-${i}.md` }))
   const w = fakeWorld(script, {
     callToolAs: async (account, name, args) => {
@@ -820,6 +820,27 @@ await test('a stuck run ends with the summary as its answer, without parking for
   const last = branchOf(conv).at(-1)
   assert(last.role === 'assistant' && /^I stopped because I was not making progress\./.test(last.content), last.content)
   assert(/\[You seem to be stuck\. The same error came back 3 times/.test(w.bodies[3].messages.at(-1).content), 'the level 1 note rode on the fourth request')
+})
+
+await test('a stuck chat parks on the continue card with the summary; "keep going" sends the change-approach note', async () => {
+  const { continueAfterStuckNote } = await import('../../shared/agent-core/run-state.mjs')
+  const script = [...Array.from({ length: 9 }, (_, i) => call(`c${i}`, 'read_document', { path: `missing-${i}.md` })), say('trying something else')]
+  const w = fakeWorld(script, {
+    callToolAs: async (account, name, args) => {
+      w.calls.push({ name, args })
+      return { content: [{ type: 'text', text: 'Error: Cannot find module "vite"' }], isError: true }
+    },
+  })
+  const conv = newConversation()
+  const t = start(conv, 'do it', { origin: 'chat' })
+  const waiting = await waitFor(() => store.getTask(t.id).status === 'waiting_user' && store.getTask(t.id).waiting, 'parked')
+  eq(waiting.kind, 'continue', 'the continue question')
+  assert(/^I stopped because I was not making progress\./.test(waiting.stuck), `the summary: ${waiting.stuck}`)
+  const stuck = store.readEvents(t.id).filter((e) => e.type === 'stuck').at(-1)
+  eq(runner.answerTask(t.id, { continue: true }), { ok: true }, 'answered')
+  await waitFor(() => ended(t.id), 'end')
+  eq(statusOf(t.id), 'done', `status (${store.getTask(t.id).error})`)
+  eq(w.bodies.at(-1).messages.at(-1).content, continueAfterStuckNote(stuck.evidence), 'the next request carries the note')
 })
 
 await test('working state rides once compaction has folded something, and is never stored', async () => {

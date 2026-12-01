@@ -140,6 +140,8 @@ export interface AgenticFlowParams {
 	callbacks: AgenticFlowCallbacks;
 	signal?: AbortSignal;
 	perChatOverrides?: McpServerOverride[];
+	/** The send compacted the history (ContextCompactionService): run state's working state rides. */
+	trimmed?: boolean;
 }
 
 /**

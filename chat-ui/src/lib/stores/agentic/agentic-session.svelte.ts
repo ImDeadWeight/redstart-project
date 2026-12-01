@@ -15,7 +15,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import type { AgenticSession, SteeringMessage } from '$lib/types';
 import type { ToolPermissionDecision } from '$lib/enums';
-import type { AskAnswer, AskRequest } from '$lib/agent-core';
+import type { AskAnswer, AskRequest, ContinueReason } from '$lib/agent-core';
 
 function createDefaultSession(): AgenticSession {
 	return {
@@ -53,6 +53,20 @@ export class AgenticSessionState {
 
 	/** Non-reactive: stores resolve functions for pending continue Promises */
 	continueResolvers = new Map<string, (shouldContinue: boolean) => void>();
+
+	/**
+	 * Reactive: why the pending continue prompt was raised, when it is not the
+	 * turn limit: a stuck run (run-state.mjs level 3), with the summary of
+	 * what was tried for the card to show.
+	 */
+	continueReasons = new SvelteMap<string, ContinueReason | null>();
+
+	/**
+	 * Reactive: the latest time this flow's run looked stuck and the model
+	 * was told to change approach (levels 1 and 2), so the person sees why
+	 * it changed course. Cleared when a flow starts.
+	 */
+	stuckNotices = new SvelteMap<string, string | null>();
 
 	/** Reactive: queued steering messages to inject between turns */
 	steeringMessages = new SvelteMap<string, SteeringMessage>();
@@ -136,6 +150,14 @@ export class AgenticSessionState {
 
 	pendingContinueRequest(conversationId: string): boolean {
 		return this.pendingContinueRequests.get(conversationId) ?? false;
+	}
+
+	pendingContinueReason(conversationId: string): ContinueReason | null {
+		return this.continueReasons.get(conversationId) ?? null;
+	}
+
+	stuckNotice(conversationId: string): string | null {
+		return this.stuckNotices.get(conversationId) ?? null;
 	}
 
 	resolveContinue(conversationId: string, shouldContinue: boolean): void {
