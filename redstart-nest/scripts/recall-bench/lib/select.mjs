@@ -21,15 +21,15 @@ export { latestUserText }
  * The memories in the request answering the chat's last message.
  *
  * @param {ReturnType<import('./case-file.mjs').caseWorld>} world
- * @param {{ budgetChars?: number }} [opts]
+ * @param {{ budgetChars?: number, recall?: boolean }} [opts] recall false: no recall note (the bench's --recall off)
  */
-export function promptMemories(world, { budgetChars = DEFAULT_PROMPT_BUDGET_CHARS } = {}) {
+export function promptMemories(world, { budgetChars = DEFAULT_PROMPT_BUDGET_CHARS, recall = true } = {}) {
   const sel = selectMemoryBlocks({
     userMemories: world.userMemories,
     projectMemories: world.projectMemories,
     budgetChars,
     query: firstUserText(world.messages),
-    latest: latestUserText(world.messages),
+    latest: recall ? latestUserText(world.messages) : '',
   })
   return {
     ...sel,

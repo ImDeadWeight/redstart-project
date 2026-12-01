@@ -3,7 +3,11 @@
 // =============================================================================
 //   node scripts/recall-bench/run.mjs --model-label "<model file>"
 //     [--selection-only] [--think on|off] [--cases <dir or glob>]
-//     [--repeat n] [--port 19081] [--out <dir>]
+//     [--repeat n] [--port 19081] [--out <dir>] [--recall on|off]
+//
+// --recall off sends no recall note: the selection as it was before plan
+// Phase 2 (the bench runs at the budget floor, so the blocks are the same),
+// for a before row on the same code and model.
 //
 // Two layers, scored apart:
 //   selection  does the memory the last message needs reach its request? The
@@ -34,10 +38,10 @@ const MODEL_TIMEOUT_MS = 180000
 export const ANSWER_MAX_TOKENS = 600
 export const THINK_MAX_TOKENS = 4096
 
-const FLAGS = { '--model-label': 'modelLabel', '--think': 'think', '--cases': 'cases', '--repeat': 'repeat', '--port': 'port', '--out': 'out' }
+const FLAGS = { '--model-label': 'modelLabel', '--think': 'think', '--cases': 'cases', '--repeat': 'repeat', '--port': 'port', '--out': 'out', '--recall': 'recall' }
 
 export function parseArgs(argv) {
-  const opts = { think: 'off', cases: path.join(here, 'cases'), repeat: 1, port: 19081, selectionOnly: false, modelLabel: null }
+  const opts = { think: 'off', cases: path.join(here, 'cases'), repeat: 1, port: 19081, selectionOnly: false, modelLabel: null, recall: 'on' }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--selection-only') { opts.selectionOnly = true; continue }
@@ -49,6 +53,7 @@ export function parseArgs(argv) {
   }
   if (!opts.selectionOnly && !opts.modelLabel) throw new Error('--model-label is required (or --selection-only)')
   if (opts.think !== 'on' && opts.think !== 'off') throw new Error('--think is on or off')
+  if (opts.recall !== 'on' && opts.recall !== 'off') throw new Error('--recall is on or off')
   opts.repeat = Number(opts.repeat)
   opts.port = Number(opts.port)
   if (!Number.isInteger(opts.repeat) || opts.repeat < 1) throw new Error('--repeat must be a positive integer')
@@ -100,9 +105,9 @@ export function upstreamCaller(port, timeoutMs = MODEL_TIMEOUT_MS) {
 }
 
 /** One case, once: always the selection verdict; the use verdict when asked and the case has a question. */
-export async function runCase(c, callModel, { think = 'off', runIndex = 0 } = {}) {
+export async function runCase(c, callModel, { think = 'off', runIndex = 0, recall = 'on' } = {}) {
   const world = caseWorld(c)
-  const picked = promptMemories(world, { budgetChars: c.budgetChars })
+  const picked = promptMemories(world, { budgetChars: c.budgetChars, recall: recall === 'on' })
   const selection = selectionVerdict(c, picked)
   const out = {
     caseId: c.id, run: runIndex, knownMiss: c.knownMiss ?? null,
@@ -194,13 +199,13 @@ export async function main(argv, { callModel, log = console.log, now = new Date(
   const label = opts.modelLabel ?? 'selection-only'
   const outDir = path.resolve(opts.out ?? path.join(here, 'results', `${stamp}-${label.replace(/[^A-Za-z0-9_.-]+/g, '_')}-think-${opts.think}`))
   fs.mkdirSync(outDir, { recursive: true })
-  log(`recall-bench: ${cases.length} case(s) × ${opts.repeat}${opts.selectionOnly ? ', selection only' : `, think ${opts.think}, model "${label}"`}`)
+  log(`recall-bench: ${cases.length} case(s) × ${opts.repeat}${opts.selectionOnly ? ', selection only' : `, think ${opts.think}, model "${label}"`}${opts.recall === 'off' ? ', recall off' : ''}`)
 
   const runs = []
   const repeat = opts.selectionOnly ? 1 : opts.repeat // selection is deterministic
   for (let rep = 0; rep < repeat; rep++) {
     for (const c of cases) {
-      const r = await runCase(c, call, { think: opts.think, runIndex: rep })
+      const r = await runCase(c, call, { think: opts.think, runIndex: rep, recall: opts.recall })
       runs.push(r)
       fs.appendFileSync(path.join(outDir, 'runs.jsonl'), JSON.stringify(r) + '\n')
       const sel = r.selection.pass ? 'reach' : 'MISS '
@@ -209,7 +214,7 @@ export async function main(argv, { callModel, log = console.log, now = new Date(
     }
   }
   const summary = summarize(runs)
-  const meta = { date: now.toISOString().slice(0, 10), modelLabel: opts.modelLabel, modelFile: file, think: opts.think, commit: commitInfo(), caseCount: cases.length, repeat }
+  const meta = { date: now.toISOString().slice(0, 10), modelLabel: opts.recall === 'off' ? `${opts.modelLabel ?? 'selection-only'} (recall off)` : opts.modelLabel, modelFile: file, think: opts.think, commit: commitInfo(), caseCount: cases.length, repeat }
   fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify({ meta, summary }, null, 2))
   const md = summaryMarkdown(summary, meta)
   fs.writeFileSync(path.join(outDir, 'summary.md'), md)

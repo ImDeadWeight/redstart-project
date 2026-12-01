@@ -157,6 +157,9 @@ await test('the runner end to end: selection only needs no model; with one, use 
 
 await test('flags: a model label is required unless selection only; unknown flags refused', () => {
   eq(parseArgs(['--selection-only']).selectionOnly, true, 'selection only')
+  eq([parseArgs(['--selection-only']).recall, parseArgs(['--selection-only', '--recall', 'off']).recall], ['on', 'off'], 'recall flag')
+  const drift = cases.find((x) => x.id === 'recall-state-drift')
+  eq(promptMemories(caseWorld(drift), { recall: false }).recallIds, [], '--recall off still recalled')
   let msg = ''
   try { parseArgs([]) } catch (err) { msg = err.message }
   assert(msg.includes('--model-label'), msg)
