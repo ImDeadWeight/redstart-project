@@ -69,7 +69,7 @@ const FLAGS = {
   '--model-label': 'modelLabel', '--tasks': 'tasks', '--repeat': 'repeat', '--out': 'out',
   '--gateway': 'gateway', '--mcp': 'mcp', '--api-key': 'apiKey', '--temperature': 'temperature',
   '--model': 'model', '--max-tokens': 'maxTokens', '--plan': 'plan',
-  '--request-timeout': 'requestTimeout', '--text-asks': 'textAsks', '--retrieval': 'retrieval',
+  '--request-timeout': 'requestTimeout', '--text-asks': 'textAsks', '--retrieval': 'retrieval', '--run-state': 'runState',
   '--expect-retrieval': 'expectRetrieval', '--set': 'set', '--arms': 'arms',
 }
 export const RETRIEVAL_MODES = ['server', 'off']
@@ -116,6 +116,10 @@ export function parseArgs(argv) {
   // answers, like a chat user would; counted as a text ask).
   opts.textAsks = opts.textAsks ?? 'end'
   if (!['end', 'answer'].includes(opts.textAsks)) throw new Error('--text-asks must be end or answer')
+  // Run state (agent-memory plan Phase 1, D9): on as chat-ui and tasks run
+  // it, off for the row it is compared with.
+  opts.runState = opts.runState ?? 'on'
+  if (!['on', 'off'].includes(opts.runState)) throw new Error('--run-state must be on or off')
   opts.plan = opts.plan ?? 'full'
   if (!PLAN_MODES.includes(opts.plan)) throw new Error(`--plan must be one of ${PLAN_MODES.join(', ')}`)
   // A background task always has update_plan and its completion check (what
@@ -477,7 +481,7 @@ export function summaryMarkdown(meta, summary) {
   const lines = [
     `# Agent bench — ${meta.modelLabel}`,
     '',
-    `${meta.date} · commit ${meta.commit} · ${summary.runs} runs (${meta.taskCount} tasks × ${meta.repeat}) · ${meta.toolCount} tools offered · thinking ${meta.thinking ? 'on' : 'off'} · plan ${meta.plan ?? 'full'} · text asks ${meta.textAsks ?? 'end'} · loop hosted by ${meta.host ?? 'bench'}`,
+    `${meta.date} · commit ${meta.commit} · ${summary.runs} runs (${meta.taskCount} tasks × ${meta.repeat}) · ${meta.toolCount} tools offered · thinking ${meta.thinking ? 'on' : 'off'} · plan ${meta.plan ?? 'full'} · text asks ${meta.textAsks ?? 'end'} · run state ${meta.runState ?? 'off'} · loop hosted by ${meta.host ?? 'bench'}`,
     '',
     `Model file: ${meta.model?.modelFile ?? 'unknown'} · chat template sha256 ${meta.model?.chatTemplateSha ?? 'unknown'}`,
     '',
@@ -499,6 +503,7 @@ export function summaryMarkdown(meta, summary) {
     '',
     // agent-memory plan 0.2: what a run forgets when its context is compacted.
     `repeats: ${num(summary.repeatCallsPerTask)} identical call(s) per task · ${summary.compactions ?? 0} compaction(s) in ${summary.runsCompacted ?? 0} run(s)${summary.repeatsAfterCompaction == null ? '' : ` · ${summary.repeatsAfterCompaction} call(s) repeated after a compaction had folded the first`}`,
+    `stuck (run state ${meta.runState ?? 'off'}): ${summary.stuckFirings ?? 0} firing(s) in ${summary.runsStuck ?? 0} run(s), ${summary.runsStoppedStuck ?? 0} stopped${Object.keys(summary.stuckByDetector ?? {}).length ? ` · ${Object.entries(summary.stuckByDetector).map(([d, n]) => `${d} ${n}`).join(', ')}` : ''}`,
     '',
     retrievalLine(meta, summary),
     '',
@@ -648,7 +653,7 @@ export async function main(argv, io = {}) {
       const shift = (r + ti) % variants.length
       for (const v of [...variants.slice(shift), ...variants.slice(0, shift)]) {
         const result = await runTask(v.nest, task, {
-          mcpTools: v.mcpTools, thinking: opts.thinking, temperature: opts.temperature, model: opts.model, maxTokens: opts.maxTokens, fileSystemSnapshot, plan: opts.plan, textAsks: opts.textAsks, runtime: !!opts.runtime, retrieval: opts.retrieval,
+          mcpTools: v.mcpTools, thinking: opts.thinking, temperature: opts.temperature, model: opts.model, maxTokens: opts.maxTokens, fileSystemSnapshot, plan: opts.plan, textAsks: opts.textAsks, runtime: !!opts.runtime, retrieval: opts.retrieval, runState: opts.runState,
           keep: opts.keep, runIndex: r,
         })
         v.runs.push(result)
@@ -707,6 +712,7 @@ export async function main(argv, io = {}) {
       // Who hosted the loop: 'bench' (this process) or 'runtime' (the daemon's tasks).
       host: opts.runtime ? 'runtime' : 'bench',
       textAsks: opts.textAsks,
+      runState: opts.runState,
       // The --retrieval flag. What happened is summary.retrieval, read from the gateway.
       retrieval: opts.retrieval,
       // --expect-retrieval as given, and what the probe read (benchmarks H1).

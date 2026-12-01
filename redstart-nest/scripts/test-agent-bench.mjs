@@ -38,7 +38,7 @@ import { approves, maxReplyTokens, endsInQuestion, TEXT_ASK_NO_ANSWER, toolsSent
 import { answerFromTask } from './agent-bench/lib/ask.mjs'
 import { ASK_USER_DEFINITION, DISMISSED_RESULT } from '../../shared/agent-core/ask-user.mjs'
 import { UPDATE_PLAN_DEFINITION } from '../../shared/agent-core/update-plan.mjs'
-import { argumentProblem, computeMetrics } from './agent-bench/lib/metrics.mjs'
+import { argumentProblem, computeMetrics, summarize } from './agent-bench/lib/metrics.mjs'
 import { findTaskFiles, loadTask } from './agent-bench/lib/task-file.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -147,9 +147,11 @@ const SCRIPTS = {
   search: (turn) => (turn === 0
     ? [toolCallChunk('s1', 'search_docs', JSON.stringify({ query: 'seven' }))]
     : [chunk({ content: 'It says 7.' })]),
-  // Twelve calls in one reply: two more than the core runs.
+  // Twelve calls in one reply: two more than the core runs. Each reads its
+  // own file: identical ones past the third are run state's to refuse
+  // (agent-memory Phase 1), which is not what this pins.
   flood: (turn) => (turn === 0
-    ? [chunk({ tool_calls: Array.from({ length: 12 }, (_, i) => ({ index: i, id: `m${i}`, type: 'function', function: { name: 'read_file', arguments: '{"path": "data.txt"}' } })) })]
+    ? [chunk({ tool_calls: Array.from({ length: 12 }, (_, i) => ({ index: i, id: `m${i}`, type: 'function', function: { name: 'read_file', arguments: `{"path": "data${i}.txt"}` } })) })]
     : [chunk({ content: 'It says 7.' })]),
   // Phase 1: a question the task answers (a choice), one it does not (a
   // dismissal), and a malformed one (answered by the core, nobody asked).
@@ -586,6 +588,16 @@ await test('repeats: identical calls counted (argument key order ignored, host t
   eq([none.repeatCalls, none.compactions, none.repeatsAfterCompaction], [1, 0, null], 'not judged without a compaction')
 })
 
+// agent-memory plan Phase 1 (D9): each time run state fired, for the false-positive review.
+await test('stuck: firings counted per run and in the summary, with the runs that stopped', async () => {
+  const stuck = (detector, level) => ({ t: 0, type: 'stuck', detector, level, evidence: 'x' })
+  const a = computeMetrics([{ t: 0, type: 'start' }, stuck('same-failure', 1), stuck('same-failure', 2), stuck('no-progress', 3), { t: 1, type: 'end' }], { pass: false })
+  const b = computeMetrics([{ t: 0, type: 'start' }, { t: 1, type: 'end' }], { pass: true })
+  eq([a.stuckDetectors, a.stoppedStuck, b.stuckDetectors, b.stoppedStuck], [['same-failure', 'same-failure', 'no-progress'], true, [], false], 'per run')
+  const s = summarize([{ taskId: 't1', group: 'g', metrics: a }, { taskId: 't2', group: 'g', metrics: b }])
+  eq([s.stuckFirings, s.runsStuck, s.runsStoppedStuck, s.stuckByDetector], [3, 1, 1, { 'same-failure': 2, 'no-progress': 1 }], 'summary')
+})
+
 await test('a task file with a problem fails at load, naming the file and the field', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bench-'))
   try {
@@ -693,6 +705,10 @@ await test('arguments: --model-label required, MCP defaults to the gateway port 
   assert(/--model-label is required/.test(err?.message ?? ''), 'no label accepted')
   eq(parseArgs(['--model-label', 'm', '--gateway', 'http://127.0.0.1:19080']).mcp, 'http://127.0.0.1:19082', 'mcp default')
   eq(parseArgs(['--model-label', 'm', '--max-tokens', '2048']).maxTokens, 2048, '--max-tokens parsed')
+  eq([parseArgs(['--model-label', 'm']).runState, parseArgs(['--model-label', 'm', '--run-state', 'off']).runState], ['on', 'off'], '--run-state: on by default (agent-memory D9)')
+  let e3 = null
+  try { parseArgs(['--model-label', 'm', '--run-state', 'maybe']) } catch (e) { e3 = e }
+  assert(/--run-state must be on or off/.test(e3?.message), 'a bad --run-state is refused')
   for (const bad of ['0', '-5', '1.5', 'lots']) {
     let e2 = null
     try { parseArgs(['--model-label', 'm', '--max-tokens', bad]) } catch (e) { e2 = e }

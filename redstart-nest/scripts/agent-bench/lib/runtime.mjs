@@ -47,6 +47,7 @@ export function runtimeGeneration(opts) {
     enableThinking: !!opts.thinking,
     max_tokens: maxReplyTokens(opts),
     ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
+    ...(opts.runState === 'off' ? { runState: false } : {}),
   }
 }
 
@@ -149,6 +150,7 @@ export async function runViaRuntime({ nest, task, opts, log, conversationId, too
     else if (e.type === 'plan_nudge') log({ type: 'plan_nudge' })
     else if (e.type === 'tool_call' && e.callId) callsSoFar.push(e.callId)
     else if (e.type === 'compacted') log({ type: 'compacted', folded: e.folded, summarized: !!e.summarized, callsBefore: [...callsSoFar] })
+    else if (e.type === 'stuck') log({ type: 'stuck', detector: e.detector, level: e.level, evidence: e.evidence })
     else if (e.type === 'tool_result' && e.callId) errorsByCall.set(e.callId, !!e.isError)
     else if (e.type === 'status') {
       const w = e.waiting

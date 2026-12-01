@@ -162,6 +162,8 @@ function pickGeneration(gen) {
   if (typeof gen.excludeReasoning === 'boolean') out.excludeReasoning = gen.excludeReasoning
   // chat-ui's "context compaction" setting (D32): off means the task never folds history.
   if (typeof gen.contextCompaction === 'boolean') out.contextCompaction = gen.contextCompaction
+  // Run state off (agent-memory plan D9): the bench's A/B against the same build.
+  if (typeof gen.runState === 'boolean') out.runState = gen.runState
   return out
 }
 

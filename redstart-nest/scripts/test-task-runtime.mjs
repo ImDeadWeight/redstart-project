@@ -802,6 +802,14 @@ await test('a fourth identical call is answered, not run', async () => {
   assert(/^Not run: you have called read_document with these exact arguments 3 times/.test(results[3]), results[3])
 })
 
+await test("generation.runState false turns it off: the bench's before row (D9)", async () => {
+  const same = call('r', 'read_document', { path: 'notes.md' })
+  const w = fakeWorld([same, same, same, same, say('done')])
+  const t = start(newConversation(), 'do it', { generation: { runState: false } })
+  await waitFor(() => ended(t.id), 'end')
+  eq([statusOf(t.id), w.calls.length], ['done', 4], 'all four ran')
+})
+
 await test('a stuck background task ends with the summary as its answer, without parking (U1)', async () => {
   const script = Array.from({ length: 12 }, (_, i) => call(`c${i}`, 'read_document', { path: `missing-${i}.md` }))
   const w = fakeWorld(script, {

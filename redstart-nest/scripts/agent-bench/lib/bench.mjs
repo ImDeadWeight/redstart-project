@@ -40,6 +40,7 @@ import { argumentProblem, computeMetrics, FILE_SYSTEM_TOOLS } from './metrics.mj
 import { answerFromTask } from './ask.mjs'
 import { META_CLASS_KEY } from './nest-client.mjs'
 import { runViaRuntime } from './runtime.mjs'
+import { LOOKUP_TOOLS } from '../../../../shared/agent-core/lookup.mjs'
 
 export const DEFAULT_PARSER_PATTERNS = ['braces', 'xml', 'fn', 'json']
 // --text-asks answer: at most this many questions in reply text get answered.
@@ -501,11 +502,23 @@ export async function runTask(nest, task, opts) {
               },
             }),
             limit: {
-              askContinue: async () => {
-                log({ type: 'limit', which: 'turns' })
+              // A stuck run (level 3) stops here too, as a background task
+              // does; its firing is already logged by onRecovery.
+              askContinue: async (_s, reason) => {
+                if (reason?.kind !== 'stuck') log({ type: 'limit', which: 'turns' })
                 return false
               },
             },
+            // Run state (agent-memory plan Phase 1), as chat-ui runs it;
+            // --run-state off for the before row (D9). Classes from the
+            // tools/list _meta, as chat-ui reads them.
+            ...(opts.runState === 'off' ? {} : {
+              runState: {
+                classOf: (name) => toolsByName.get(name)?._meta?.[META_CLASS_KEY] ?? null,
+                lookupTools: LOOKUP_TOOLS.filter((name) => toolsByName.has(name)),
+                onRecovery: (r) => log({ type: 'stuck', detector: r.detector, level: r.level, evidence: r.evidence }),
+              },
+            }),
             steering: { pending: () => false },
             fallbackParser: () => ({
               patterns: DEFAULT_PARSER_PATTERNS,

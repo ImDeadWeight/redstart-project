@@ -767,7 +767,8 @@ export function buildPorts(pass) {
     ask: askPort(pass),
     plan: planPort(pass),
     limit: limitPort(pass),
-    runState: runStatePort(pass),
+    // Off only when asked (the bench's --run-state off, plan D9).
+    ...(pass.generation.runState === false ? {} : { runState: runStatePort(pass) }),
     steering: { pending: () => pass.l.steering.length > 0 },
     fallbackParser: () => ({ patterns: FALLBACK_PARSER_PATTERNS, availableTools: pass.turnCtx.mcpTools.map((t) => ({ name: t.name })) }),
     log: (m) => logEvent('task', 'loop', { note: preview(m) }),

@@ -378,6 +378,11 @@ export function computeMetrics(events, verdict, task = {}) {
     // null when nothing compacted (the hosted bench never does): not judged.
     compactions: compactions.length,
     repeatsAfterCompaction: compactions.length ? repeatsAfterCompaction : null,
+    // Run state (agent-memory plan Phase 1): each time the run looked stuck,
+    // by detector, and whether it reached level 3 (stopped). Every firing is
+    // read against the run log by hand for false positives (plan D9).
+    stuckDetectors: events.filter((e) => e.type === 'stuck').map((e) => e.detector),
+    stoppedStuck: events.some((e) => e.type === 'stuck' && e.level === 3),
   }
 }
 
@@ -404,6 +409,9 @@ export function callKey(name, argumentsText) {
 const CONFIG_SEPARATOR = ' | '
 
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null)
+
+/** @param {string[]} xs @returns {Record<string, number>} */
+const countBy = (xs) => xs.reduce((acc, x) => ({ ...acc, [x]: (acc[x] ?? 0) + 1 }), /** @type {Record<string, number>} */ ({}))
 
 /**
  * Totals over many runs, overall and per task.
@@ -456,6 +464,10 @@ export function summarize(runs) {
     compactions: all.reduce((a, m) => a + (m.compactions ?? 0), 0),
     runsCompacted: all.filter((m) => (m.compactions ?? 0) > 0).length,
     repeatsAfterCompaction: all.some((m) => m.repeatsAfterCompaction != null) ? all.reduce((a, m) => a + (m.repeatsAfterCompaction ?? 0), 0) : null,
+    stuckFirings: all.reduce((a, m) => a + (m.stuckDetectors?.length ?? 0), 0),
+    runsStuck: all.filter((m) => (m.stuckDetectors?.length ?? 0) > 0).length,
+    runsStoppedStuck: all.filter((m) => m.stoppedStuck === true).length,
+    stuckByDetector: countBy(all.flatMap((m) => m.stuckDetectors ?? [])),
     misuse: misuseSummary(all),
     ...retrievalSummary(all),
     tasks,
