@@ -428,6 +428,9 @@ jobs:
       - name: Build and push
         id: push
         uses: docker/build-push-action@v6
+        env:
+          # Don't attach a build-record artifact to the run; nothing reads it.
+          DOCKER_BUILD_RECORD_UPLOAD: false
         with:
           context: .
           file: deploy/docker/Dockerfile
@@ -465,8 +468,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Only the app builds' artifacts. The docker job also leaves *.dockerbuild
+      # build records in the run, which download-artifact cannot extract, and
+      # they are not release assets anyway.
       - uses: actions/download-artifact@v4
         with:
+          pattern: "{nest,twig}-*"
           path: dist
           merge-multiple: true
 
