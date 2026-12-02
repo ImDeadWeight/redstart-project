@@ -76,8 +76,15 @@ export function validSkillFilePath(rel) {
 function writeTextAtomic(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
-  fs.writeFileSync(tmp, text)
-  fs.renameSync(tmp, file)
+  try {
+    fs.writeFileSync(tmp, text)
+    fs.renameSync(tmp, file)
+  } catch (err) {
+    // Same as json-store.mjs: a failed rename (target locked on Windows, disk
+    // full) must not leave a .tmp beside SKILL.md on every save.
+    try { fs.unlinkSync(tmp) } catch { /* nothing to clean up */ }
+    throw err
+  }
 }
 
 /** Every file under a skill folder but SKILL.md and our own metadata, as relative paths. */

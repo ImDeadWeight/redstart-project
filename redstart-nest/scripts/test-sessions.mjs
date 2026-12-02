@@ -46,8 +46,31 @@ const {
   revokeSession, resetPassword, deleteAccount, DATA_PLANE, CONTROL_PLANE,
 } = await import('../daemon/auth.mjs')
 const {
-  listSessions, reloadSessions, findByTokenHash,
+  listSessions, reloadSessions, findByTokenHash, insertSession,
 } = await import('../daemon/sessions-storage.mjs')
+const { setAuthRequired } = await import('../daemon/accounts-storage.mjs')
+const { configDir } = await import('../daemon/platform-paths.mjs')
+const { syncBuiltinESMExports } = await import('node:module')
+
+/**
+ * Run `fn` while reads of files named `basename` fail the way an antivirus or
+ * backup scanner makes them fail on Windows. Patches the shared fs object, so
+ * every module's `import * as fs` sees it.
+ */
+function withBusyRead(basename, fn) {
+  const real = fs.readFileSync
+  fs.default.readFileSync = function (p, ...rest) {
+    if (typeof p === 'string' && path.basename(p) === basename) {
+      throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' })
+    }
+    return real.call(this, p, ...rest)
+  }
+  syncBuiltinESMExports()
+  try { return fn() } finally {
+    fs.default.readFileSync = real
+    syncBuiltinESMExports()
+  }
+}
 
 const sessionsFile = path.join(tmpDir, 'sessions.json')
 
@@ -191,6 +214,50 @@ await test('another account\'s sessions are untouched by a revocation', () => {
   deleteAccount(owner.account, doomed.account.id)
   reloadSessions()
   assert(authenticateControlPlane(reqWith(kept)).ok, "deleting one account revoked another account's session")
+})
+
+// ---------------------------------------------------------------------------
+// Expiry and failed reads
+// ---------------------------------------------------------------------------
+
+await test('an expired session nobody presents again is pruned on the next write', async () => {
+  insertSession({
+    tokenHash: 'expiring-hash', accountId: owner.account.id, username: 'owner',
+    plane: DATA_PLANE, expiresAt: Date.now() + 20,
+  })
+  await new Promise(r => setTimeout(r, 40))
+  assert(!listSessions().some(s => s.expiresAt <= Date.now()), 'listSessions still shows an expired session')
+  login('owner', 'owner-pw-1234') // any write
+  const onDisk = fs.readFileSync(path.join(configDir(), 'sessions.json'), 'utf8')
+  assert(!onDisk.includes('expiring-hash'), 'the expired record was written back to disk')
+  return 'gone from memory and disk'
+})
+
+await test('🔍 a busy accounts.json fails the change instead of wiping the accounts', () => {
+  const file = path.join(configDir(), 'accounts.json')
+  const before = fs.readFileSync(file, 'utf8')
+  let threw = false
+  withBusyRead('accounts.json', () => {
+    try { setAuthRequired(false) } catch { threw = true }
+  })
+  assert(threw, 'the failed read was treated as "no accounts"')
+  assert(fs.readFileSync(file, 'utf8') === before, 'accounts.json changed')
+  assert(login('owner', 'owner-pw-1234').ok, 'the owner can no longer log in')
+  return 'file untouched'
+})
+
+await test('🔍 a busy sessions.json at load does not become an empty session list', () => {
+  const kept = login('owner', 'owner-pw-1234').token
+  reloadSessions()
+  withBusyRead('sessions.json', () => {
+    let threw = false
+    try { authenticate(reqWith(kept)) } catch { threw = true }
+    assert(threw, 'the failed read was treated as "no sessions"')
+  })
+  login('owner', 'owner-pw-1234') // a write, after the read recovers
+  reloadSessions()
+  assert(authenticate(reqWith(kept)).ok, 'the session was lost')
+  return 'session kept'
 })
 
 // ---------------------------------------------------------------------------

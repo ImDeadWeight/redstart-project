@@ -81,7 +81,7 @@ export function writeJsonAtomic(filePath, data) {
 
 /**
  * Read and parse JSON, returning `fallback` when the file is absent, empty or
- * unparseable.
+ * unparseable, and throwing when it exists but cannot be read.
  *
  * The fallback is deliberate rather than a throw: a missing state file is the
  * normal first-run case. It does mean a CORRUPT file also reads as empty, which
@@ -89,13 +89,20 @@ export function writeJsonAtomic(filePath, data) {
  * file that exists but does not parse is preserved as `<name>.corrupt` before
  * the fallback is returned, giving a human something to recover from instead of
  * a folder where the data used to be.
+ *
+ * ONLY A MISSING FILE IS "ABSENT". Any other read failure (EBUSY or EPERM from
+ * a backup or antivirus scanner holding the file, EMFILE when descriptors run
+ * out) throws. Every store here is read-mutate-write, so a transient failure
+ * that read as the fallback would be written straight back over the real data
+ * by the caller's next writeJsonAtomic. Throwing aborts the mutation first.
  */
 export function readJsonOr(filePath, fallback) {
   let raw
   try {
     raw = fs.readFileSync(filePath, 'utf8')
-  } catch {
-    return fallback // absent — the normal first-run case
+  } catch (err) {
+    if (err?.code === 'ENOENT') return fallback // absent — the normal first-run case
+    throw err
   }
 
   try {

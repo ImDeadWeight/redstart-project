@@ -26,6 +26,7 @@ import { getExternalServers } from './tools-storage.mjs'
 import { builtinCapabilityName, capabilityForTool } from './tools-definitions.mjs'
 import { catalogContents, isDeferredTool } from './tool-deferral.mjs'
 import { handleFilesRequest } from './files-api.mjs'
+import { answerRouteFailure } from './gateway/http-json.mjs'
 import { resolveProject, resolveArtifact, injectSystemContext, clientToolNamesIn, toolNamesIn } from './completion-prompt.mjs'
 import { isCompletionRoute, handleCompletionRoute } from './gateway/completion-route.mjs'
 import { rebindHttpServer } from './listener-rebind.mjs'
@@ -431,7 +432,7 @@ export function startGateway(publicPort, config, { bindHost = '127.0.0.1' } = {}
   setUpstreamPort(internalPort)
 
   return new Promise((resolve, reject) => {
-    const server = http.createServer(async (req, res) => {
+    const handleRequest = async (req, res) => {
       // CORS preflight
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
@@ -638,6 +639,14 @@ export function startGateway(publicPort, config, { bindHost = '127.0.0.1' } = {}
 
       // Everything else → passthrough to llama-server
       passthrough(req, res, internalPort)
+    }
+
+    // One request's failure is that request's 500, not the daemon's exit.
+    // Without this, anything a route throws outside its own try/catch becomes
+    // an unhandledRejection, which crash-handler treats as fatal (exit 1) —
+    // so one bad request from any client on the LAN stopped the server.
+    const server = http.createServer((req, res) => {
+      handleRequest(req, res).catch(err => answerRouteFailure(res, err))
     })
 
     server.listen(publicPort, bindHost, () => {
