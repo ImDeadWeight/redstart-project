@@ -116,6 +116,13 @@ async function main() {
     },
     // See this file's header, and daemon.mjs's DEFAULT_HOST.
     adminBindFailureIsFatal: true,
+    // Once, when the setup code is first minted. Headless, this output is the
+    // label on the box: `docker compose logs`, `journalctl -u redstart-nest`.
+    announceBootstrapToken: (token, file) => {
+      console.log(`\nRedstart Nest setup code: ${token}\n` +
+        'Enter it on the admin page to create the Owner account. It is shown once;\n' +
+        `to read it again later: ${file}\n`)
+    },
   })
 
   console.log(`Redstart Nest daemon running — ${nestDir}`)

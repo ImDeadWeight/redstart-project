@@ -260,6 +260,13 @@ try {
     return `${token.length} chars`
   })
 
+  await test('🔍 headless, the first run prints the setup code (the only label a container has)', async () => {
+    const token = fs.readFileSync(path.join(nestDir, 'config', 'bootstrap-token.txt'), 'utf8').trim()
+    const out = daemon.text()
+    assert(out.includes(`setup code: ${token}`), `the minted token was not printed:\n${out}`)
+    assert(out.split(token).length === 2, 'the token was printed more than once')
+  })
+
   await test('🔍 first-run bootstrap creates the owner, and login returns a session', async () => {
     // The headless half of the manual first-run verification Phases 6 and 7
     // both left open. On an appliance this is the flow that reads the token

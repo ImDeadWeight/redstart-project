@@ -71,14 +71,25 @@ function canonical(token) {
  * Called at daemon start so an EXISTING install mints one on its next run
  * rather than at the moment someone needs it — a token that only appears when
  * an admin is already locked out is a token they cannot get to.
+ *
+ * `onCreated` runs only when this call minted the token, never for one already
+ * on disk. A headless daemon uses it to print the token once: in a container
+ * the log is the only label there is (`docker compose logs`), and reading the
+ * file means a `docker exec` most people would not think of. Printing it on
+ * every start would put it in every log rotation for no gain; the file stays
+ * the way to read it again. The desktop shell passes nothing — its launcher
+ * reads the file and prefills the setup screen.
+ *
+ * @param {{ onCreated?: ((token: string, file: string) => void) | null }} [opts]
  */
-export function ensureBootstrapToken() {
+export function ensureBootstrapToken({ onCreated = null } = {}) {
   const existing = readBootstrapToken()
   if (existing) return existing
 
   const token = generateBootstrapToken()
   writeToken(token)
   logEvent('admin', 'bootstrap_token_created', {})
+  if (onCreated) onCreated(token, tokenPath())
   return token
 }
 
