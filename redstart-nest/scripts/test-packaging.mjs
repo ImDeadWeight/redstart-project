@@ -434,6 +434,21 @@ test('🔍 the Docker image pins the same llama.cpp as the installers, checksumm
   assert(/sha256sum -c -/.test(DOCKERFILE), 'the downloads are not checked against their digests')
 })
 
+test('🔍 a release builds and attests both Docker images before it publishes', () => {
+  const job = (RELEASE_YML.match(/\n  docker:\n[\s\S]*?(?=\n  [a-z][a-z-]*:\n)/) || [])[0] || ''
+  assert(job, 'release.yml has no docker job')
+  assert(/variant: \[cpu, cuda\]/.test(job), 'the docker job must build both variants')
+  assert(/ref: refs\/tags\/\$\{\{ needs\.version\.outputs\.version \}\}/.test(job), 'the images must be built from the release tag, like the installers')
+  assert(/file: deploy\/docker\/Dockerfile/.test(job) && /push: true/.test(job), 'the docker job must build deploy/docker/Dockerfile and push it')
+  assert(/actions\/attest-build-provenance@/.test(job) && /attestations: write/.test(job), 'the pushed images must carry a provenance attestation')
+  assert(/\n  release:\n[\s\S]*?needs: \[[^\]]*\bdocker\b/.test(RELEASE_YML), 'the release must wait for the images')
+  // The compose files pull the moving variant tags the job pushes.
+  for (const [file, tag] of [['compose.yml', 'cuda'], ['compose.cpu.yml', 'cpu']]) {
+    const src = fs.readFileSync(path.join(REPO, 'deploy', 'docker', file), 'utf8')
+    assert(src.includes(`image: ghcr.io/imdeadweight/redstart-nest:${tag}`), `${file} must pull :${tag}`)
+  }
+})
+
 test('🔍 the Docker image runs nestd as a packaged build, never as root', () => {
   assert(/--resources", "\/opt\/redstart"/.test(DOCKERFILE) && /nestd\.mjs", "--dir", "\/data"/.test(DOCKERFILE),
     'the entrypoint must pass --dir /data and --resources /opt/redstart (the installers\' layout)')
