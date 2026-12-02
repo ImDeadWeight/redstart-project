@@ -109,6 +109,13 @@ label, plus a reset that does not wipe the box.
   submits it for you, so Windows setup is unchanged and you never see it.
   Hashing it would cost that and buy nothing — anyone who can read the file
   can rewrite `accounts.json`, which is ownership by a shorter route.
+- Headless (`nestd`, and so the Docker image), the code is also **printed once**,
+  on the run that creates it, because the log is the only label a container has.
+  It therefore sits in that log (`docker compose logs`, the journal) until the log
+  rotates. Whoever can read the container's or the service's log can usually read
+  its data directory too, so this adds no new reader; but create the Owner promptly,
+  and rotate the code afterwards if the log is shipped anywhere else. Later starts
+  never print it; the file is how to read it again. The desktop app does not print it.
 - A reset preserves everything but the Owner's credential: accounts, roles,
   connector keys and tool configuration all survive, and the Owner's sessions are
   revoked. That is the whole gain over the last-resort wipe (stop Redstart Nest,

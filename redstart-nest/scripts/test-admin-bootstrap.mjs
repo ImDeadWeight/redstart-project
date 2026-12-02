@@ -108,11 +108,15 @@ await startAdminListener({ bindHost: '127.0.0.1', port: PORT })
 
 console.log('\n-- the box token --')
 
-await test('🔍 a token is minted on first run and then reused', () => {
+await test('🔍 a token is minted on first run and then reused; onCreated hears only the minting', () => {
   assert(readBootstrapToken() === null, 'a fresh data directory already had a token')
-  const first = ensureBootstrapToken()
+  const told = []
+  const onCreated = (token, file) => told.push({ token, file })
+  const first = ensureBootstrapToken({ onCreated })
   assert(typeof first === 'string' && first.length > 0, 'no token was produced')
-  assert(ensureBootstrapToken() === first, 'a second call minted a different token')
+  assert(told.length === 1 && told[0].token === first && told[0].file.endsWith('bootstrap-token.txt'), 'onCreated was not told the new token and its file')
+  assert(ensureBootstrapToken({ onCreated }) === first, 'a second call minted a different token')
+  assert(told.length === 1, 'onCreated ran for a token already on disk: it would print on every start')
   return first.replace(/[^-]/g, 'x')
 })
 
