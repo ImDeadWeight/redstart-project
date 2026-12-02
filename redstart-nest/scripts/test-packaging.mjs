@@ -418,6 +418,34 @@ test('🔍 every mac build is ad-hoc signed, or Apple Silicon calls it damaged',
 })
 
 // ---------------------------------------------------------------------------
+// The Docker image (deploy/docker/Dockerfile, Linux/Docker plan)
+// ---------------------------------------------------------------------------
+
+const DOCKERFILE = fs.readFileSync(path.join(REPO, 'deploy', 'docker', 'Dockerfile'), 'utf8').replace(/\r\n/g, '\n')
+
+test('🔍 the Docker image pins the same llama.cpp as the installers, checksummed', () => {
+  const tag = (src, re) => (src.match(re) || [])[1]
+  const release = tag(RELEASE_YML, /^\s*LLAMA_TAG:\s*(b\d+)\s*$/m)
+  const image = tag(DOCKERFILE, /^ARG LLAMA_TAG=(b\d+)\s*$/m)
+  assert(release && image === release, `Dockerfile LLAMA_TAG ${image} != release.yml ${release}: the image would run a different engine than the installers`)
+  // Every asset it downloads is followed by a 64-hex digest the build checks.
+  const assets = DOCKERFILE.match(/"(?:cudart-)?llama-\$\{LLAMA_TAG\}-bin-[^"]+\.tar\.gz" [0-9a-f]{64}/g) || []
+  assert(assets.length === 3, `expected 3 checksummed llama.cpp assets (cpu, cuda, cudart), found ${assets.length}`)
+  assert(/sha256sum -c -/.test(DOCKERFILE), 'the downloads are not checked against their digests')
+})
+
+test('🔍 the Docker image runs nestd as a packaged build, never as root', () => {
+  assert(/--resources", "\/opt\/redstart"/.test(DOCKERFILE) && /nestd\.mjs", "--dir", "\/data"/.test(DOCKERFILE),
+    'the entrypoint must pass --dir /data and --resources /opt/redstart (the installers\' layout)')
+  assert(/^USER redstart$/m.test(DOCKERFILE), 'the image must switch to the redstart user')
+  // Only Caddy gets the low-port capability, never node.
+  const caps = DOCKERFILE.match(/setcap cap_\S+ \S+/g) || []
+  assert(caps.length === 1 && caps[0].endsWith(' /opt/redstart/bin/caddy'), `setcap must name Caddy only: ${caps.join(' | ')}`)
+  // llama.cpp's CPU backend and Node 26 both need libraries a container base lacks.
+  for (const lib of ['libgomp1', 'libatomic1']) assert(DOCKERFILE.includes(lib), `the runtime image is missing ${lib}`)
+})
+
+// ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------
 

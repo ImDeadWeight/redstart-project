@@ -1,0 +1,37 @@
+# Redstart Nest with an NVIDIA GPU.
+#
+#   docker compose up -d
+#   docker compose logs nest        <- the setup code is printed here, once
+#
+# Needs: Docker Engine with the Compose plugin, an NVIDIA driver new enough for
+# CUDA 12.8, and the NVIDIA Container Toolkit. No GPU? Use compose.cpu.yml.
+# Linux only: host networking is what lets Nest see the machine's real LAN
+# address (for its HTTPS name and for Twig to find it). See README.md here.
+
+services:
+  nest:
+    image: ghcr.io/imdeadweight/redstart-nest:cuda
+    container_name: redstart-nest
+    network_mode: host
+    # Survives a reboot. One difference from a desktop install: "Shut down" in
+    # the admin page exits the daemon, and Docker starts it again. To stop it,
+    # use `docker compose stop`.
+    restart: unless-stopped
+    volumes:
+      - redstart-data:/data
+      # Already have GGUF models? Mount the folder, then pick /models as the
+      # models folder on the admin page's Model page.
+      # - /path/to/your/models:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    # Do NOT add `security_opt: [no-new-privileges:true]`: it makes the kernel
+    # ignore the one capability the image grants (Caddy binding :443), and
+    # HTTPS stops working.
+
+volumes:
+  redstart-data:

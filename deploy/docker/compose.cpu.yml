@@ -1,0 +1,23 @@
+# Redstart Nest without a GPU (CPU inference: works, but slowly, so pick a
+# small model, around 4B parameters or less).
+#
+#   docker compose -f compose.cpu.yml up -d
+#   docker compose -f compose.cpu.yml logs nest   <- the setup code, once
+#
+# Linux only (host networking). See README.md here.
+
+services:
+  nest:
+    image: ghcr.io/imdeadweight/redstart-nest:cpu
+    container_name: redstart-nest
+    network_mode: host
+    # "Shut down" in the admin page is restarted by Docker; use
+    # `docker compose stop` to stop it.
+    restart: unless-stopped
+    volumes:
+      - redstart-data:/data
+      # - /path/to/your/models:/models:ro
+    # Do NOT add `security_opt: [no-new-privileges:true]` (see compose.yml).
+
+volumes:
+  redstart-data:
