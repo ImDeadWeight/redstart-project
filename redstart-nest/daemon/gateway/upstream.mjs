@@ -100,7 +100,13 @@ export function forwardModified(res, internalPort, parsed, extraHeaders = {}) {
       'Content-Type': 'application/json',
       'Content-Length': Buffer.byteLength(payload),
     },
-    timeout: 180000,
+    // DELIBERATELY NO TIMEOUT. There used to be `timeout: 180000` here, but
+    // Node only emits 'timeout' for it and nothing listened, so it never
+    // aborted anything. Making it real is the wrong fix: the socket timeout
+    // counts silence, and two legitimate cases are silent for minutes — a
+    // request queued behind busy llama-server slots, and a non-streaming call
+    // (titles, compaction) on slow hardware, which sends nothing until done.
+    // A client that gives up is handled by cancelUpstreamOnHangUp instead.
   }
 
   const proxyReq = http.request(options, proxyRes => {

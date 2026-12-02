@@ -54,21 +54,35 @@ export function read() {
   const p = getPath()
   ensureAccessModel()
   if (!fs.existsSync(p)) return defaults()
-  try {
-    // readJsonOr rather than a bare parse: a torn or corrupt accounts.json
-    // would otherwise read as "no accounts", and since login is required by
-    // default and owner bootstrap is launcher-only, that silently locks every
-    // client out of the appliance. The .corrupt copy it leaves behind is the
-    // difference between a recoverable incident and a vanished Owner record.
-    const data = readJsonOr(p, defaults())
-    if (!Array.isArray(data.accounts)) data.accounts = []
-    if (typeof data.authRequired !== 'boolean') data.authRequired = true
+  // readJsonOr rather than a bare parse: a torn or corrupt accounts.json
+  // would otherwise read as "no accounts", and since login is required by
+  // default and owner bootstrap is launcher-only, that silently locks every
+  // client out of the appliance. The .corrupt copy it leaves behind is the
+  // difference between a recoverable incident and a vanished Owner record.
+  //
+  // NO CATCH-ALL HERE. This used to wrap the read in `catch { return
+  // defaults() }`, which turned a transient read failure (EBUSY from a
+  // scanner, EMFILE) into "no accounts" — and the next setAuthRequired or
+  // account edit wrote that over the real file. readJsonOr now throws for
+  // anything but a missing file; letting it through makes the request fail
+  // with a 500 and leaves accounts.json untouched.
+  const data = readJsonOr(p, defaults())
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    // Parsed, but not the shape this file has ever had. Same reasoning: treat
+    // it as a fault to surface, never as an empty file to write over.
+    throw new Error('accounts.json is not an object; refusing to read it as empty')
+  }
+  if (!Array.isArray(data.accounts)) data.accounts = []
+  if (typeof data.authRequired !== 'boolean') data.authRequired = true
 
-    data.accounts = data.accounts.map(normalizeAccount)
+  // A non-object entry would make normalizeAccount throw; it holds no usable
+  // account either way.
+  data.accounts = data.accounts
+    .filter(a => a && typeof a === 'object')
+    .map(normalizeAccount)
 
-    // The pre-three-tier owner promotion now runs inside ensureAccessModel().
-    return data
-  } catch { return defaults() }
+  // The pre-three-tier owner promotion now runs inside ensureAccessModel().
+  return data
 }
 
 export function write(data) {

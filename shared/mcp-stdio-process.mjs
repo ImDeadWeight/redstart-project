@@ -31,6 +31,10 @@ const RESTART_MAX_MS = 30_000
 const RESTART_STABLE_MS = 30_000
 // How long a child gets to exit after a polite kill before it is force-killed.
 const KILL_GRACE_MS = 3_000
+// The longest single stdout line (one JSON-RPC message) kept, in characters.
+// Far above a real message (a screenshot as base64 is a few MB); a line this
+// long is a plugin that writes without newlines.
+const MAX_STDOUT_LINE = 32 * 1024 * 1024
 
 // Windows quirk: `npx`/`npm` are .cmd shims, and Node's spawn() only runs
 // real executables unless shell:true. On Windows we build one quoted command
@@ -94,6 +98,7 @@ export function createStdioProcessManager({ logDir, onMessage, onExit, shouldRes
    * @property {import('node:child_process').ChildProcess} child
    * @property {StdioServerConfig} cfg
    * @property {string} stdoutBuf   partial-line buffer for stdout framing
+   * @property {boolean} discardingLine  dropping an oversized line until its newline
    * @property {number} restartDelay current crash-restart backoff
    * @property {ReturnType<typeof setTimeout> | null} stableTimer
    * @property {boolean} stopping   true while a deliberate stop is in progress
@@ -150,6 +155,7 @@ export function createStdioProcessManager({ logDir, onMessage, onExit, shouldRes
       child,
       cfg,
       stdoutBuf: '',
+      discardingLine: false,
       restartDelay: prev?.restartDelay ?? RESTART_INITIAL_MS,
       stableTimer: null,
       stopping: false,
@@ -165,13 +171,31 @@ export function createStdioProcessManager({ logDir, onMessage, onExit, shouldRes
     // Frame stdout by newline. stdout may deliver partial lines or several
     // messages per chunk — buffer the tail so the caller only ever receives
     // whole JSON-RPC messages.
+    //
+    // setEncoding, not chunk.toString() per chunk: the stream's decoder holds a
+    // multi-byte character split across two chunks until it is whole. Decoding
+    // each chunk on its own turned it into U+FFFD, silently corrupting
+    // non-ASCII text in any tool result larger than one pipe read.
+    child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk) => {
-      entry.stdoutBuf += chunk.toString('utf8')
+      entry.stdoutBuf += chunk
       let nl
       while ((nl = entry.stdoutBuf.indexOf('\n')) !== -1) {
         const line = entry.stdoutBuf.slice(0, nl).replace(/\r$/, '')
         entry.stdoutBuf = entry.stdoutBuf.slice(nl + 1)
+        // The tail end of a line that was already dropped as oversized.
+        if (entry.discardingLine) { entry.discardingLine = false; continue }
         if (line.trim()) onMessage?.(id, line)
+      }
+      // Only the unterminated tail is left. A child that never sends a newline
+      // must not grow it without bound in this process, which also serves the
+      // model: drop the line, and keep dropping until its newline arrives so
+      // its tail is not delivered as a message of its own. A dropped response
+      // fails through the caller's request timeout.
+      if (entry.stdoutBuf.length > MAX_STDOUT_LINE) {
+        errLog?.write(`stdout line over ${MAX_STDOUT_LINE} characters; discarded\n`)
+        entry.stdoutBuf = ''
+        entry.discardingLine = true
       }
     })
 

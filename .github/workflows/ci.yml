@@ -265,6 +265,12 @@ jobs:
       - name: "Durability: atomic JSON state writes"
         run: node scripts/test-json-store.mjs
 
+      - name: "Durability: bounded request bodies, whole UTF-8, contained route failures"
+        run: node scripts/test-http-body.mjs
+
+      - name: "Durability: MCP stdio framing, whole UTF-8 and bounded lines"
+        run: node scripts/test-mcp-stdio-framing.mjs
+
       - name: "Security: secrets provider seam + legacy ciphertext"
         run: node scripts/test-secrets.mjs
 
