@@ -110,7 +110,12 @@ FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 # -----------------------------------------------------------------------------
 # Runtime
 # -----------------------------------------------------------------------------
-FROM ubuntu:24.04
+# ubuntu:26.04, not 24.04: the image-generation runtime Nest downloads
+# (stable-diffusion.cpp's Linux Vulkan build, sd-runtime.mjs) is only published
+# built on Ubuntu 26.04 and needs glibc 2.43; on 24.04 it failed with
+# "GLIBC_2.43 not found". A container carries its own glibc, so this runs on
+# any host. llama.cpp's upstream builds target an older glibc and run here too.
+FROM ubuntu:26.04
 ARG VARIANT
 
 # libgomp1: llama.cpp's CPU backend (not on a stock Ubuntu, found on the test VM).
