@@ -533,7 +533,8 @@ await test('prepareCompletion with memory on: the whole gateway path runs and th
   // recallQueryVector shadowed it and every completion with memory on was a 500.
   const { prepareCompletion } = await import('../daemon/tools-gateway.mjs')
   const ERIN = { id: 'erin-5', username: 'erin' }
-  memory.saveMemory(ERIN, 'Lives in Denver')
+  // Denver oldest: the block (room for two, newest first) shows the others, so Denver comes by recall.
+  for (const t of ['Lives in Denver', 'Plays the cello on Wednesdays', 'Uses Postgres 16 at work for the database']) memory.saveMemory(ERIN, t)
   const opening = [{ role: 'user', content: 'Plan a walk for the dog.' }, { role: 'assistant', content: 'Sure.' }]
   const { parsed } = await prepareCompletion(
     { messages: [...opening, { role: 'user', content: 'Which city do I live in?' }], stream: false },
