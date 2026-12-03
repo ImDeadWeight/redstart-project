@@ -25,6 +25,7 @@ import { listMemories, saveMemory, updateMemory, deleteMemory, confirmMemory } f
 import { getProject, canWrite as canWriteProject } from '../projects-storage.mjs'
 import * as reviewStore from '../memory-review-store.mjs'
 import { reviewConversation, applyOp } from '../memory-review.mjs'
+import { tidyScope } from '../memory-consolidate.mjs'
 import { sendJson, readJsonBody } from './http-json.mjs'
 import { logEvent } from '../logger.mjs'
 
@@ -47,6 +48,8 @@ const MEMORY_OFF = { error: { message: 'Memory is turned off for your account', 
  *   POST /memories/suggestions/:id/accept   saves it (403 with memory off)
  *   DELETE /memories/suggestions/:id        dismisses it, for good
  *   POST /memories/review { conversationId } runs the review if the model is idle
+ *   POST /memories/tidy [?projectId=]       the consolidation pass over one scope,
+ *                                           now (Settings → Memory, Tidy up)
  *
  * Settings and the suggestion list stay readable with memory off, like the
  * memories themselves; anything that writes a memory does not.
@@ -106,6 +109,18 @@ async function handleAutomatic(req, res, urlPath, account, config) {
     return false
   }
 
+  if (urlPath === '/memories/tidy' && req.method === 'POST') {
+    // Everything it proposes is a suggestion, but asking the model to read
+    // the memories is still a use of memory: refused when it is off.
+    if (!enabled) { sendJson(res, 403, MEMORY_OFF); return true }
+    const scope = scopeOf(req, account)
+    if (scope.missing) { sendJson(res, 404, NOT_FOUND); return true }
+    if (!scope.writable) { sendJson(res, 403, READ_ONLY); return true }
+    const project = scope.projectId ? getProject(account, scope.projectId) : null
+    sendJson(res, 200, await tidyScope({ account, project, config }))
+    return true
+  }
+
   if (urlPath === '/memories/review' && req.method === 'POST') {
     const body = await readJsonBody(req)
     const result = await reviewConversation({ account, conversationId: body?.conversationId, config })
@@ -140,7 +155,7 @@ const READ_ONLY = { error: { message: 'You can view this project but not change 
 export async function handleMemoryRoute(req, res, urlPath, account, { config } = {}) {
   try {
     if (await handleAutomatic(req, res, urlPath, account, config)) return true
-    if (/^\/memories\/(settings|suggestions|review)$/.test(urlPath) || SUGGESTION.test(urlPath)) return false
+    if (/^\/memories\/(settings|suggestions|review|tidy)$/.test(urlPath) || SUGGESTION.test(urlPath)) return false
 
     const isCollection = urlPath === '/memories'
     const m = isCollection ? null : /^\/memories\/([A-Za-z0-9-]{1,64})(\/keep)?$/.exec(urlPath)

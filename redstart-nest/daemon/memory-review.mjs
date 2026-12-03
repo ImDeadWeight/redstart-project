@@ -412,7 +412,7 @@ export function contextOnlyWords(text, { userTexts, contextTexts, allowed = [] }
 // Words that say nothing about what a memory claims. The first cut of the
 // context rule refused "...fixing it comes first" because only the assistant
 // had written "it".
-const FUNCTION_WORDS = new Set([
+export const FUNCTION_WORDS = new Set([
   'this', 'that', 'these', 'those', 'with', 'from', 'into', 'onto', 'about', 'over', 'under', 'than', 'then',
   'they', 'them', 'their', 'there', 'here', 'what', 'when', 'where', 'which', 'while', 'will', 'would', 'should',
   'could', 'have', 'been', 'being', 'were', 'your', 'yours', 'some', 'more', 'most', 'also', 'just', 'only', 'very',
@@ -655,8 +655,36 @@ export function _setTestSeams({ model, busy } = {}) {
 }
 
 // One review per account at a time: two triggers for the same chat would
-// otherwise both see the same unreviewed messages.
+// otherwise both see the same unreviewed messages. The consolidation pass
+// (memory-consolidate.mjs) takes the same lock, through runYielding.
 const running = new Set()
+
+/**
+ * One model pass for an account that is not the review itself (the
+ * consolidation pass): one at a time per account, beside the review too;
+ * only while no reply is being generated; and aborted when one starts, as a
+ * review is. `fn(call, signal)` gets the model call with the abort wired in.
+ *
+ * @returns {Promise<{ busy: true } | { busy: false, value: any, yielded: boolean }>}
+ *   `yielded`: a reply started meanwhile (fn's error, if any, is then swallowed)
+ */
+export async function runYielding(account, fn) {
+  const key = memory.memoryKey(account)
+  if (running.has(key) || isBusy()) return { busy: true }
+  running.add(key)
+  const yielded = new AbortController()
+  const unsubscribe = onCompletionBegin(() => yielded.abort())
+  try {
+    const value = await fn((b) => callModel(b, { signal: yielded.signal }), yielded.signal)
+    return { busy: false, value, yielded: yielded.signal.aborted }
+  } catch (err) {
+    if (yielded.signal.aborted) return { busy: false, value: null, yielded: true }
+    throw err
+  } finally {
+    unsubscribe()
+    running.delete(key)
+  }
+}
 
 // ---------------------------------------------------------------------------
 // The pass
@@ -672,7 +700,26 @@ const running = new Set()
  *
  * @returns {{ status: 'off'|'busy'|'nothing'|'done'|'failed', mode?, suggestions?, saved?, error? }}
  */
-export async function reviewConversation({ account, conversationId, config, now = Date.now() }) {
+export async function reviewConversation(args) {
+  const result = await reviewOnce(args)
+  // R7: a scope that is due for a consolidation pass gets one once a review
+  // has finished with the model idle. Not awaited: whoever asked for the
+  // review has its answer, and the pass yields to a reply like the review
+  // does. Imported here, not at the top, because memory-consolidate.mjs
+  // builds on this module.
+  if (result.status === 'done') {
+    afterReview = import('./memory-consolidate.mjs')
+      .then((m) => m.tidyIfDue({ account: args.account ?? null, conversationId: args.conversationId, config: args.config, now: args.now }))
+      .catch((err) => { logEvent('memory', 'tidy_failed', { reason: err.message }); return null })
+  }
+  return result
+}
+
+let afterReview = Promise.resolve(null)
+/** For tests: the consolidation pass the last finished review started, if any. */
+export function _afterReview() { return afterReview }
+
+async function reviewOnce({ account, conversationId, config, now = Date.now() }) {
   if (!config?.memory?.enabled) return { status: 'off' }
   const { mode } = store.getSettings(account)
   if (mode === 'off') return { status: 'off', mode }
