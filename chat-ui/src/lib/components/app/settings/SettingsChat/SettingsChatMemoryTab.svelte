@@ -16,10 +16,14 @@
 	 * (guidance, followed, with its reason), facts about the user, and where
 	 * things stand (state, dated, marked when over 60 days old). Kind and why
 	 * are editable.
+	 *
+	 * Tidy up (agent-memory D18): asks the model which of these to merge or
+	 * retire. It also runs on its own after a chat's review now and then.
+	 * Either way everything it finds waits here as a suggestion.
 	 */
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
-	import { Loader, Trash2, Pencil, Check, X, AlertTriangle, Sparkles } from '@lucide/svelte';
+	import { Loader, Trash2, Pencil, Check, X, AlertTriangle, Sparkles, WandSparkles } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import {
 		MemoryService,
@@ -32,6 +36,7 @@
 		type AutoMemoryMode
 	} from '$lib/services/memory.service';
 	import { memoryReviewStore } from '$lib/stores/memory-review.svelte';
+	import { suggestionLabel } from '$lib/components/app/chat/ChatForm/memory-chip-label';
 
 	const MODES: { value: AutoMemoryMode; label: string; help: string }[] = [
 		{
@@ -73,6 +78,32 @@
 			toast.error(e instanceof Error ? e.message : 'Could not change it');
 		} finally {
 			savingMode = false;
+		}
+	}
+
+	let tidying = $state(false);
+
+	async function tidyUp() {
+		tidying = true;
+		try {
+			const r = await MemoryService.tidy();
+			if (r.status === 'done') {
+				const found = r.suggestions ?? [];
+				const known = new Set(suggestions.map((s) => s.id));
+				suggestions = [...found.filter((s) => !known.has(s.id)), ...suggestions];
+				if (found.length === 0) toast.success('Nothing needed tidying');
+				else toast.success(`${found.length} suggestion${found.length === 1 ? '' : 's'} below`);
+			} else if (r.status === 'nothing') {
+				toast.success('Nothing to tidy');
+			} else if (r.status === 'busy') {
+				toast.info('The model is busy with a reply. Try again in a moment.');
+			} else {
+				toast.error(r.error ?? 'Could not tidy up');
+			}
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : 'Could not tidy up');
+		} finally {
+			tidying = false;
 		}
 	}
 
@@ -223,6 +254,15 @@
 				It reads the chat, but never a web page, a file or a tool's result, and each suggestion has to
 				quote something you typed. A suggestion to forget is never applied on its own.
 			</p>
+			<div class="flex items-center gap-2">
+				<Button size="sm" variant="outline" onclick={tidyUp} disabled={tidying || memories.length < 2}>
+					{#if tidying}<Loader class="h-4 w-4 animate-spin" />{:else}<WandSparkles class="h-4 w-4" />{/if} Tidy up
+				</Button>
+				<span class="text-xs text-muted-foreground">
+					Finds memories that say the same thing, or no longer hold, and suggests merging or
+					forgetting them. It never adds anything.
+				</span>
+			</div>
 
 			{#if suggestions.length > 0}
 				<div class="pt-1 text-xs font-medium text-muted-foreground">Waiting for you</div>
@@ -230,6 +270,7 @@
 					{#each suggestions as s (s.id)}
 						<li class="flex items-start gap-2 rounded px-2 py-1 text-sm hover:bg-accent/30">
 							<span class="flex-1">
+								{#if s.via === 'tidy'}<span class="mr-1 text-xs text-muted-foreground">Tidy-up:</span>{/if}
 								{#if s.op === 'forget'}
 									Forget: {s.text}
 								{:else if s.op === 'update'}
@@ -243,8 +284,13 @@
 								{#if s.scope === 'project'}<span class="ml-1 text-xs text-muted-foreground"
 										>(project)</span
 									>{/if}
+								{#if s.replaces?.length}<span class="block text-xs text-muted-foreground"
+										>{suggestionLabel(s).merge}</span
+									>{/if}
 								{#if s.quote}<span class="block text-xs italic text-muted-foreground"
 										>From your message: “{s.quote}”</span
+									>{:else if s.reason}<span class="block text-xs text-muted-foreground"
+										>Why: {s.reason}</span
 									>{/if}
 							</span>
 							<Button

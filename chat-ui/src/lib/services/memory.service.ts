@@ -109,6 +109,13 @@ export interface MemorySuggestion {
 	replaces?: string[];
 	/** Their texts, as they were when the review ran (display only). */
 	replacedTexts?: string[];
+	/**
+	 * 'tidy': proposed by the consolidation pass over the kept memories, not
+	 * by a chat's review. It has no quote; `reason` (the model's, never
+	 * stored on a memory) says why, in the quote's place.
+	 */
+	via?: 'tidy';
+	reason?: string;
 	conversationId: string | null;
 	createdAt: number;
 }
@@ -132,6 +139,12 @@ export type ReviewResult =
 	| { status: 'off' | 'busy' | 'nothing' | 'failed'; mode?: AutoMemoryMode; error?: string }
 	| { status: 'done'; mode: 'suggest'; suggestions: MemorySuggestion[] }
 	| { status: 'done'; mode: 'auto'; saved: ReviewedMemory[] };
+
+export type TidyResult = {
+	status: 'off' | 'busy' | 'nothing' | 'done' | 'failed';
+	suggestions?: MemorySuggestion[];
+	error?: string;
+};
 
 function scoped(path: string, projectId?: string | null): string {
 	return projectId ? `${path}?projectId=${encodeURIComponent(projectId)}` : path;
@@ -256,6 +269,14 @@ export class MemoryService {
 			headers: getAuthHeaders()
 		});
 		if (!res.ok && res.status !== 404) throw new Error(`Could not dismiss it (${res.status})`);
+	}
+
+	/**
+	 * Tidy up now: Nest asks the model which kept memories to merge or retire.
+	 * Everything it finds is a suggestion. `busy` while a reply is being generated.
+	 */
+	static async tidy(projectId?: string | null): Promise<TidyResult> {
+		return apiFetch<TidyResult>(scoped('/memories/tidy', projectId), { method: 'POST' });
 	}
 
 	/** Ask Nest to review a chat now; it answers `busy` while a reply is being generated. */

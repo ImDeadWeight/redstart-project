@@ -8,6 +8,9 @@
 	 *    kind, and the user's own words it was taken from (agent-runtime D36,
 	 *    8.6), so the user can judge it. A forget reads "Forget: …" (a forget
 	 *    is only ever suggested, D38); a merge lists what it folds in.
+	 *  - Tidy-up suggestions (agent-memory D18; suggestions in either mode)
+	 *    come from the kept memories, not this chat: no quote, the model's
+	 *    reason in its place.
 	 *  - Automatic mode: "Remembered …" with Undo (an update gets its old
 	 *    text, kind and why back; a merge also the memories it folded in), and
 	 *    a close button that keeps it.
@@ -68,6 +71,9 @@
 			>
 				<Brain class="h-3.5 w-3.5 shrink-0" />
 				<span class="min-w-0 flex-1">
+					{#if s.via === 'tidy'}
+						<span class="mr-1 rounded bg-sky-500/15 px-1 opacity-80">Tidy-up</span>
+					{/if}
 					{#if s.op === 'forget'}
 						Forget: <span class="font-medium">{s.text}</span>?
 					{:else if s.op === 'update'}
@@ -92,6 +98,8 @@
 					{/if}
 					{#if s.quote}
 						<span class="block italic opacity-70">From your message: “{s.quote}”</span>
+					{:else if s.reason}
+						<span class="block opacity-70">Why: {s.reason}</span>
 					{/if}
 				</span>
 				<button
