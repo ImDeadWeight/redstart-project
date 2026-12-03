@@ -53,8 +53,8 @@ computer. You need one Nest; Twig is optional, and a browser does everything els
 ## One model at a time
 
 Nest runs one chat model at a time, and everyone shares it. The settings it runs with are kept
-in a **profile** (see "Launch profiles"). When the model is busy answering someone, other
-requests wait their turn.
+in a **profile** (see "Launch profiles"). Because everyone shares it, answers come more slowly
+when several people use it at once.
 
 ## The assistant itself
 

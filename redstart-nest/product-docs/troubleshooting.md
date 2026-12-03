@@ -43,7 +43,7 @@ Look at the **Terminal** page for the error.
 - Part of the model may be on the CPU because it does not fit in GPU memory. A smaller file, a
   shorter context, or Memory saving helps.
 - Making a picture pauses the chat model until the picture is done.
-- One model serves everyone: answers wait while it is busy with someone else.
+- One model serves everyone: answers slow down while several people use it at once.
 
 ## Twig or a phone cannot find or reach Nest
 
