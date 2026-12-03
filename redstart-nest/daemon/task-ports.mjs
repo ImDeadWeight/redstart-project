@@ -364,12 +364,12 @@ export function createPass({ task, l, conv, generation, seams }) {
  * callbacks, so storage holds the same history the loop does, with the ids a
  * stored summary is keyed to.
  */
-async function payloadFor(pass, msgs, ready, t, overheadTokens) {
+async function payloadFor(pass, msgs, ready, t, overheadTokens, runFacts = null) {
   const tail = msgs.length > pass.messages.length ? msgs[msgs.length - 1] : null
   const current = conversations.getConversation(t.storeAccountId, t.conversationId)
   if (!current) throw new TaskEnded('cancelled', 'The conversation was deleted.')
   const stored = currentBranch(current).filter((m) => m.type !== 'root')
-  const compacted = await compact(pass, stored, current, ready, t, overheadTokens)
+  const compacted = await compact(pass, stored, current, ready, t, overheadTokens, runFacts)
   const wire = branchToWire(compacted, pass.wireOpts)
   return toWire(tail ? [...wire, tail] : wire)
 }
@@ -409,7 +409,7 @@ async function overheadFor(pass, head, facts, ready) {
 }
 
 /** chat-ui's maybeCompact, with the daemon's I/O (compaction.mjs runCompaction). Never blocks a send. */
-async function compact(pass, stored, current, ready, t, overheadTokens = 0) {
+async function compact(pass, stored, current, ready, t, overheadTokens = 0, runFacts = null) {
   if (pass.generation.contextCompaction === false) return stored
   const budget = compactionBudget(ready.config?.ctxSize, pass.generation.max_tokens, overheadTokens)
   if (!budget) return stored
@@ -421,6 +421,8 @@ async function compact(pass, stored, current, ready, t, overheadTokens = 0) {
       tokenize: (text) => pass.seams.tokenize(ready.port, text),
       summarize: (request) => summarize(pass, request, ready, t),
       format: pass.generation.structuredSummary === false ? 'plain' : 'sections',
+      // The run state's record (C3): the summary is told, not left to find.
+      facts: runFacts,
     })
     if (result.compacted) pass.trimmed = true
     if (result.folded === 0) return result.messages
@@ -463,7 +465,7 @@ async function summarize(pass, { prompt, maxTokens }, ready, t) {
 export function modelPort(pass) {
   const { task, seams, generation, conv, turnCtx } = pass
   return {
-    streamTurn: async ({ acc, messages: msgs, signal: sig }) => {
+    streamTurn: async ({ acc, messages: msgs, signal: sig, runFacts }) => {
       const ready = await pass.refresh()
       if (!ready) throw abortError()
       await withModelTurn(async () => {
@@ -498,7 +500,7 @@ export function modelPort(pass) {
         // The overhead first: compaction's budget is what is left of the
         // context once the prompt and the tools are in (overheadFor).
         const overhead = pass.generation.contextCompaction === false ? 0 : await overheadFor(pass, head, facts, ready)
-        const body = { messages: await payloadFor(pass, msgs, ready, t, overhead), ...head }
+        const body = { messages: await payloadFor(pass, msgs, ready, t, overhead, runFacts), ...head }
         const { parsed } = await seams.prepareCompletion(body, facts)
         store.appendEvent(task.id, { type: 'turn' })
         // This turn exists because the model answered with plan steps still

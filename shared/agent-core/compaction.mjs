@@ -72,8 +72,9 @@ export const SUMMARY_SECTIONS = /** @type {const} */ (['Goal', 'Decisions', 'Ope
  * @param {string} existingSummary
  * @param {string} newLines
  * @param {SummaryFormat} [format]
+ * @param {import('./types').RunFacts | null} [facts] recorded by the app during the run (sections only)
  */
-export function buildSummaryPrompt(existingSummary, newLines, format = 'sections') {
+export function buildSummaryPrompt(existingSummary, newLines, format = 'sections', facts = null) {
 	if (format === 'plain') {
 		return (
 			'Progressively summarize the lines of conversation provided, adding onto the previous summary and returning a new summary. ' +
@@ -93,8 +94,28 @@ export function buildSummaryPrompt(existingSummary, newLines, format = 'sections
 		'Keep names, numbers, paths, dates and error messages exact. Drop what the new lines settled or replaced. ' +
 		'Write "none" for a section with nothing in it. Reply with the sections only.\n\n' +
 		`Current summary:\n${existingSummary || '(none)'}\n\n` +
+		recordedFacts(facts) +
 		`New lines of conversation:\n${newLines}\n\nNew summary:`
 	);
+}
+
+/** Lines of each list given to the summarizer, at most (the newest). */
+const FACT_LINES = 12;
+
+/**
+ * The run state's record as the summarizer reads it: facts it is told, so
+ * it does not have to rediscover them in lines that may be clipped (C3).
+ *
+ * @param {import('./types').RunFacts | null | undefined} facts
+ */
+function recordedFacts(facts) {
+	const files = (facts?.files ?? []).slice(-FACT_LINES).map((f) => `- ${f.path} (${f.state})`);
+	const errors = (facts?.errors ?? []).slice(-FACT_LINES).map((e) => `- ${e}`);
+	if (!files.length && !errors.length) return '';
+	const parts = ['Recorded by the app during this run (exact; keep the files under "Files and artifacts" and the errors under "Open questions"):'];
+	if (files.length) parts.push('Files changed:', ...files);
+	if (errors.length) parts.push('Errors not yet fixed:', ...errors);
+	return `${parts.join('\n')}\n\n`;
 }
 
 /**
@@ -454,14 +475,15 @@ export function summarySpan(pruned, stored) {
  * @param {string} existingSummary
  * @param {StoredMessage[]} messages
  * @param {SummaryFormat} [format]
+ * @param {import('./types').RunFacts | null} [facts] the run state's record (C3); sections only
  */
-export function summaryPrompt(existingSummary, messages, format = 'sections') {
+export function summaryPrompt(existingSummary, messages, format = 'sections', facts = null) {
 	const all = messages.map((m) => summaryLine(m)).join('\n');
 	// Too long for one call: the NEWEST lines are kept. Until 2026-11-24 the
 	// clip kept the oldest, so the turns closest to the present, the ones the
 	// conversation is about now, were the ones lost.
 	const newLines = all.length <= SUMMARIZER_INPUT_CHARS ? all : `…[earlier lines omitted]…\n${all.slice(-SUMMARIZER_INPUT_CHARS)}`;
-	return buildSummaryPrompt(existingSummary, newLines, format);
+	return buildSummaryPrompt(existingSummary, newLines, format, format === 'plain' ? null : facts);
 }
 
 /**
@@ -604,7 +626,8 @@ export function planManualCompaction({ messages, counts, usable, stored }) {
  *   stored: StoredSummary,
  *   tokenize: (text: string) => Promise<number | undefined>,
  *   summarize: (request: { prompt: string, maxTokens: number }) => Promise<string | null>,
- *   format?: SummaryFormat
+ *   format?: SummaryFormat,
+ *   facts?: import('./types').RunFacts | null
  * }} CompactionIO
  */
 
@@ -629,7 +652,7 @@ export function planManualCompaction({ messages, counts, usable, stored }) {
  * @returns {Promise<{ messages: StoredMessage[], compacted: boolean, folded: number,
  *   contextSummary: { text: string, upToMessageId: string } | null, total: number, structured: boolean | null }>}
  */
-export async function runCompaction({ messages, usable, stored, tokenize, summarize, format = 'sections' }) {
+export async function runCompaction({ messages, usable, stored, tokenize, summarize, format = 'sections', facts = null }) {
 	const texts = messages.map((m) => messageText(m));
 	const counts = countsFromTotal(texts, await tokenize(texts.join('\n')));
 	const total = counts.reduce((a, b) => a + b, 0);
@@ -641,8 +664,8 @@ export async function runCompaction({ messages, usable, stored, tokenize, summar
 	let structured = null;
 	if (plan.toSummarize.length) {
 		try {
-			const written = await summarize(summaryRequest(plan.existingSummary, plan.toSummarize, usable, format));
-			const shaped = shapeSummary(written, format);
+			const written = await summarize(summaryRequest(plan.existingSummary, plan.toSummarize, usable, format, facts));
+			const shaped = shapeSummary(written, format, facts);
 			summary = shaped?.text ?? null;
 			structured = shaped?.structured ?? null;
 		} catch {
@@ -659,9 +682,10 @@ export async function runCompaction({ messages, usable, stored, tokenize, summar
  * @param {StoredMessage[]} toSummarize
  * @param {number} usable
  * @param {SummaryFormat} format
+ * @param {import('./types').RunFacts | null} [facts]
  */
-function summaryRequest(existingSummary, toSummarize, usable, format) {
-	return { prompt: summaryPrompt(existingSummary, toSummarize, format), maxTokens: summaryMaxTokens(usable, format) };
+function summaryRequest(existingSummary, toSummarize, usable, format, facts = null) {
+	return { prompt: summaryPrompt(existingSummary, toSummarize, format, facts), maxTokens: summaryMaxTokens(usable, format) };
 }
 
 /**
@@ -669,12 +693,14 @@ function summaryRequest(existingSummary, toSummarize, usable, format) {
  *
  * @param {string | null | undefined} written
  * @param {SummaryFormat} format
+ * @param {import('./types').RunFacts | null} [facts] its files are unioned into the section
  * @returns {{ text: string, structured: boolean } | null}
  */
-function shapeSummary(written, format) {
+function shapeSummary(written, format, facts = null) {
 	const text = typeof written === 'string' ? written.trim() : '';
 	if (!text) return null;
-	return format === 'plain' ? { text, structured: false } : normalizeSummary(text);
+	if (format === 'plain') return { text, structured: false };
+	return normalizeSummary(text, { files: (facts?.files ?? []).map((f) => f.path) });
 }
 
 /**

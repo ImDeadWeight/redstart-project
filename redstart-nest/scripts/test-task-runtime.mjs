@@ -927,6 +927,34 @@ await test('working state rides once compaction has folded something, and is nev
   assert(!branchOf(conv).some((m) => String(m.content).startsWith(WORKING_STATE_HEADER)), 'not stored')
 })
 
+await test('a compaction inside the run is told what the run recorded: the open error reaches the summarizer (Phase 4, C3)', async () => {
+  const prompts = []
+  const w = fakeWorld([], {
+    effectiveConfigFor: async () => ({ ctxSize: 4096 }),
+    tokenize: async (_port, content) => content.length,
+    callToolAs: async (account, name, args) => {
+      w.calls.push({ name, args })
+      // Big enough that the next request is over the trigger again.
+      return { content: [{ type: 'text', text: `Error: ENOENT: no such file, open 'q3.md'\n${'y'.repeat(1500)}` }], isError: true }
+    },
+    fetchCompletion: async (_port, body) => {
+      if (body.stream === false) {
+        prompts.push(body.messages[0].content)
+        return new Response(JSON.stringify({ choices: [{ message: { content: 'Goal: the report\nNext:\n- find q3' } }] }))
+      }
+      w.bodies.push(body)
+      return sse(w.bodies.length === 1 ? call('r1', 'read_document', { path: 'q3.md' }) : say('done'))
+    },
+  })
+  const conv = longConversation()
+  const t = start(conv, 'write the report')
+  await waitFor(() => ended(t.id), 'end')
+  eq(statusOf(t.id), 'done', `status (${store.getTask(t.id).error})`)
+  assert(prompts.length >= 2, `compacted on both turns (${prompts.length})`)
+  assert(!/Recorded by the app/.test(prompts[0]), 'nothing recorded before the first call')
+  assert(/Recorded by the app during this run[\s\S]*Errors not yet fixed:\n- Error: ENOENT/.test(prompts.at(-1)), prompts.at(-1).slice(0, 800))
+})
+
 console.log('\n-- the routes (3.6, D31) --')
 
 const { handleTaskRoute, isTaskRoute } = await import('../daemon/gateway/task-routes.mjs')

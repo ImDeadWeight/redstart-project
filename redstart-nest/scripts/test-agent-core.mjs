@@ -120,6 +120,8 @@ function harness(opts = {}) {
   const toolResults = []
   const progress = []
   const sentMessages = []
+  /** runFacts as each streamTurn got it (agent-memory Phase 4, C3) */
+  const sentFacts = []
   let turnIndex = 0
   let clock = 0
 
@@ -151,9 +153,10 @@ function harness(opts = {}) {
 
   const ports = {
     model: {
-      streamTurn: async ({ acc, messages, signal: turnSignal }) => {
+      streamTurn: async ({ acc, messages, signal: turnSignal, runFacts }) => {
         calls.push('streamTurn')
         sentMessages.push(structuredClone(messages))
+        sentFacts.push(runFacts === undefined ? undefined : structuredClone(runFacts))
         const turn = turns[turnIndex++]
         if (turn) await turn(acc, messages, turnSignal)
         else acc.content += 'done'
@@ -203,7 +206,7 @@ function harness(opts = {}) {
 
   const messages = [{ role: 'user', content: 'hello' }]
   const done = runAgentLoop({ messages, maxTurns, ports, callbacks, signal })
-  return { done, calls, saved, flowCompletions, toolResults, progress, messages, sentMessages }
+  return { done, calls, saved, flowCompletions, toolResults, progress, messages, sentMessages, sentFacts }
 }
 
 const before = (calls, a, b) => {
@@ -1862,6 +1865,44 @@ await test('run state: a repeated failure leaves one note on the next request on
   assert(!/You seem to be stuck/.test(String(lastSent(h, 4).content)), 'owed once, not carried on')
   const fired = h.calls.filter((c) => c === 'askContinue:stuck').length
   eq(fired, 0, 'level 1 does not ask')
+})
+
+await test('run state: each turn hands the host what was recorded so far; without run state, null (Phase 4, C3)', async () => {
+  let n = 0
+  const failing = async (acc) => { acc.toolCalls = [cmdCall(`c${n}`, `npm run build --try ${n++}`)] }
+  const h = harness({ maxTurns: 4, turns: [failing, async () => {}], execute: fails('Error: Cannot find module "vite"'), runState: runStatePort() })
+  await h.done
+  eq(h.sentFacts[0], { files: [], errors: [] }, 'nothing recorded before the first call')
+  eq(h.sentFacts[1].errors.length, 1, 'the open error, on the next turn')
+  assert(/Cannot find module "vite"/.test(h.sentFacts[1].errors[0]), h.sentFacts[1].errors[0])
+  const off = harness({ turns: [async () => {}] })
+  await off.done
+  eq(off.sentFacts, [null], 'no run state: null')
+})
+
+await test('working state facts(): the files with their state and the open errors, nothing else', () => {
+  const ws = createWorkingState()
+  ws.observe(write('a.ts'), { ok: true, writes: [{ path: 'a.ts', isNew: true }] })
+  ws.observe(write('b.ts'), { ok: true, writes: [{ path: 'b.ts' }] })
+  ws.observe(cmd('npm test'), { ok: false, text: 'Error: expected 2 got 3' })
+  ws.observe(read('c.ts'), { ok: true, text: 'export const c = 1' })
+  eq(ws.facts(), { files: [{ path: 'a.ts', state: 'created' }, { path: 'b.ts', state: 'changed' }], errors: ['Error: expected 2 got 3 (run_command npm test)'] }, 'facts')
+})
+
+await test('the summarizer is told the recorded facts, and every recorded file survives its answer (C3)', async () => {
+  const facts = { files: [{ path: 'src/a.ts', state: 'created' }, { path: 'src/b.ts', state: 'changed' }], errors: ['Error: boom (run_command npm test)'] }
+  const p = compaction.summaryPrompt('', [msg('a')], 'sections', facts)
+  assert(/Recorded by the app during this run/.test(p) && p.includes('- src/a.ts (created)') && p.includes('- Error: boom (run_command npm test)'), p)
+  assert(p.indexOf('Recorded by the app') < p.indexOf('New lines of conversation'), 'before the lines')
+  assert(!/Recorded by the app/.test(compaction.summaryPrompt('', [msg('a')], 'plain', facts)), 'the plain row is the old prompt')
+  assert(!/Recorded by the app/.test(compaction.summaryPrompt('', [msg('a')], 'sections', { files: [], errors: [] })), 'nothing recorded: no block')
+  const asked = []
+  const r = await compaction.runCompaction({
+    messages: big(12), usable: 1000, stored: null, tokenize: noCount, facts,
+    summarize: async (req) => { asked.push(req.prompt); return 'Goal: g\nFiles and artifacts:\n- src/a.ts, the new module' },
+  })
+  assert(asked[0].includes('- src/b.ts (changed)'), 'told')
+  eq(r.contextSummary.text.split('\n').filter((l) => l.includes('src/')), ['- src/a.ts, the new module', '- src/b.ts'], 'the dropped file is put back')
 })
 
 await test('run state: level 2 refuses the stuck action before the gate; another action still runs', async () => {

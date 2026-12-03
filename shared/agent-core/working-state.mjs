@@ -133,6 +133,20 @@ export function createWorkingState(options = {}) {
 			plan = Array.isArray(steps) ? steps.map((s) => ({ ...s })) : [];
 		},
 
+		/**
+		 * The files changed and the open errors, for the compaction summary
+		 * (agent-memory Phase 4, C3): facts the summarizer is given rather
+		 * than left to find in the lines it reads.
+		 *
+		 * @returns {import('./types').RunFacts}
+		 */
+		facts() {
+			return {
+				files: [...files].map(([path, state]) => ({ path, state })),
+				errors: [...errors.values()].map((e) => `${e.line} (${e.from}${e.count > 1 ? `, ${e.count} times` : ''})`)
+			};
+		},
+
 		/** Nothing recorded yet. */
 		get empty() {
 			return files.size === 0 && errors.size === 0 && discoveries.size === 0 && notes.length === 0 && fixed.length === 0;
