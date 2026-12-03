@@ -541,6 +541,7 @@
 		<ChatMessageActionCardPermissionRequest
 			toolName={pendingPermission.toolName}
 			serverLabel={pendingPermission.serverLabel}
+			args={pendingPermission.args}
 			onDecision={handlePermission}
 		/>
 	{/if}

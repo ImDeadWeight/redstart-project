@@ -14,6 +14,10 @@
  * On a tool (tools/list `_meta`):
  *   APPROVAL_RULE_META_KEY      'none' | 'prompt' | 'always'
  *   APPROVAL_ENFORCED_META_KEY  true when the server refuses an unapproved call
+ *   APPROVAL_PREVIEW_META_KEY   true when the card should show what the call
+ *                               will do, from POST /approvals/preview, rather
+ *                               than only the tool's name (a computed result:
+ *                               propose_launch_profile's profile)
  * On a result (tools/call `result._meta`):
  *   APPROVAL_META_KEY           the pending approval (PendingApproval below)
  * On the repeated call (tools/call `params._meta`):
@@ -22,6 +26,7 @@
 
 export const APPROVAL_RULE_META_KEY = 'redstart/approvalRule';
 export const APPROVAL_ENFORCED_META_KEY = 'redstart/approvalEnforced';
+export const APPROVAL_PREVIEW_META_KEY = 'redstart/approvalPreview';
 export const APPROVAL_META_KEY = 'redstart/approval';
 export const APPROVAL_ID_META_KEY = 'redstart/approvalId';
 

@@ -48,5 +48,21 @@ these settings.
 
 ## The assistant and profiles
 
-The assistant can explain these settings, but it cannot start, change, save or delete a profile.
-Profiles are managed in the admin panel only.
+The assistant can explain these settings, and it can **save a new profile** for an administrator with
+the `propose_launch_profile` tool (with tool lookup on, it finds the tool with `search_tools`). It
+cannot start, change or delete a profile, and it cannot write over one that exists.
+
+- **What the assistant chooses:** the profile's name, which model on disk, what it is for (`chat`,
+  `agent` for tools and longer tasks, or `long_documents`), roughly how much context, and optionally
+  the memory saving.
+- **What Nest works out:** the context size that fits, from the model file's own header and this
+  computer's total GPU memory and RAM (never capped above what the model was trained for), the
+  threads from the CPU, batch size 512, the current port, and the current Tools settings. GPU layers
+  are left to llama-server. Extra llama-server flags are always left empty.
+- **Approving it:** every save asks an administrator on an approval card that shows the profile Nest
+  computed, for example `ctx 32768, memory saving Balanced, 8 threads, batch 512; fits in GPU
+  memory`. There is no "always allow" for it. A model that will not fit is refused with the reasons.
+- **Using it:** the new profile appears in the profile list. Choose **Use** to switch to it.
+
+Only administrators can do this; with sign-in off, nobody can. It can be switched off under
+**Tools → Launch profiles**.

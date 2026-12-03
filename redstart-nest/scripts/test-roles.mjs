@@ -108,6 +108,7 @@ function randomConfig() {
     artifacts: cap(),
     assignments: cap(),
     notebook: cap(),
+    launchProfiles: cap(),
     fileSystem: {
       enabled: chance(0.6),
       rootDir: 'C:/root',

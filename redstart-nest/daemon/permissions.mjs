@@ -118,6 +118,7 @@ export const CAPABILITY_CONFIG_KEY = {
   artifacts: 'artifacts',
   assignments: 'assignments',
   notebook: 'notebook',
+  launch_profiles: 'launchProfiles',
 }
 
 /**

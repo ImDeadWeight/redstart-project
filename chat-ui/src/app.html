@@ -14,7 +14,12 @@
 
 		<link rel="manifest" href="./manifest.webmanifest" />
 
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<!-- interactive-widget: Android Chrome and Firefox shrink the page for the
+		     on-screen keyboard, so the composer stays above it (iOS: visual-viewport.ts). -->
+		<meta
+			name="viewport"
+			content="width=device-width, initial-scale=1, interactive-widget=resizes-content"
+		/>
 		%sveltekit.head%
 	</head>
 

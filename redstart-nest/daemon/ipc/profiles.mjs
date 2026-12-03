@@ -52,14 +52,21 @@ export function setLastSettings(profile, config, { readProfiles, writeProfiles }
   return true
 }
 
-export function generateDefaultProfiles(hardware, { readProfiles, writeProfiles }) {
-  const { cpu } = hardware
+/**
+ * Inference threads for a CPU, from a hardware scan's `cpu`. Physical cores
+ * give better LLM throughput than logical (hyperthreads fight each other for
+ * cache on inference workloads). On Apple Silicon, only the performance
+ * cores: efficiency cores hold every step back. Also used by
+ * propose_launch_profile (launch-profile-tool.mjs).
+ */
+export function inferenceThreads(cpu) {
+  const c = cpu ?? {}
+  const physCores = c.performanceCores || c.cores || Math.ceil((c.threads || 4) / 2)
+  return Math.max(c.performanceCores ? 1 : 4, Math.min(physCores, 12))
+}
 
-  // Physical cores give better LLM throughput than logical (hyperthreads
-  // fight each other for cache on inference workloads). On Apple Silicon,
-  // only the performance cores: efficiency cores hold every step back.
-  const physCores    = cpu.performanceCores || cpu.cores || Math.ceil((cpu.threads || 4) / 2)
-  const inferThreads = Math.max(cpu.performanceCores ? 1 : 4, Math.min(physCores, 12))
+export function generateDefaultProfiles(hardware, { readProfiles, writeProfiles }) {
+  const inferThreads = inferenceThreads(hardware.cpu)
 
   // gpuLayers/nCpuMoe are left undefined here on purpose — omitting -ngl and
   // --n-cpu-moe lets llama-server's own --fit (on by default) decide both,

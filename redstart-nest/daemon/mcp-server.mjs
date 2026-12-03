@@ -20,7 +20,7 @@
 
 import * as http from 'http'
 import * as crypto from 'crypto'
-import { authenticate, getAuthRequired, surfacePermitted, roleFor } from './auth.mjs'
+import { authenticate, getAuthRequired, surfacePermitted, roleFor, hasAdminAccess } from './auth.mjs'
 import { resolveEffectiveConfig, narrowConfig, DENY_ALL } from './permissions.mjs'
 import * as webFetchTool from './web-fetch-tool.mjs'
 import * as postgresTool from './postgres-tool.mjs'
@@ -40,6 +40,7 @@ import * as artifactsTool from './artifacts-tool.mjs'
 import * as assignmentsTool from './assignments-tool.mjs'
 import * as notebookTool from './notebook-tool.mjs'
 import * as redstartInfoTool from './redstart-info-tool.mjs'
+import * as launchProfileTool from './launch-profile-tool.mjs'
 import { mcpAppOrigin } from './artifact-session-origin.mjs'
 import { getConversation } from './conversations-storage.mjs'
 import { canWrite, getProject, isProjectId } from './projects-storage.mjs'
@@ -63,10 +64,10 @@ import { isDeferredTool } from './tool-deferral.mjs'
 import { toolTextArm, toolTextArmDeclared, withArmText } from './tool-text-arms.mjs'
 import { logEvent, logPolicy } from './logger.mjs'
 import { memoryKey } from './memory-storage.mjs'
-import { requestApproval, consume as consumeApproval } from './approval-ledger.mjs'
+import { requestApproval, consume as consumeApproval, getApprovalSummarizer } from './approval-ledger.mjs'
 import { covers as grantCovers } from './approval-grants.mjs'
 import {
-  APPROVAL_RULE_META_KEY, APPROVAL_ENFORCED_META_KEY, APPROVAL_META_KEY, APPROVAL_ID_META_KEY, APPROVAL_NEEDED_TEXT,
+  APPROVAL_RULE_META_KEY, APPROVAL_ENFORCED_META_KEY, APPROVAL_PREVIEW_META_KEY, APPROVAL_META_KEY, APPROVAL_ID_META_KEY, APPROVAL_NEEDED_TEXT,
 } from '../../shared/agent-core/approval.mjs'
 import {
   StreamableHTTPServerTransport
@@ -78,7 +79,7 @@ import { unknownToolText } from '../../shared/agent-core/teaching.mjs'
 // searchToolsProvider is LAST, and deliberately: it is the only provider whose
 // job is to describe the others, so it must never shadow one of them on a name
 // collision, and its own tool must never appear in the catalog it searches.
-const BUILTIN_PROVIDERS = [webFetchTool, postgresTool, documentsTool, sqliteTool, vaultTool, gitTool, filesystemProvider, fsDeleteTool, scholarTool, pythonTool, imageGenTool, memoryTool, documentSearchTool, skillsTool, artifactsTool, assignmentsTool, notebookTool, redstartInfoTool, interactionTools, searchToolsProvider]
+const BUILTIN_PROVIDERS = [webFetchTool, postgresTool, documentsTool, sqliteTool, vaultTool, gitTool, filesystemProvider, fsDeleteTool, scholarTool, pythonTool, imageGenTool, memoryTool, documentSearchTool, skillsTool, artifactsTool, assignmentsTool, notebookTool, redstartInfoTool, launchProfileTool, interactionTools, searchToolsProvider]
 
 // Resolved per call, never captured in a const: a plugin installed or removed
 // while Nest is running must take effect without a restart. Built-ins come
@@ -271,6 +272,8 @@ function annotateTool(tool, cfg) {
       // refuses an unapproved call, so a client can show its card first.
       [APPROVAL_RULE_META_KEY]: approvalRule(tool.name),
       [APPROVAL_ENFORCED_META_KEY]: isApprovalEnforced(tool.name),
+      // The card asks POST /approvals/preview for what the call will do.
+      ...(getApprovalSummarizer(tool.name) ? { [APPROVAL_PREVIEW_META_KEY]: true } : {}),
       // So a Redstart client knows the model will not see it in its list
       // (chat-ui's attachment note names only what the model can see).
       ...(retrievalEnabled(cfg?.toolRetrieval) && isDeferredTool(tool.name, cfg, capabilityForTool) ? { [META_DEFERRED_KEY]: true } : {}),
@@ -342,11 +345,18 @@ const transports = new Map()
 // plumbing path the full tool set. That is not hypothetical: it is exactly
 // what the missing `req.auth` assignment in the transport below produced.
 function configFor(account) {
-  return account
+  const cfg = account
     ? resolveEffectiveConfig(account, activeToolsConfig, roleFor(account))
     : getAuthRequired()
       ? narrowConfig(activeToolsConfig, DENY_ALL)
       : activeToolsConfig
+  // Launch profiles are an administrator's (redstart-info plan piece 4): no
+  // role grants them, so they are switched off here for everyone else, auth
+  // off included (nobody is an administrator then). The tool checks again.
+  if (cfg?.launchProfiles?.enabled && !hasAdminAccess(account)) {
+    return { ...cfg, launchProfiles: { ...cfg.launchProfiles, enabled: false } }
+  }
+  return cfg
 }
 
 /**

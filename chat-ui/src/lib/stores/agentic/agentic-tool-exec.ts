@@ -88,18 +88,30 @@ export class AgenticToolExec {
 	 * approved in chat.
 	 */
 	gateToolName(call: AgentToolCall): string {
+		return this.gateTarget(call).name;
+	}
+
+	/**
+	 * The tool a call's card is about (gateToolName) and the arguments that
+	 * tool will get: call_tool's inner arguments when it names a Nest tool.
+	 * The arguments are for the card's preview (POST /approvals/preview); an
+	 * unparsable call has none.
+	 */
+	gateTarget(call: AgentToolCall): { name: string; args: Record<string, unknown> | undefined } {
 		const name = call.function.name;
-		if (name !== 'call_tool') return name;
 		let args: Record<string, unknown>;
 		try {
 			args = this.parseToolArguments(call.function.arguments);
 		} catch {
-			return name;
+			return { name, args: undefined };
 		}
+		if (name !== 'call_tool') return { name, args };
 		const target = callToolTarget(name, args);
-		if (!target) return name;
+		if (!target) return { name, args };
 		const server = mcpStore.getToolServer(name);
-		return server && mcpStore.getToolServer(target.name) === server ? target.name : name;
+		return server && mcpStore.getToolServer(target.name) === server
+			? { name: target.name, args: target.args }
+			: { name, args };
 	}
 
 	/**
@@ -118,23 +130,26 @@ export class AgenticToolExec {
 		// so with approval rule 'none'; keyed on the capability Nest reports.
 		if (mcpStore.getNestToolMeta(toolName).capability === 'artifacts') return false;
 		const permissionKey = toolsStore.getPermissionKey(toolName);
-		const destructive = toolsStore.isDestructiveTool(toolName);
-		return destructive || !permissionKey || !permissionsStore.hasTool(permissionKey);
+		// Destructive, or Nest's 'always' rule (propose_launch_profile): asked
+		// every time, whatever a stale local grant says.
+		const everyCall = toolsStore.asksEveryCall(toolName);
+		return everyCall || !permissionKey || !permissionsStore.hasTool(permissionKey);
 	}
 
 	async requestPermission(
 		conversationId: string,
 		toolName: string,
 		serverLabel: string,
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		args?: Record<string, unknown>
 	): Promise<ToolPermissionDecision> {
 		const permissionKey = toolsStore.getPermissionKey(toolName);
-		const destructive = toolsStore.isDestructiveTool(toolName);
+		const everyCall = toolsStore.asksEveryCall(toolName);
 		if (!this.asksPerson(toolName)) {
 			return ToolPermissionDecision.ONCE;
 		}
 
-		this.session.pendingPermissions.set(conversationId, { toolName, serverLabel });
+		this.session.pendingPermissions.set(conversationId, { toolName, serverLabel, args });
 
 		return new Promise<ToolPermissionDecision>((resolve) => {
 			if (signal?.aborted) {
@@ -145,7 +160,7 @@ export class AgenticToolExec {
 
 			this.session.permissionResolvers.set(conversationId, (decision) => {
 				this.session.pendingPermissions.set(conversationId, null);
-				if (decision === ToolPermissionDecision.ALWAYS && permissionKey && !destructive) {
+				if (decision === ToolPermissionDecision.ALWAYS && permissionKey && !everyCall) {
 					permissionsStore.allowTool(permissionKey);
 				} else if (decision === ToolPermissionDecision.ALWAYS_SERVER) {
 					// Destructive tools are excluded from the sweep. "Always allow all
@@ -158,7 +173,7 @@ export class AgenticToolExec {
 								? t.serverName === serverLabel
 								: toolsStore.getToolServerLabel(t.definition.function.name) === serverLabel
 						)
-						.filter((t) => !toolsStore.isDestructiveTool(t.definition.function.name))
+						.filter((t) => !toolsStore.asksEveryCall(t.definition.function.name))
 						.map((t) => toolsStore.getPermissionKey(t.definition.function.name)!)
 						.filter((k): k is string => k !== null);
 					permissionsStore.allowTools(serverToolKeys);
@@ -205,13 +220,14 @@ export class AgenticToolExec {
 					// tool that does not exist, would only put the person in
 					// front of the model's mistake.
 					if (this.isUnknownTool(call.function.name)) return true;
-					const toolName = this.gateToolName(call);
+					const { name: toolName, args: toolArgs } = this.gateTarget(call);
 					const asked = this.asksPerson(toolName);
 					const decision = await this.requestPermission(
 						conversationId,
 						toolName,
 						toolsStore.getToolServerLabel(toolName),
-						signal
+						signal,
+						toolArgs
 					);
 					const allowed = decision !== ToolPermissionDecision.DENY;
 					if (allowed && asked && call.id) approvedByPerson.add(call.id);

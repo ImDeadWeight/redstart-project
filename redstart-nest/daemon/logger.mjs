@@ -172,10 +172,13 @@ const POLICY_FIELDS = ['account', 'tool', 'decision', 'grantId', 'capability', '
 // account.roles, group.saved / group.deleted and the two *.transferred events
 // are the People & access page's (gateway/auth-routes.mjs). They were logged
 // before they were listed here, so each threw AFTER its change was saved and
-// the page was told the save failed.
+// the page was told the save failed. launch_profile.saved: the assistant saved
+// a launch profile an administrator approved (launch-profile-tool.mjs); who,
+// and the tool, never the profile's name or model (they are arguments).
 export const POLICY_EVENTS = new Set([
   'approval.denied', 'approval.refused', 'grant.added', 'grant.revoked', 'access.denied', 'role.saved', 'role.deleted',
   'account.roles', 'group.saved', 'group.deleted', 'projects.transferred', 'artifacts.transferred',
+  'launch_profile.saved',
 ])
 const MAX_POLICY_VALUE = 128
 const MAX_POLICY_BYTES = 2 * 1024 * 1024

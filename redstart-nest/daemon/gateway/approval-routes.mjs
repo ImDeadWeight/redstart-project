@@ -21,13 +21,18 @@
 //   POST   /approvals/grants/import  { tools: string[] }  chat-ui's one-time
 //          import of its old localStorage set; anything not 'prompt' is
 //          dropped, so a stale "always" for a delete cannot come back.
+//   POST   /approvals/preview        { tool, args }  what a card shows for a
+//          tool whose result is computed (approval-ledger setApprovalSummarizer;
+//          propose_launch_profile's profile, redstart-info plan U7). The same
+//          text the ledger gives the pending approval. Runs nothing, decides
+//          nothing; the tool's prepare() says whose it is to see.
 //
 // Logged to the decision log (logger.mjs logPolicy): a deny, and every grant
 // added or revoked. Never arguments.
 // =============================================================================
 
 import { sendJson, readJsonBody } from './http-json.mjs'
-import { decide } from '../approval-ledger.mjs'
+import { decide, getApprovalSummarizer, approvalSummary } from '../approval-ledger.mjs'
 import { listGrants, addGrant, revokeGrant } from '../approval-grants.mjs'
 import { approvalRule, isApprovalEnforced } from '../tools-definitions.mjs'
 import { memoryKey } from '../memory-storage.mjs'
@@ -41,7 +46,7 @@ const DECIDE = /^\/approvals\/([A-Za-z0-9-]{1,64})$/
 const GRANT = /^\/approvals\/grants\/([A-Za-z0-9-]{1,64})$/
 
 export function isApprovalRoute(urlPath) {
-  return urlPath === '/approvals/grants' || urlPath === '/approvals/grants/import' || GRANT.test(urlPath) || DECIDE.test(urlPath)
+  return urlPath === '/approvals/grants' || urlPath === '/approvals/grants/import' || urlPath === '/approvals/preview' || GRANT.test(urlPath) || DECIDE.test(urlPath)
 }
 
 const who = (account) => account?.username ?? '(auth off)'
@@ -115,6 +120,19 @@ export async function handleApprovalRoute(req, res, urlPath, account) {
       if (!tool || !isApprovalEnforced(tool)) { sendJson(res, 400, bad('not a tool that needs approval')); return true }
       logPolicy('approval.denied', { account: who(account), tool, decision: 'deny', source: 'card' })
       sendJson(res, 204)
+      return true
+    }
+
+    // Before DECIDE, whose pattern "preview" also matches.
+    if (urlPath === '/approvals/preview') {
+      if (req.method !== 'POST') return false
+      const body = await readJsonBody(req)
+      const tool = typeof body?.tool === 'string' ? body.tool : ''
+      const entry = tool ? getApprovalSummarizer(tool) : null
+      if (!entry) { sendJson(res, 404, NOT_FOUND); return true }
+      if (entry.prepare && !(await entry.prepare(account))) { sendJson(res, 404, NOT_FOUND); return true }
+      const args = body?.args && typeof body.args === 'object' && !Array.isArray(body.args) ? body.args : {}
+      sendJson(res, 200, { tool, summary: approvalSummary(tool, args) })
       return true
     }
 

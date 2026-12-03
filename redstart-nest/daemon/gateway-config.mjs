@@ -110,6 +110,7 @@ export function buildGatewayConfig(llamaConfig) {
       documentSearch: { enabled: false },
       artifacts: { enabled: false },
       assignments: { enabled: false },
+      launchProfiles: { enabled: false },
       ...Object.fromEntries(listPlugins().map((p) => [p.id, { enabled: false, isPlugin: true }])),
     }
   }
@@ -272,6 +273,12 @@ export function buildGatewayConfig(llamaConfig) {
     notebook: {
       enabled: toolSettings.notebookEnabled !== false && !!capabilities.documents.outputDir,
       documentsRoot: capabilities.documents.outputDir,
+    },
+    // propose_launch_profile (redstart-info plan piece 4): on by default, like
+    // artifacts (absent launchProfilesEnabled means on). Administrators only:
+    // mcp-server.mjs's configFor switches it off for every other account.
+    launchProfiles: {
+      enabled: toolSettings.launchProfilesEnabled !== false,
     },
     memory: {
       enabled: toolIdSet.has('memory'),

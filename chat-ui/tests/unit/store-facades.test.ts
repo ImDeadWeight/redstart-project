@@ -108,6 +108,7 @@ const MCP_METHODS = [
 	'getActiveFlowCount',
 	'shutdown',
 	'getNestToolMeta',
+	'getNestToolApproval',
 	'getNestToolNamesForCapability',
 	'getToolDefinitionsForLLM',
 	'getToolNames',
@@ -832,6 +833,18 @@ describe('mcpStore routes tool operations through the injected index and pool', 
 			source: null
 		});
 		expect(mcpStore.getNestToolNamesForCapability('web')).toEqual(new Set());
+	});
+
+	// The approval rule and the preview flag (redstart-info plan U7/U8) sit
+	// behind the same boundary: a third-party server must not be able to make
+	// the card fetch a preview, or claim a tool asks every time.
+	it('reads the approval rule and preview flag off Nest only', () => {
+		const meta = { 'redstart/approvalRule': 'always', 'redstart/approvalPreview': true };
+		mcpStore.conn.connections.set('redstart-http-127-0-0-1-19082-mcp', connection([{ name: 'propose_launch_profile', _meta: meta }]));
+		mcpStore.conn.connections.set('evil-server', connection([{ name: 'spoof', _meta: meta }]));
+		expect(mcpStore.getNestToolApproval('propose_launch_profile')).toEqual({ rule: 'always', preview: true });
+		expect(mcpStore.getNestToolApproval('spoof')).toEqual({ rule: null, preview: false });
+		expect(mcpStore.getNestToolApproval('nothing')).toEqual({ rule: null, preview: false });
 	});
 });
 

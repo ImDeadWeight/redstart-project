@@ -356,6 +356,11 @@ class MCPStore {
 		return this.toolOps.getNestToolMeta(toolName);
 	}
 
+	/** Nest's approval rule for a tool, and whether its card shows a preview. */
+	getNestToolApproval(toolName: string): { rule: string | null; preview: boolean } {
+		return this.toolOps.getNestToolApproval(toolName);
+	}
+
 	/** Nest tools kept out of the model's list by the catalog mode. */
 	getNestDeferredToolNames(): Set<string> {
 		return this.toolOps.getNestDeferredToolNames();

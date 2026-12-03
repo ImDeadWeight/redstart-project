@@ -15,7 +15,11 @@
 import { NEST_MCP_SERVER_ID_PREFIX } from '$lib/constants';
 import { MCPService } from '$lib/services/mcp.service';
 import { apiPost } from '$lib/utils/api-fetch';
-import { APPROVAL_ID_META_KEY } from '$lib/agent-core';
+import {
+	APPROVAL_ID_META_KEY,
+	APPROVAL_PREVIEW_META_KEY,
+	APPROVAL_RULE_META_KEY
+} from '$lib/agent-core';
 import { JsonSchemaType, ToolCallType } from '$lib/enums';
 import type { MCPToolCall, OpenAIToolDefinition, ToolExecutionResult } from '$lib/types';
 import { normalizeSchemaProperties, parseToolArguments } from './mcp-schema';
@@ -79,6 +83,29 @@ export class MCPToolOps {
 			if (connection.tools.some((t) => t.name === toolName)) return true;
 		}
 		return false;
+	}
+
+	/**
+	 * Nest's approval rule for a tool ('none' | 'prompt' | 'always') and
+	 * whether its card should show a preview of what the call will do
+	 * (POST /approvals/preview). Behind the same server check as
+	 * redstartMeta: a third-party server cannot ask for a preview, nor mark
+	 * its tools as asking every time.
+	 */
+	getNestToolApproval(toolName: string): { rule: string | null; preview: boolean } {
+		for (const [serverId, connection] of this.conn.connections) {
+			if (!serverId.startsWith(NEST_MCP_SERVER_ID_PREFIX)) continue;
+			for (const tool of connection.tools) {
+				if (tool.name !== toolName) continue;
+				const meta = (tool as { _meta?: Record<string, unknown> })._meta ?? {};
+				const rule = meta[APPROVAL_RULE_META_KEY];
+				return {
+					rule: typeof rule === 'string' ? rule : null,
+					preview: meta[APPROVAL_PREVIEW_META_KEY] === true
+				};
+			}
+		}
+		return { rule: null, preview: false };
 	}
 
 	/** Public accessor for a tool's provenance, by name. See redstartMeta. */
