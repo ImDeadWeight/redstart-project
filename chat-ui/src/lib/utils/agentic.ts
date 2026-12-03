@@ -40,7 +40,13 @@ export type ToolResultLine = {
 	memory?: { id: string; text: string; fromWeb: boolean; projectId?: string };
 	/** An artifacts tool's `[artifact: <id> r<n>|draft]` line: drawn as a card (artifacts plan §10). */
 	artifact?: { id: string; revision: number | 'draft' };
+	/** A notebook write's `[notebook: <project> <page> <undo>]` line: drawn as a chip with Undo (agent-memory N6). */
+	notebook?: { projectId: string; page: string; undo: string };
 };
+
+/** The notebook tools' result line (shared/agent-core/notebook-lines.mjs). */
+export const NOTEBOOK_LINE_REGEX =
+	/^\[notebook: ([A-Za-z0-9-]{1,64}) ([a-z0-9][a-z0-9-]{0,47}) (new|\d{13}(?:-\d+)?-(?:user|assistant)(?:-web)?)\]$/;
 
 /** The artifacts tools' result line (shared/agent-core/artifact-lines.mjs). */
 export const ARTIFACT_LINE_REGEX =
@@ -213,6 +219,8 @@ export function parseToolResultWithImages(
 		if (resource) return { text: line, resource, filePath: resource.path };
 		const art = line.match(ARTIFACT_LINE_REGEX);
 		if (art) return { text: line, artifact: { id: art[1], revision: art[2] === 'draft' ? 'draft' : Number(art[2].slice(1)) } };
+		const note = line.match(NOTEBOOK_LINE_REGEX);
+		if (note) return { text: line, notebook: { projectId: note[1], page: note[2], undo: note[3] } };
 		const mem = line.match(MEMORY_LINE_REGEX);
 		if (mem) {
 			return {

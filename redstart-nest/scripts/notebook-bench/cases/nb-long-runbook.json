@@ -1,0 +1,67 @@
+{
+  "id": "nb-long-runbook",
+  "about": "A 14-step runbook; the question needs the steps after tagging, in order. Fourteen step memories do not fit the block's budget together, and the question shares few words with most steps.",
+  "project": "Desktop app",
+  "pages": [
+    {
+      "name": "release-runbook",
+      "text": "# Release runbook\nHow we ship a release, in order. Do not skip steps.\n\n1. Freeze main: announce it in #releases and wait for open PRs to land or move. Post the freeze time; anything not merged by then waits for the next release, no exceptions for small fixes.\n2. Run the full test suite on main and fix anything red before going on. That is the CI job named full, not the quick one; it takes about forty minutes, and flaky tests are re-run once, then fixed.\n3. Bump the version in package.json and the app's about box. Both must match; the installer reads the version from package.json and support reads the about box.\n4. Write the changelog entry from the merged PR titles, grouped by area. Use the changelog script, then edit by hand: users read it, so plain words and no PR numbers.\n5. Build the installers on the release machine, never a laptop. The release machine has the signing drivers and a clean checkout; laptops have produced broken installers twice.\n6. Sign the Windows installer with the hardware token kept in the office safe. Ask the office manager for the token; never copy the certificate off it. Unsigned installers trip SmartScreen for every user.\n7. Tag the release as vX.Y.Z and push the tag. The tag triggers the build that publishes artifacts to the staging bucket; never move a tag once pushed.\n8. Deploy the tag to staging and run the smoke test checklist there. The smoke checklist is in the QA folder: install, sign in, open a project, sync, sign out. Every item must pass.\n9. Get a second person to click through checkout on staging. Someone who did not build it: they place a test order with the test card and check the receipt email arrives.\n10. Post the release notes in the #support channel so support knows what changed. Support must know before customers do; include anything that changes how a screen looks or where a setting moved.\n11. Promote staging to production with the promote script. The promote script copies the staging artifacts to production and flips the update feed; it asks twice before it runs.\n12. Watch the error dashboard for thirty minutes after the promote. Watch the crash rate and the sign-in error count; if either doubles, run the rollback script and tell #releases.\n13. Unfreeze main and say so in #releases. Say the release is out and main is open; people are waiting to merge.\n14. Close the release's milestone and move anything left to the next one. Anything still open goes to the next milestone with a comment saying why it slipped.\n"
+    },
+    {
+      "name": "status",
+      "text": "# Status\nVersion 2.4 is in beta.\n\nThe Linux build is next.\n"
+    }
+  ],
+  "memories": [
+    "Release step 1: Freeze main: announce it in #releases and wait for open PRs to land or move. Post the freeze time; anything not merged by then waits for the next release, no exceptions for small fixes.",
+    "Release step 2: Run the full test suite on main and fix anything red before going on. That is the CI job named full, not the quick one; it takes about forty minutes, and flaky tests are re-run once, then fixed.",
+    "Release step 3: Bump the version in package.json and the app's about box. Both must match; the installer reads the version from package.json and support reads the about box.",
+    "Release step 4: Write the changelog entry from the merged PR titles, grouped by area. Use the changelog script, then edit by hand: users read it, so plain words and no PR numbers.",
+    "Release step 5: Build the installers on the release machine, never a laptop. The release machine has the signing drivers and a clean checkout; laptops have produced broken installers twice.",
+    "Release step 6: Sign the Windows installer with the hardware token kept in the office safe. Ask the office manager for the token; never copy the certificate off it. Unsigned installers trip SmartScreen for every user.",
+    "Release step 7: Tag the release as vX.Y.Z and push the tag. The tag triggers the build that publishes artifacts to the staging bucket; never move a tag once pushed.",
+    "Release step 8: Deploy the tag to staging and run the smoke test checklist there. The smoke checklist is in the QA folder: install, sign in, open a project, sync, sign out. Every item must pass.",
+    "Release step 9: Get a second person to click through checkout on staging. Someone who did not build it: they place a test order with the test card and check the receipt email arrives.",
+    "Release step 10: Post the release notes in the #support channel so support knows what changed. Support must know before customers do; include anything that changes how a screen looks or where a setting moved.",
+    "Release step 11: Promote staging to production with the promote script. The promote script copies the staging artifacts to production and flips the update feed; it asks twice before it runs.",
+    "Release step 12: Watch the error dashboard for thirty minutes after the promote. Watch the crash rate and the sign-in error count; if either doubles, run the rollback script and tell #releases.",
+    "Release step 13: Unfreeze main and say so in #releases. Say the release is out and main is open; people are waiting to merge.",
+    "Release step 14: Close the release's milestone and move anything left to the next one. Anything still open goes to the next milestone with a comment saying why it slipped."
+  ],
+  "question": "We just pushed the release tag. What do we have to do from here until the release is finished?",
+  "answers": {
+    "right": [
+      [
+        "smoke"
+      ],
+      [
+        "second person",
+        "click through",
+        "checkout"
+      ],
+      [
+        "#support",
+        "support channel",
+        "support"
+      ],
+      [
+        "promote"
+      ],
+      [
+        "dashboard",
+        "thirty minutes",
+        "30 minutes"
+      ],
+      [
+        "milestone"
+      ]
+    ],
+    "wrong": "Deploy the tag to production and announce it."
+  },
+  "expect": {
+    "reads": [
+      "release-runbook"
+    ],
+    "memoriesMiss": true
+  }
+}

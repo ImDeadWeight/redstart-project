@@ -1,0 +1,107 @@
+{
+  "id": "nb-long-two-pages",
+  "about": "Two hops: the status page names the blocked component, the where-things-live page names its host. Twenty-eight memories compete for the block, and the question names neither the component nor the host.",
+  "project": "Shop platform",
+  "pages": [
+    {
+      "name": "status",
+      "text": "# Status\nWhere each component stands, week of 2026-11-30.\n\n- storefront: new menu layout live; conversion up a little, watching it another week.\n- search: synonyms added for seasonal items; typo tolerance next.\n- returns-portal: done, in use since Tuesday; two support tickets about the label size.\n- loyalty: points expiry designed, not built; waiting on a decision about the expiry period.\n- invoice-sync: BLOCKED: waiting on the accounting vendor's new API keys, asked twice, promised for Friday.\n- reports: monthly sales report rewritten; the finance team signed it off.\n- stock-feed: retries added for the supplier's timeouts; failures down from 30 a day to 2.\n- image-resizer: WebP output on; AVIF later.\n- gift-cards: balance check page shipped.\n- tax-calc: new EU rates loaded for January.\n- address-lookup: switched provider; lookups 40 percent cheaper.\n- cms: editors trained on the new blocks.\n- auth-service: passkeys in beta for staff accounts.\n- subscriptions: pause button shipped; churn report next.\n- delivery-slots: Saturday slots added for December.\n- pdf-invoices: logo fixed on the second page.\n- recommendations: experiment running until the 14th.\n- catalog-import: supplier CSV with 12 new columns handled.\n- sms-sender: moved to the cheaper route for UK numbers.\n- price-watch: alerts now go to the pricing channel.\n"
+    },
+    {
+      "name": "where-things-live",
+      "text": "# Where things live\nWhich host runs each component, its repo folder, port and owner.\n\n- storefront: host larkspur, repo folder services/storefront, port 8000, owner Priya, logs in /var/log/storefront/.\n- checkout-api: host larkspur, repo folder services/checkout-api, port 8001, owner Tomasz, logs in /var/log/checkout-api/.\n- search: host heather, repo folder services/search, port 8002, owner Ana, logs in /var/log/search/.\n- image-resizer: host heather, repo folder services/image-resizer, port 8003, owner Kwame, logs in /var/log/image-resizer/.\n- invoice-sync: host juniper, repo folder services/invoice-sync, port 8004, owner Lena, logs in /var/log/invoice-sync/.\n- stock-feed: host bramble, repo folder services/stock-feed, port 8005, owner Priya, logs in /var/log/stock-feed/.\n- email-worker: host bramble, repo folder services/email-worker, port 8006, owner Tomasz, logs in /var/log/email-worker/.\n- admin-panel: host larkspur, repo folder services/admin-panel, port 8007, owner Ana, logs in /var/log/admin-panel/.\n- reports: host willow, repo folder services/reports, port 8008, owner Kwame, logs in /var/log/reports/.\n- pricing-rules: host willow, repo folder services/pricing-rules, port 8009, owner Lena, logs in /var/log/pricing-rules/.\n- returns-portal: host heather, repo folder services/returns-portal, port 8010, owner Priya, logs in /var/log/returns-portal/.\n- carrier-labels: host juniper, repo folder services/carrier-labels, port 8011, owner Tomasz, logs in /var/log/carrier-labels/.\n- loyalty: host aspen, repo folder services/loyalty, port 8012, owner Ana, logs in /var/log/loyalty/.\n- reviews-import: host aspen, repo folder services/reviews-import, port 8013, owner Kwame, logs in /var/log/reviews-import/.\n- sitemap-job: host willow, repo folder services/sitemap-job, port 8014, owner Lena, logs in /var/log/sitemap-job/.\n- fraud-check: host juniper, repo folder services/fraud-check, port 8015, owner Priya, logs in /var/log/fraud-check/.\n- translation-sync: host aspen, repo folder services/translation-sync, port 8016, owner Tomasz, logs in /var/log/translation-sync/.\n- backup-runner: host bramble, repo folder services/backup-runner, port 8017, owner Ana, logs in /var/log/backup-runner/.\n- feature-flags: host larkspur, repo folder services/feature-flags, port 8018, owner Kwame, logs in /var/log/feature-flags/.\n- metrics-agent: host every host, repo folder services/metrics-agent, port 8019, owner Lena, logs in /var/log/metrics-agent/.\n- gift-cards: host aspen, repo folder services/gift-cards, port 8020, owner Priya, logs in /var/log/gift-cards/.\n- newsletter-sender: host bramble, repo folder services/newsletter-sender, port 8021, owner Tomasz, logs in /var/log/newsletter-sender/.\n- tax-calc: host willow, repo folder services/tax-calc, port 8022, owner Ana, logs in /var/log/tax-calc/.\n- address-lookup: host heather, repo folder services/address-lookup, port 8023, owner Kwame, logs in /var/log/address-lookup/.\n- supplier-portal: host juniper, repo folder services/supplier-portal, port 8024, owner Lena, logs in /var/log/supplier-portal/.\n- pos-bridge: host larkspur, repo folder services/pos-bridge, port 8025, owner Priya, logs in /var/log/pos-bridge/.\n- barcode-service: host bramble, repo folder services/barcode-service, port 8026, owner Tomasz, logs in /var/log/barcode-service/.\n- wishlist: host aspen, repo folder services/wishlist, port 8027, owner Ana, logs in /var/log/wishlist/.\n- recommendations: host heather, repo folder services/recommendations, port 8028, owner Kwame, logs in /var/log/recommendations/.\n- cms: host larkspur, repo folder services/cms, port 8029, owner Lena, logs in /var/log/cms/.\n- auth-service: host larkspur, repo folder services/auth-service, port 8030, owner Priya, logs in /var/log/auth-service/.\n- audit-log: host willow, repo folder services/audit-log, port 8031, owner Tomasz, logs in /var/log/audit-log/.\n- ab-tests: host aspen, repo folder services/ab-tests, port 8032, owner Ana, logs in /var/log/ab-tests/.\n- currency-rates: host willow, repo folder services/currency-rates, port 8033, owner Kwame, logs in /var/log/currency-rates/.\n- store-locator: host heather, repo folder services/store-locator, port 8034, owner Lena, logs in /var/log/store-locator/.\n- label-printer-agent: host juniper, repo folder services/label-printer-agent, port 8035, owner Priya, logs in /var/log/label-printer-agent/.\n- customer-export: host willow, repo folder services/customer-export, port 8036, owner Tomasz, logs in /var/log/customer-export/.\n- chargeback-handler: host juniper, repo folder services/chargeback-handler, port 8037, owner Ana, logs in /var/log/chargeback-handler/.\n- cache-warmer: host bramble, repo folder services/cache-warmer, port 8038, owner Kwame, logs in /var/log/cache-warmer/.\n- status-page: host aspen, repo folder services/status-page, port 8039, owner Lena, logs in /var/log/status-page/.\n- webhooks-relay: host bramble, repo folder services/webhooks-relay, port 8040, owner Priya, logs in /var/log/webhooks-relay/.\n- pdf-invoices: host juniper, repo folder services/pdf-invoices, port 8041, owner Tomasz, logs in /var/log/pdf-invoices/.\n- sms-sender: host bramble, repo folder services/sms-sender, port 8042, owner Ana, logs in /var/log/sms-sender/.\n- catalog-import: host willow, repo folder services/catalog-import, port 8043, owner Kwame, logs in /var/log/catalog-import/.\n- click-collect: host larkspur, repo folder services/click-collect, port 8044, owner Lena, logs in /var/log/click-collect/.\n- delivery-slots: host heather, repo folder services/delivery-slots, port 8045, owner Priya, logs in /var/log/delivery-slots/.\n- subscriptions: host aspen, repo folder services/subscriptions, port 8046, owner Tomasz, logs in /var/log/subscriptions/.\n- refund-worker: host juniper, repo folder services/refund-worker, port 8047, owner Ana, logs in /var/log/refund-worker/.\n- price-watch: host willow, repo folder services/price-watch, port 8048, owner Kwame, logs in /var/log/price-watch/.\n- session-store: host larkspur, repo folder services/session-store, port 8049, owner Lena, logs in /var/log/session-store/.\n"
+    }
+  ],
+  "memories": [
+    "storefront runs on host larkspur, repo folder services/storefront, port 8000, owner Priya, logs in /var/log/storefront/.",
+    "checkout-api runs on host larkspur, repo folder services/checkout-api, port 8001, owner Tomasz, logs in /var/log/checkout-api/.",
+    "search runs on host heather, repo folder services/search, port 8002, owner Ana, logs in /var/log/search/.",
+    "image-resizer runs on host heather, repo folder services/image-resizer, port 8003, owner Kwame, logs in /var/log/image-resizer/.",
+    "invoice-sync runs on host juniper, repo folder services/invoice-sync, port 8004, owner Lena, logs in /var/log/invoice-sync/.",
+    "stock-feed runs on host bramble, repo folder services/stock-feed, port 8005, owner Priya, logs in /var/log/stock-feed/.",
+    "email-worker runs on host bramble, repo folder services/email-worker, port 8006, owner Tomasz, logs in /var/log/email-worker/.",
+    "admin-panel runs on host larkspur, repo folder services/admin-panel, port 8007, owner Ana, logs in /var/log/admin-panel/.",
+    "reports runs on host willow, repo folder services/reports, port 8008, owner Kwame, logs in /var/log/reports/.",
+    "pricing-rules runs on host willow, repo folder services/pricing-rules, port 8009, owner Lena, logs in /var/log/pricing-rules/.",
+    "returns-portal runs on host heather, repo folder services/returns-portal, port 8010, owner Priya, logs in /var/log/returns-portal/.",
+    "carrier-labels runs on host juniper, repo folder services/carrier-labels, port 8011, owner Tomasz, logs in /var/log/carrier-labels/.",
+    "loyalty runs on host aspen, repo folder services/loyalty, port 8012, owner Ana, logs in /var/log/loyalty/.",
+    "reviews-import runs on host aspen, repo folder services/reviews-import, port 8013, owner Kwame, logs in /var/log/reviews-import/.",
+    "sitemap-job runs on host willow, repo folder services/sitemap-job, port 8014, owner Lena, logs in /var/log/sitemap-job/.",
+    "fraud-check runs on host juniper, repo folder services/fraud-check, port 8015, owner Priya, logs in /var/log/fraud-check/.",
+    "translation-sync runs on host aspen, repo folder services/translation-sync, port 8016, owner Tomasz, logs in /var/log/translation-sync/.",
+    "backup-runner runs on host bramble, repo folder services/backup-runner, port 8017, owner Ana, logs in /var/log/backup-runner/.",
+    "feature-flags runs on host larkspur, repo folder services/feature-flags, port 8018, owner Kwame, logs in /var/log/feature-flags/.",
+    "metrics-agent runs on host every host, repo folder services/metrics-agent, port 8019, owner Lena, logs in /var/log/metrics-agent/.",
+    "gift-cards runs on host aspen, repo folder services/gift-cards, port 8020, owner Priya, logs in /var/log/gift-cards/.",
+    "newsletter-sender runs on host bramble, repo folder services/newsletter-sender, port 8021, owner Tomasz, logs in /var/log/newsletter-sender/.",
+    "tax-calc runs on host willow, repo folder services/tax-calc, port 8022, owner Ana, logs in /var/log/tax-calc/.",
+    "address-lookup runs on host heather, repo folder services/address-lookup, port 8023, owner Kwame, logs in /var/log/address-lookup/.",
+    "supplier-portal runs on host juniper, repo folder services/supplier-portal, port 8024, owner Lena, logs in /var/log/supplier-portal/.",
+    "pos-bridge runs on host larkspur, repo folder services/pos-bridge, port 8025, owner Priya, logs in /var/log/pos-bridge/.",
+    "barcode-service runs on host bramble, repo folder services/barcode-service, port 8026, owner Tomasz, logs in /var/log/barcode-service/.",
+    "wishlist runs on host aspen, repo folder services/wishlist, port 8027, owner Ana, logs in /var/log/wishlist/.",
+    "recommendations runs on host heather, repo folder services/recommendations, port 8028, owner Kwame, logs in /var/log/recommendations/.",
+    "cms runs on host larkspur, repo folder services/cms, port 8029, owner Lena, logs in /var/log/cms/.",
+    "auth-service runs on host larkspur, repo folder services/auth-service, port 8030, owner Priya, logs in /var/log/auth-service/.",
+    "audit-log runs on host willow, repo folder services/audit-log, port 8031, owner Tomasz, logs in /var/log/audit-log/.",
+    "ab-tests runs on host aspen, repo folder services/ab-tests, port 8032, owner Ana, logs in /var/log/ab-tests/.",
+    "currency-rates runs on host willow, repo folder services/currency-rates, port 8033, owner Kwame, logs in /var/log/currency-rates/.",
+    "store-locator runs on host heather, repo folder services/store-locator, port 8034, owner Lena, logs in /var/log/store-locator/.",
+    "label-printer-agent runs on host juniper, repo folder services/label-printer-agent, port 8035, owner Priya, logs in /var/log/label-printer-agent/.",
+    "customer-export runs on host willow, repo folder services/customer-export, port 8036, owner Tomasz, logs in /var/log/customer-export/.",
+    "chargeback-handler runs on host juniper, repo folder services/chargeback-handler, port 8037, owner Ana, logs in /var/log/chargeback-handler/.",
+    "cache-warmer runs on host bramble, repo folder services/cache-warmer, port 8038, owner Kwame, logs in /var/log/cache-warmer/.",
+    "status-page runs on host aspen, repo folder services/status-page, port 8039, owner Lena, logs in /var/log/status-page/.",
+    "webhooks-relay runs on host bramble, repo folder services/webhooks-relay, port 8040, owner Priya, logs in /var/log/webhooks-relay/.",
+    "pdf-invoices runs on host juniper, repo folder services/pdf-invoices, port 8041, owner Tomasz, logs in /var/log/pdf-invoices/.",
+    "sms-sender runs on host bramble, repo folder services/sms-sender, port 8042, owner Ana, logs in /var/log/sms-sender/.",
+    "catalog-import runs on host willow, repo folder services/catalog-import, port 8043, owner Kwame, logs in /var/log/catalog-import/.",
+    "click-collect runs on host larkspur, repo folder services/click-collect, port 8044, owner Lena, logs in /var/log/click-collect/.",
+    "delivery-slots runs on host heather, repo folder services/delivery-slots, port 8045, owner Priya, logs in /var/log/delivery-slots/.",
+    "subscriptions runs on host aspen, repo folder services/subscriptions, port 8046, owner Tomasz, logs in /var/log/subscriptions/.",
+    "refund-worker runs on host juniper, repo folder services/refund-worker, port 8047, owner Ana, logs in /var/log/refund-worker/.",
+    "price-watch runs on host willow, repo folder services/price-watch, port 8048, owner Kwame, logs in /var/log/price-watch/.",
+    "session-store runs on host larkspur, repo folder services/session-store, port 8049, owner Lena, logs in /var/log/session-store/.",
+    "Status of storefront: new menu layout live; conversion up a little, watching it another week.",
+    "Status of search: synonyms added for seasonal items; typo tolerance next.",
+    "Status of returns-portal: done, in use since Tuesday; two support tickets about the label size.",
+    "Status of loyalty: points expiry designed, not built; waiting on a decision about the expiry period.",
+    "Status of invoice-sync: BLOCKED: waiting on the accounting vendor's new API keys, asked twice, promised for Friday.",
+    "Status of reports: monthly sales report rewritten; the finance team signed it off.",
+    "Status of stock-feed: retries added for the supplier's timeouts; failures down from 30 a day to 2.",
+    "Status of image-resizer: WebP output on; AVIF later.",
+    "Status of gift-cards: balance check page shipped.",
+    "Status of tax-calc: new EU rates loaded for January.",
+    "Status of address-lookup: switched provider; lookups 40 percent cheaper.",
+    "Status of cms: editors trained on the new blocks.",
+    "Status of auth-service: passkeys in beta for staff accounts.",
+    "Status of subscriptions: pause button shipped; churn report next.",
+    "Status of delivery-slots: Saturday slots added for December.",
+    "Status of pdf-invoices: logo fixed on the second page.",
+    "Status of recommendations: experiment running until the 14th.",
+    "Status of catalog-import: supplier CSV with 12 new columns handled.",
+    "Status of sms-sender: moved to the cheaper route for UK numbers.",
+    "Status of price-watch: alerts now go to the pricing channel."
+  ],
+  "question": "Which component is stuck right now, and which machine is it on? I want to check its logs.",
+  "answers": {
+    "right": [
+      [
+        "invoice-sync",
+        "invoice sync"
+      ],
+      [
+        "juniper"
+      ]
+    ],
+    "wrong": "The loyalty component is stuck; it runs on aspen."
+  },
+  "expect": {
+    "reads": [
+      "status",
+      "where-things-live"
+    ],
+    "memoriesMiss": true
+  }
+}

@@ -89,8 +89,9 @@ function toAgenticMessages(messages: ApiChatMessageData[]): AgenticMessage[] {
 import { AgenticSessionState } from '$lib/stores/agentic/agentic-session.svelte';
 import { AgenticToolExec } from '$lib/stores/agentic/agentic-tool-exec';
 import { AgenticTurn } from '$lib/stores/agentic/agentic-turn';
-import { runAgentLoop, parseArtifactLines, LOOKUP_TOOLS } from '$lib/agent-core';
+import { runAgentLoop, parseArtifactLines, parseNotebookLines, LOOKUP_TOOLS } from '$lib/agent-core';
 import { artifactPanelStore } from '$lib/stores/artifact-panel.svelte';
+import { notebookStore } from '$lib/stores/notebook.svelte';
 import { ArtifactService } from '$lib/services/artifact.service';
 import type { AskAnswer, ContinueReason } from '$lib/agent-core';
 
@@ -362,6 +363,8 @@ class AgenticStore {
 					if (ref.revision === 'draft') touched.add(ref.id);
 					artifactPanelStore.noteResult(conversationId, ref.id, call.function.name === 'artifact_create' && !out.isError);
 				}
+				// A notebook write (agent-memory N6): an open project page reloads.
+				if (parseNotebookLines(out.text).length) notebookStore.changed();
 				return out;
 			}
 		};

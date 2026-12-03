@@ -43,6 +43,7 @@ import { listAccounts as listAccountRecords } from '../accounts-storage.mjs'
 import { listGroups } from '../groups-storage.mjs'
 import { deleteProjectMemories } from '../memory-storage.mjs'
 import { dropSuggestions } from '../memory-review-store.mjs'
+import { dropNotebookRecords } from '../notebook-storage.mjs'
 import { detachProject } from '../conversations-storage.mjs'
 import { detachProjectArtifacts } from '../artifacts-storage.mjs'
 import { detachProjectAssignments } from '../assignments-storage.mjs'
@@ -235,6 +236,9 @@ export async function handleProjectRoute(req, res, urlPath, account) {
       removeProjectFromPrograms(id)
       const memoriesDeleted = deleteProjectMemories(account, id)
       dropSuggestions(account, (s) => s.projectId === id)
+      // The notebook's pages are files and stay with the folder; its history
+      // and provenance (under <config>) go with the project.
+      dropNotebookRecords(id)
       logEvent('project', 'deleted', { account: account?.username ?? undefined, chatsMovedOut, artifactsMovedOut, tasksMovedOut, memoriesDeleted })
       sendJson(res, 200, { deleted: true, chatsMovedOut, artifactsMovedOut, tasksMovedOut, memoriesDeleted })
       return true

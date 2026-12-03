@@ -93,9 +93,11 @@ await test('seven tools, unprefixed, each classed; the writes need no card; chec
   assert(defs.HOST_RESOLVED_TOOL_NAMES.includes('artifact_check'), 'artifact_check not host-resolved')
 })
 
-await test('🔍 the no-card exception holds only artifacts write tools, and nothing else got looser', async () => {
+await test('🔍 the no-card exception holds only artifacts and notebook write tools, and nothing else got looser', async () => {
+  // The notebook joined 2026-12-02 (agent-memory N6): its writes keep the
+  // page's previous text where only the app restores it, like a revision.
   for (const n of defs.REVISIONED_WRITE_TOOLS) {
-    assert(defs.capabilityForTool(n) === 'artifacts' && defs.TOOL_CLASSES[n] === 'write', `${n} in the exception set`)
+    assert(['artifacts', 'notebook'].includes(defs.capabilityForTool(n)) && defs.TOOL_CLASSES[n] === 'write', `${n} in the exception set`)
   }
   for (const [n, want] of [['write_file', 'prompt'], ['memory_save', 'prompt'], ['delete_file', 'always'], ['memory_forget', 'always'], ['run_python', 'prompt'], ['create_document', 'prompt']]) {
     assert(defs.approvalRule(n) === want, `${n} became ${defs.approvalRule(n)}`)

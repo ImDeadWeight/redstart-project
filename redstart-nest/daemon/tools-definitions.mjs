@@ -164,6 +164,12 @@ export const BUILTIN_CAPABILITIES = [
     description: 'Lets the assistant make web pages, interactive prototypes, document mockups and SVGs that open beside the chat, keep every revision, and can be shared like a project. They run in a sandbox on their own origin and cannot load anything from outside. On by default',
   },
   {
+    id: 'notebook',
+    name: 'Project notebook',
+    kind: 'capability',
+    description: 'Lets the assistant keep pages of notes for a project (a decision log, a status page, a glossary) as Markdown files in each project folder. Every change is kept and can be undone; the pages are notes, never instructions. Needs Documents configured. On by default',
+  },
+  {
     id: 'assignments',
     name: 'Tasks',
     kind: 'capability',
@@ -215,6 +221,8 @@ export const BUILTIN_CAPABILITY_TOOL_NAMES = {
   // artifacts-tool.mjs. artifact_check is host-resolved as well (below): it is
   // listed here so a ban on 'artifacts' strips it with the rest.
   artifacts: ['artifact_create', 'artifact_list', 'artifact_read', 'artifact_write', 'artifact_edit', 'artifact_rename', 'artifact_check'],
+  // notebook-tool.mjs: the project notebook (agent-memory plan Phase 5).
+  notebook: ['notebook_read', 'notebook_write', 'notebook_edit'],
 }
 
 /**
@@ -488,6 +496,14 @@ export const TOOL_CLASSES = {
   artifact_read: 'read',
   // Host-resolved: the client loads the artifact in its own sandbox.
   artifact_check: 'read',
+  // The project notebook (notebook-tool.mjs). The writes change only pages in
+  // the chat's project, each one's previous text kept in history the model
+  // cannot reach and restorable from the chat's Undo or the project page
+  // (agent-memory N6). Hence no approval card, as artifacts
+  // (REVISIONED_WRITE_TOOLS); the model has no delete and no restore.
+  notebook_read: 'read',
+  notebook_write: 'write',
+  notebook_edit: 'write',
 }
 
 // Classify a tool by its function name. Unknown names default to 'read' — see
@@ -549,12 +565,15 @@ export const ENFORCED_TOOLS = new Set()
  * they make is a draft of a Nest-held artifact that becomes a numbered
  * revision, restorable from the UI, and none of them can share, delete or
  * reach outside the artifact. A card per edit would make an agent that
- * iterates on a page unusable for nothing gained. The ONE place a rule is
+ * iterates on a page unusable for nothing gained. The notebook's writes
+ * joined them (agent-memory N6, 2026-12-02) on the same terms: each keeps
+ * the page's previous text where only the app can restore it, and they
+ * reach nothing but the chat's own project's pages. The ONE place a rule is
  * looser than its class gives; test-artifacts-tool.mjs pins that it holds
- * only artifacts' write tools.
+ * only those two capabilities' write tools.
  * @type {ReadonlySet<string>}
  */
-export const REVISIONED_WRITE_TOOLS = Object.freeze(new Set(['artifact_create', 'artifact_write', 'artifact_edit', 'artifact_rename']))
+export const REVISIONED_WRITE_TOOLS = Object.freeze(new Set(['artifact_create', 'artifact_write', 'artifact_edit', 'artifact_rename', 'notebook_write', 'notebook_edit']))
 
 /** @param {string} cls */
 function ruleForClass(cls) {

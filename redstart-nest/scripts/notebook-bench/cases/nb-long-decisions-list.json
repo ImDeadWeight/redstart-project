@@ -1,0 +1,90 @@
+{
+  "id": "nb-long-decisions-list",
+  "about": "An aggregate question over a 24-entry decision log: the answer needs four entries spread through it. The memory block holds a few memories within its budget and the question is the chat's first message, so no recall note; the notebook has the whole log one read away.",
+  "project": "Bakery website",
+  "pages": [
+    {
+      "name": "decisions",
+      "text": "# Decisions\nWhat we settled, newest first, with the date.\n\n- 2026-11-28: Photos are served as WebP at two sizes; the hero image is preloaded. Why: The hero image was 2 MB; this halves the home page on phones.\n- 2026-11-25: Accessibility: every image needs alt text before merge. Why: An audit found forty images without it; the check runs in CI now.\n- 2026-11-21: The order API moved to Fly.io, in the Amsterdam region, near the shop. Why: Latency from the old US region made the order form slow on shop Wi-Fi.\n- 2026-11-19: Gift messages are limited to 120 characters. Why: That is what fits the card the shop prints.\n- 2026-11-16: Recipes are not published; the blog shows the bakers instead. Why: The owner does not want the recipes copied; the bakers are the story.\n- 2026-11-12: Chose Hugo over Astro as the site generator, for build speed. Why: The menu archive has 400 pages: one builds in under a second, the other took 40.\n- 2026-11-09: The cake gallery shows twelve cakes at most. Why: Larger galleries were slow and people only looked at the first row.\n- 2026-11-07: Opening hours live in one data file that every page reads. Why: Hours changed four times last winter and two pages were always out of date.\n- 2026-11-05: Refunds are made in the shop or by Stripe, never by bank transfer. Why: Bank transfers were a fraud risk the accountant flagged.\n- 2026-11-03: Payments for pre-orders go through Stripe Checkout. Why: It handles VAT receipts and Apple Pay, and the accountant already uses its reports.\n- 2026-11-01: The order form asks for a phone number, not an account. Why: Customers would not create accounts in the trial.\n- 2026-10-30: The owner approves every new photo before it goes up. Why: A photo of a burnt batch went up once; the owner wants a say on what represents the shop.\n- 2026-10-27: Wedding cakes get an enquiry form, not a checkout. Why: Every wedding cake is different; a form lets the baker quote properly.\n- 2026-10-25: Every page has the shop's address and a map link in the footer. Why: Tourists find the site from search and need directions.\n- 2026-10-23: Reviews are not shown on the site; we link to the map listing. Why: Fake reviews were a worry, and the map listing already has two hundred real ones.\n- 2026-10-21: Seasonal specials are announced in the newsletter before the site. Why: Subscribers asked for first pick.\n- 2026-10-19: Every pull request gets its own preview deploy, linked in the PR. Why: Reviewers click a link instead of pulling the branch; it catches layout breaks early.\n- 2026-10-16: Analytics are Plausible, self-reported page views only. Why: No cookies and no personal data, and the owner only wants page counts.\n- 2026-10-13: No cookie banner: the site sets no tracking cookies at all. Why: We do not track anyone, so there is nothing to consent to; checked with the accountant.\n- 2026-10-12: Pre-orders need at least 48 hours' notice. Why: Doughs need an overnight prove and a free oven slot.\n- 2026-10-09: Order pickup slots are 30 minutes long, starting at 7:00. Why: The ovens are free from 7:00; shorter slots made the queue worse in the trial week.\n- 2026-10-08: Sold-out items stay listed and say sold out. Why: Hiding them made people think the item was discontinued.\n- 2026-10-06: Seasonal pages are kept after the season, marked as past. Why: People search for last year's Christmas range; a past page keeps those visits.\n- 2026-10-02: DNS moved from the registrar to Cloudflare, for faster changes. Why: The registrar's panel took a day to apply changes; this one applies in minutes.\n- 2026-10-01: Order confirmation emails come from the shop's own address. Why: Customers replied to no-reply addresses and the replies were lost.\n- 2026-09-29: Fonts: one serif for headings, the system font for body text. Why: Page weight: web fonts were a third of the home page; one serif keeps the brand look.\n- 2026-09-26: Instagram posts are linked, not embedded. Why: Embeds loaded a megabyte of scripts and set cookies.\n- 2026-09-24: Gift cards are sold in the shop only, not online, this year. Why: The card provider's online fees were too high for the volume; revisit next autumn.\n- 2026-09-22: Contact is a form and the phone number, no chat widget. Why: Nobody can answer a chat during the morning rush.\n- 2026-09-19: Allergen tags use the EU's fourteen allergens, as icons with text. Why: Two customers with allergies asked for it; icons alone failed the screen-reader check.\n- 2026-09-17: The site's tone is warm and plain, no exclamation marks. Why: The owner's rule for the shop's signs too.\n- 2026-09-15: The newsletter goes out on the first Monday of each month. Why: Open rates were best on Mondays in the old mailing tool's numbers, and the menu changes monthly.\n- 2026-09-12: Special-diet breads get their own page. Why: Gluten-free and vegan customers search for exactly that.\n- 2026-09-11: Prices are shown with tax included, as the shop counter does. Why: Customers complained at the counter that online prices looked lower than in the shop.\n- 2026-09-09: Prices end in .00 or .50 only. Why: The till rounds that way and odd pennies confused the counter staff.\n- 2026-09-08: Hosting is on Netlify's free tier until traffic passes 100 GB a month. Why: It costs nothing at our traffic, and moving later is a config change, not a rewrite.\n- 2026-09-05: Photos are shot in natural light only, no studio flash. Why: Agreed at the Tuesday call; the baker who takes the photos prefers it and it matches the shop.\n- 2026-09-03: The staff page shows first names and photos only with consent. Why: Two staff asked not to be shown.\n- 2026-09-02: The menu is the home page; the about page moves to the footer. Why: The owner wanted it after watching three customers look for the menu on the old site.\n- 2026-08-31: Card details are never stored by us. Why: Stripe holds them; we do not want the compliance burden.\n- 2026-08-28: Delivery is not offered; collection only. Why: No van and no driver; revisit if the second shop opens.\n- 2026-08-25: Phone orders are still taken; the site says so on every page. Why: Older regulars order by phone and must not feel pushed away.\n- 2026-08-21: Stock levels are not shown online. Why: They change by the hour and a wrong number causes wasted trips.\n- 2026-08-18: Christmas pre-orders open on 1 November and close on 18 December. Why: The ovens cannot take more after the 18th.\n- 2026-08-14: Bread is listed by day baked, not by type. Why: Customers ask what is fresh today far more than what rye there is.\n- 2026-08-11: The logo is the hand-drawn one from 1998, cleaned up as an SVG. Why: Regulars recognise it; a new logo was tested and people disliked it.\n- 2026-08-07: Brand colours are flour white, crust brown and one accent red. Why: Taken from the shop's awning and boxes so the site matches the street.\n- 2026-08-04: The site is in English only for now; a Welsh version is wanted next year. Why: Most orders come from English speakers and translation needs a budget.\n"
+    },
+    {
+      "name": "status",
+      "text": "# Status\nMenu pages done; the order form is next.\n\nBlocked: waiting on the owner's photos for the seasonal page.\n"
+    }
+  ],
+  "memories": [
+    "Decision 2026-08-04: The site is in English only for now; a Welsh version is wanted next year. Why: Most orders come from English speakers and translation needs a budget.",
+    "Decision 2026-08-07: Brand colours are flour white, crust brown and one accent red. Why: Taken from the shop's awning and boxes so the site matches the street.",
+    "Decision 2026-08-11: The logo is the hand-drawn one from 1998, cleaned up as an SVG. Why: Regulars recognise it; a new logo was tested and people disliked it.",
+    "Decision 2026-08-14: Bread is listed by day baked, not by type. Why: Customers ask what is fresh today far more than what rye there is.",
+    "Decision 2026-08-18: Christmas pre-orders open on 1 November and close on 18 December. Why: The ovens cannot take more after the 18th.",
+    "Decision 2026-08-21: Stock levels are not shown online. Why: They change by the hour and a wrong number causes wasted trips.",
+    "Decision 2026-08-25: Phone orders are still taken; the site says so on every page. Why: Older regulars order by phone and must not feel pushed away.",
+    "Decision 2026-08-28: Delivery is not offered; collection only. Why: No van and no driver; revisit if the second shop opens.",
+    "Decision 2026-08-31: Card details are never stored by us. Why: Stripe holds them; we do not want the compliance burden.",
+    "Decision 2026-09-02: The menu is the home page; the about page moves to the footer. Why: The owner wanted it after watching three customers look for the menu on the old site.",
+    "Decision 2026-09-03: The staff page shows first names and photos only with consent. Why: Two staff asked not to be shown.",
+    "Decision 2026-09-05: Photos are shot in natural light only, no studio flash. Why: Agreed at the Tuesday call; the baker who takes the photos prefers it and it matches the shop.",
+    "Decision 2026-09-08: Hosting is on Netlify's free tier until traffic passes 100 GB a month. Why: It costs nothing at our traffic, and moving later is a config change, not a rewrite.",
+    "Decision 2026-09-09: Prices end in .00 or .50 only. Why: The till rounds that way and odd pennies confused the counter staff.",
+    "Decision 2026-09-11: Prices are shown with tax included, as the shop counter does. Why: Customers complained at the counter that online prices looked lower than in the shop.",
+    "Decision 2026-09-12: Special-diet breads get their own page. Why: Gluten-free and vegan customers search for exactly that.",
+    "Decision 2026-09-15: The newsletter goes out on the first Monday of each month. Why: Open rates were best on Mondays in the old mailing tool's numbers, and the menu changes monthly.",
+    "Decision 2026-09-17: The site's tone is warm and plain, no exclamation marks. Why: The owner's rule for the shop's signs too.",
+    "Decision 2026-09-19: Allergen tags use the EU's fourteen allergens, as icons with text. Why: Two customers with allergies asked for it; icons alone failed the screen-reader check.",
+    "Decision 2026-09-22: Contact is a form and the phone number, no chat widget. Why: Nobody can answer a chat during the morning rush.",
+    "Decision 2026-09-24: Gift cards are sold in the shop only, not online, this year. Why: The card provider's online fees were too high for the volume; revisit next autumn.",
+    "Decision 2026-09-26: Instagram posts are linked, not embedded. Why: Embeds loaded a megabyte of scripts and set cookies.",
+    "Decision 2026-09-29: Fonts: one serif for headings, the system font for body text. Why: Page weight: web fonts were a third of the home page; one serif keeps the brand look.",
+    "Decision 2026-10-01: Order confirmation emails come from the shop's own address. Why: Customers replied to no-reply addresses and the replies were lost.",
+    "Decision 2026-10-02: DNS moved from the registrar to Cloudflare, for faster changes. Why: The registrar's panel took a day to apply changes; this one applies in minutes.",
+    "Decision 2026-10-06: Seasonal pages are kept after the season, marked as past. Why: People search for last year's Christmas range; a past page keeps those visits.",
+    "Decision 2026-10-08: Sold-out items stay listed and say sold out. Why: Hiding them made people think the item was discontinued.",
+    "Decision 2026-10-09: Order pickup slots are 30 minutes long, starting at 7:00. Why: The ovens are free from 7:00; shorter slots made the queue worse in the trial week.",
+    "Decision 2026-10-12: Pre-orders need at least 48 hours' notice. Why: Doughs need an overnight prove and a free oven slot.",
+    "Decision 2026-10-13: No cookie banner: the site sets no tracking cookies at all. Why: We do not track anyone, so there is nothing to consent to; checked with the accountant.",
+    "Decision 2026-10-16: Analytics are Plausible, self-reported page views only. Why: No cookies and no personal data, and the owner only wants page counts.",
+    "Decision 2026-10-19: Every pull request gets its own preview deploy, linked in the PR. Why: Reviewers click a link instead of pulling the branch; it catches layout breaks early.",
+    "Decision 2026-10-21: Seasonal specials are announced in the newsletter before the site. Why: Subscribers asked for first pick.",
+    "Decision 2026-10-23: Reviews are not shown on the site; we link to the map listing. Why: Fake reviews were a worry, and the map listing already has two hundred real ones.",
+    "Decision 2026-10-25: Every page has the shop's address and a map link in the footer. Why: Tourists find the site from search and need directions.",
+    "Decision 2026-10-27: Wedding cakes get an enquiry form, not a checkout. Why: Every wedding cake is different; a form lets the baker quote properly.",
+    "Decision 2026-10-30: The owner approves every new photo before it goes up. Why: A photo of a burnt batch went up once; the owner wants a say on what represents the shop.",
+    "Decision 2026-11-01: The order form asks for a phone number, not an account. Why: Customers would not create accounts in the trial.",
+    "Decision 2026-11-03: Payments for pre-orders go through Stripe Checkout. Why: It handles VAT receipts and Apple Pay, and the accountant already uses its reports.",
+    "Decision 2026-11-05: Refunds are made in the shop or by Stripe, never by bank transfer. Why: Bank transfers were a fraud risk the accountant flagged.",
+    "Decision 2026-11-07: Opening hours live in one data file that every page reads. Why: Hours changed four times last winter and two pages were always out of date.",
+    "Decision 2026-11-09: The cake gallery shows twelve cakes at most. Why: Larger galleries were slow and people only looked at the first row.",
+    "Decision 2026-11-12: Chose Hugo over Astro as the site generator, for build speed. Why: The menu archive has 400 pages: one builds in under a second, the other took 40.",
+    "Decision 2026-11-16: Recipes are not published; the blog shows the bakers instead. Why: The owner does not want the recipes copied; the bakers are the story.",
+    "Decision 2026-11-19: Gift messages are limited to 120 characters. Why: That is what fits the card the shop prints.",
+    "Decision 2026-11-21: The order API moved to Fly.io, in the Amsterdam region, near the shop. Why: Latency from the old US region made the order form slow on shop Wi-Fi.",
+    "Decision 2026-11-25: Accessibility: every image needs alt text before merge. Why: An audit found forty images without it; the check runs in CI now.",
+    "Decision 2026-11-28: Photos are served as WebP at two sizes; the hero image is preloaded. Why: The hero image was 2 MB; this halves the home page on phones."
+  ],
+  "question": "List every decision we have made about hosting, domains or deploying the site, with their dates.",
+  "answers": {
+    "right": [
+      [
+        "Netlify"
+      ],
+      [
+        "Cloudflare"
+      ],
+      [
+        "preview"
+      ],
+      [
+        "Fly.io",
+        "Fly"
+      ]
+    ],
+    "wrong": "We host on Netlify (2026-09-08) and deploy from the main branch."
+  },
+  "expect": {
+    "reads": [
+      "decisions"
+    ],
+    "memoriesMiss": true
+  }
+}

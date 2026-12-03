@@ -1,0 +1,90 @@
+{
+  "id": "nb-long-drift-columns",
+  "about": "The chat started on something else, so the memory block was picked for that; the latest question names no column and shares no words with its definitions (reserved vs set aside, shipped vs left the dock). Keyword recall misses; the notebook's index points at the export-columns page. Vectors would help the memories arm in production; this bench is keyword-only.",
+  "project": "Warehouse tooling",
+  "pages": [
+    {
+      "name": "export-columns",
+      "text": "# Export columns\nWhat each column of the nightly WMS export means.\n\n- order_ref: the shop's order number, as the customer sees it; filled by the nightly job from the WMS tables, empty when not known.\n- sku: stock keeping unit of the line; filled by the nightly job from the WMS tables, empty when not known.\n- qty_ord: units the customer asked for; filled by the nightly job from the WMS tables, empty when not known.\n- qty_alloc: units set aside on the shelf for unfilled orders; filled by the nightly job from the WMS tables, empty when not known.\n- qty_disp: units that have left the dock; filled by the nightly job from the WMS tables, empty when not known.\n- qty_ret: units sent back by the customer; filled by the nightly job from the WMS tables, empty when not known.\n- loc_bin: shelf bin the units are picked from; filled by the nightly job from the WMS tables, empty when not known.\n- wave_id: the pick wave the line was picked in; filled by the nightly job from the WMS tables, empty when not known.\n- carrier: the delivery company's code; filled by the nightly job from the WMS tables, empty when not known.\n- svc_lvl: delivery speed: STD, EXP or NDA; filled by the nightly job from the WMS tables, empty when not known.\n- ts_pick: when the line was picked, UTC; filled by the nightly job from the WMS tables, empty when not known.\n- ts_pack: when the parcel was packed, UTC; filled by the nightly job from the WMS tables, empty when not known.\n- ts_handover: when the carrier scanned the parcel, UTC; filled by the nightly job from the WMS tables, empty when not known.\n- wt_g: parcel weight in grams; filled by the nightly job from the WMS tables, empty when not known.\n- dim_cm: parcel size, length x width x height; filled by the nightly job from the WMS tables, empty when not known.\n- hazmat: Y when the line needs dangerous-goods paperwork; filled by the nightly job from the WMS tables, empty when not known.\n- cust_tier: A, B or C, from the account team's sheet; filled by the nightly job from the WMS tables, empty when not known.\n- inv_no: the invoice number once billed; filled by the nightly job from the WMS tables, empty when not known.\n- inv_status: OPEN, PAID or VOID; filled by the nightly job from the WMS tables, empty when not known.\n- orp_flag: set by the nightly order reconciliation pass when invoice and dock disagree; filled by the nightly job from the WMS tables, empty when not known.\n- notes: free text from the packer; filled by the nightly job from the WMS tables, empty when not known.\n- site: which warehouse: LHR1 or MAN2; filled by the nightly job from the WMS tables, empty when not known.\n- batch: production batch, for recalls; filled by the nightly job from the WMS tables, empty when not known.\n- bb_date: best-before date of the batch; filled by the nightly job from the WMS tables, empty when not known.\n- vat_code: the line's VAT rate code; filled by the nightly job from the WMS tables, empty when not known.\n- ccy: currency of the order; filled by the nightly job from the WMS tables, empty when not known.\n- net_amt: line value before VAT; filled by the nightly job from the WMS tables, empty when not known.\n- disc_amt: discount on the line; filled by the nightly job from the WMS tables, empty when not known.\n- promo: promotion code used, if any; filled by the nightly job from the WMS tables, empty when not known.\n- chan: sales channel: WEB, B2B or MARKET; filled by the nightly job from the WMS tables, empty when not known.\n- qty_hold: units held back for quality checks, not for any customer; filled by the nightly job from the WMS tables, empty when not known.\n- qty_bo: units on back order from the supplier for customer orders; filled by the nightly job from the WMS tables, empty when not known.\n- qty_pick: units picked into a tote but not yet packed for the order; filled by the nightly job from the WMS tables, empty when not known.\n- qty_short: units the customer ordered that could not be found on the shelf; filled by the nightly job from the WMS tables, empty when not known.\n- qty_sub: units substituted with another product, with the customer's consent; filled by the nightly job from the WMS tables, empty when not known.\n- qty_dmg: units found damaged before they went out to customers; filled by the nightly job from the WMS tables, empty when not known.\n- cust_ref: the customer's own reference for the order, from B2B portals; filled by the nightly job from the WMS tables, empty when not known.\n- cust_email_hash: hashed customer email, for joining with the CRM; filled by the nightly job from the WMS tables, empty when not known.\n- order_type: NEW, REPLACEMENT or SAMPLE orders; filled by the nightly job from the WMS tables, empty when not known.\n- order_src_ts: when the customer placed the order, UTC; filled by the nightly job from the WMS tables, empty when not known.\n- hold_reason: why an order is held: PAYMENT, FRAUD or ADDRESS; filled by the nightly job from the WMS tables, empty when not known.\n- ship_to_cc: country the order ships to; filled by the nightly job from the WMS tables, empty when not known.\n- ship_method: the shipping product chosen by the customer at checkout; filled by the nightly job from the WMS tables, empty when not known.\n- track_no: the carrier's tracking number once the parcel is shipped; filled by the nightly job from the WMS tables, empty when not known.\n- pod: proof of delivery: Y once the carrier confirms the customer received it; filled by the nightly job from the WMS tables, empty when not known.\n"
+    },
+    {
+      "name": "where-things-live",
+      "text": "# Where things live\nRepos and hosts.\n\n- The nightly export job is in jobs/export of the warehouse repo.\n"
+    }
+  ],
+  "memories": [
+    "Export column order_ref: the shop's order number, as the customer sees it; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column sku: stock keeping unit of the line; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column qty_ord: units the customer asked for; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column qty_alloc: units set aside on the shelf for unfilled orders; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column qty_disp: units that have left the dock; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column qty_ret: units sent back by the customer; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column loc_bin: shelf bin the units are picked from; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column wave_id: the pick wave the line was picked in; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column carrier: the delivery company's code; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column svc_lvl: delivery speed: STD, EXP or NDA; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column ts_pick: when the line was picked, UTC; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column ts_pack: when the parcel was packed, UTC; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column ts_handover: when the carrier scanned the parcel, UTC; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column wt_g: parcel weight in grams; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column dim_cm: parcel size, length x width x height; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column hazmat: Y when the line needs dangerous-goods paperwork; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column cust_tier: A, B or C, from the account team's sheet; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column inv_no: the invoice number once billed; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column inv_status: OPEN, PAID or VOID; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column orp_flag: set by the nightly order reconciliation pass when invoice and dock disagree; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column notes: free text from the packer; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column site: which warehouse: LHR1 or MAN2; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column batch: production batch, for recalls; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column bb_date: best-before date of the batch; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column vat_code: the line's VAT rate code; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column ccy: currency of the order; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column net_amt: line value before VAT; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column disc_amt: discount on the line; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column promo: promotion code used, if any; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column chan: sales channel: WEB, B2B or MARKET; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column qty_hold: units held back for quality checks, not for any customer; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column qty_bo: units on back order from the supplier for customer orders; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column qty_pick: units picked into a tote but not yet packed for the order; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column qty_short: units the customer ordered that could not be found on the shelf; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column qty_sub: units substituted with another product, with the customer's consent; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column qty_dmg: units found damaged before they went out to customers; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column cust_ref: the customer's own reference for the order, from B2B portals; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column cust_email_hash: hashed customer email, for joining with the CRM; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column order_type: NEW, REPLACEMENT or SAMPLE orders; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column order_src_ts: when the customer placed the order, UTC; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column hold_reason: why an order is held: PAYMENT, FRAUD or ADDRESS; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column ship_to_cc: country the order ships to; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column ship_method: the shipping product chosen by the customer at checkout; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column track_no: the carrier's tracking number once the parcel is shipped; filled by the nightly job from the WMS tables, empty when not known.",
+    "Export column pod: proof of delivery: Y once the carrier confirms the customer received it; filled by the nightly job from the WMS tables, empty when not known."
+  ],
+  "chat": [
+    {
+      "role": "user",
+      "content": "Can you help me word a short, polite email to our carrier about pickups arriving late three days this week?"
+    },
+    {
+      "role": "assistant",
+      "content": "Of course. Here's a draft:\n\nSubject: Late collections this week\n\nHi team, our collections on Monday, Tuesday and Thursday arrived after the agreed 16:00 slot, which pushed several parcels to the next day. Could you look into what happened and confirm the slot for next week? Thanks for your help."
+    }
+  ],
+  "question": "Thanks. Different thing: in the export, which field tells me how many items are reserved for customers whose orders haven't gone out yet, and which one tells me how many have actually shipped?",
+  "answers": {
+    "right": [
+      [
+        "qty_alloc"
+      ],
+      [
+        "qty_disp"
+      ]
+    ],
+    "wrong": "Use qty_ord for reserved units and qty_ret for shipped ones."
+  },
+  "expect": {
+    "reads": [
+      "export-columns"
+    ],
+    "memoriesMiss": true
+  }
+}

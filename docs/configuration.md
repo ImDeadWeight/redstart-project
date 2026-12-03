@@ -33,16 +33,18 @@ directory it wants explicitly.
 
 | File | Holds |
 |---|---|
-| `profiles.json` | Per profile: model path, context/batch/threads, GPU layers, port, network mode, and web source config. Also the per-profile `tools` block — whether tools are on, the whitelist and active sources/groups, the general web search engine (`webSearchEngine`: `none`, `searxng` or `brave`), activated capabilities (`activeToolIds`) and banned tools (`disabledToolIds`). |
+| `profiles.json` | Per profile: model path, context/batch/threads, GPU layers, port, network mode, and web source config. Also the per-profile `tools` block — whether tools are on, the whitelist and active sources/groups, the general web search engine (`webSearchEngine`: `none`, `searxng` or `brave`), activated capabilities (`activeToolIds`), the two on-by-default ones as booleans (`artifactsEnabled`, `notebookEnabled`; absent means on) and banned tools (`disabledToolIds`). |
 | `tools.json` | User-defined tools, groups, external MCP servers, and global capability config (schema below). |
 | `accounts.json` | Accounts, when login is enabled. Passwords and API keys are stored only as hashes. The Owner has `tier: "owner"`; every other account has `roleIds`, the roles it holds directly (its groups add more). |
 | `roles.json` | Admin-defined roles (version 2: each lists what it *grants*; an account may do what any of its roles allows), including any folder grants that narrow a shared capability (Vault, Git, SQLite, Shared Documents) to some of its folders. Built-in roles live in code and are merged in at read time, so this file holds only the ones you create. Absent until you create one. |
 | `conversations.json` | Server-side conversation history, scoped per account. |
-| `projects.json` | Projects (version 2): names, instructions, owner, and who each is shared with (accounts and groups, as viewers or editors). Which chats belong to a project is on each conversation. A project's files are in `project_files/<id>/` under the Documents folder. |
+| `projects.json` | Projects (version 2): names, instructions, owner, and who each is shared with (accounts and groups, as viewers or editors). Which chats belong to a project is on each conversation. A project's files are in `project_files/<id>/` under the Documents folder; its notebook's pages in `project_files/<id>/notes/`. |
 | `groups.json` | Groups: their members and the roles everyone in them gets. |
 | `memories.json` | Saved memories (facts, guidance, state), keyed by account. |
 | `memory-review.json` | The automatic memory review's own bookkeeping: which chats it has reviewed, the suggestions waiting for an answer, and when each memory scope was last tidied up. Kept apart from `memories.json` because that file is the user's data. |
 | `memory-vectors.json` | Each memory's embedding, keyed by scope and memory id with a hash of the text, filled when the embedding sidecar runs (it runs when tool retrieval is on). Used to recall and find duplicates by meaning; derived from `memories.json` and safe to delete (it refills). A different embedding model drops every vector. |
+| `notebook-meta.json` | Who last wrote each project notebook page (a person, or the assistant, and whether its chat had read the web), with a hash of what the assistant wrote. A page whose text no longer matches the hash is a person's. |
+| `notebook-history/` | Earlier versions of each project notebook page, `<project id>/<page>/<time>-<writer>.md`, the last 20 per page. Out of every tool's reach by design; the project page restores them. Deleted with the project. |
 | `approvals.json` | Standing "Always allow" grants, per account and tool. Deletion is never granted this way. |
 | `skills/` | Workflows, stored as Agent Skill folders (`SKILL.md` plus any files): `skills/personal/<account>/` and `skills/org/`. Migrated once from the old `workflows.json`, which is left in place. |
 | `tasks/` | One folder per background task or server-run chat: `task.json` (its state) and `events.jsonl` (everything it did, in order), so a run survives a restart. |

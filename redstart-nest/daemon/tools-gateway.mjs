@@ -39,6 +39,7 @@ import { isApprovalRoute, handleApprovalRoute } from './gateway/approval-routes.
 import { isTaskRoute, handleTaskRoute } from './gateway/task-routes.mjs'
 import { isWorkflowRoute, handleWorkflowRoute } from './gateway/workflow-routes.mjs'
 import { isProjectRoute, handleProjectRoute } from './gateway/project-routes.mjs'
+import { isNotebookRoute, handleNotebookRoute } from './gateway/notebook-routes.mjs'
 import { isAssignmentRoute, handleAssignmentRoute } from './gateway/assignment-routes.mjs'
 import { isProgramRoute, handleProgramRoute } from './gateway/program-routes.mjs'
 import { isArtifactRoute, handleArtifactRoute } from './gateway/artifact-routes.mjs'
@@ -560,6 +561,9 @@ export function startGateway(publicPort, config, { bindHost = '127.0.0.1' } = {}
       if (isWorkflowRoute(urlPath) && await handleWorkflowRoute(req, res, urlPath, authResult.account ?? null)) return
       // Projects (personal; sharing is projects-plan D7). Same account rule.
       if (isProjectRoute(urlPath) && await handleProjectRoute(req, res, urlPath, authResult.account ?? null)) return
+      // A project's notebook (agent-memory N7): the project's access rule; the
+      // narrowed config only says whether the assistant has it.
+      if (isNotebookRoute(urlPath) && await handleNotebookRoute(req, res, urlPath, authResult.account ?? null, { config: effectiveConfig })) return
       // Tasks people give each other (tasks plan Phase 1). Same account rule;
       // with sign-in off they are one shared personal list, as projects are.
       // Programs: groups of projects, which give no access (tasks plan Phase 4).

@@ -235,6 +235,12 @@ jobs:
       - name: "Skills: SKILL.md is read and written as the format has it; a skill's scripts run only through run_python"
         run: node scripts/test-skills.mjs
 
+      - name: "Notebook: project pages are files; their history is out of every tool's reach; the assistant's pages carry its marks"
+        run: node scripts/test-notebook.mjs
+
+      - name: "Notebook bench: every case is well formed and needs the page it names; the runner sends the index and answers reads"
+        run: node scripts/test-notebook-bench.mjs
+
       - name: "Security: projects are isolated from non-members; deleting one keeps its chats"
         run: node scripts/test-projects.mjs
 

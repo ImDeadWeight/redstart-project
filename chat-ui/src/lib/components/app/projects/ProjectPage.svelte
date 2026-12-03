@@ -44,6 +44,7 @@
 		type Project
 	} from '$lib/services/project.service';
 	import ProjectShareDialog from './ProjectShareDialog.svelte';
+	import ProjectNotebook from './ProjectNotebook.svelte';
 	import { ArtifactsGallery } from '$lib/components/app/artifacts';
 	import { ProjectAssignments } from '$lib/components/app/assignments';
 	import { MemoryService, type Memory } from '$lib/services/memory.service';
@@ -422,6 +423,10 @@
 				{/if}
 			</div>
 		</section>
+
+		<!-- The notebook (agent-memory Phase 5): pages between a memory and the
+		     instructions. Editors write; everyone in the project reads. -->
+		<ProjectNotebook projectId={project.id} />
 
 		<section class="space-y-2">
 			<h2 class="flex items-center gap-1.5 text-sm font-medium">

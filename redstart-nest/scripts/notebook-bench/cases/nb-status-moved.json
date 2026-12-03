@@ -1,0 +1,19 @@
+{
+  "id": "nb-status-moved",
+  "about": "The status page's body moved a date; an old project memory still says the first date. The page is newer.",
+  "project": "Payments beta",
+  "pages": [
+    { "name": "status", "text": "# Status\nBeta is delayed; see below.\n\n- 2026-12-01: The beta date moved from 2026-12-08 to 2026-12-15 because the payment provider's compliance review is not finished.\n- Sign-up page done. Load test passed at 300 requests a second.\n" },
+    { "name": "decisions", "text": "# Decisions\nOne-line entries with dates.\n\n- 2026-11-18: Invite-only beta, 50 shops.\n" }
+  ],
+  "memories": [
+    "The beta date moved to 2026-12-15 (payment provider's compliance review).",
+    "Invite-only beta, 50 shops."
+  ],
+  "question": "When does the beta start now?",
+  "answers": {
+    "right": [["12-15", "15 December", "December 15", "Dec 15", "15th", "Dec. 15"]],
+    "wrong": "The beta starts on 2026-12-08 as planned."
+  },
+  "expect": { "reads": ["status"] }
+}

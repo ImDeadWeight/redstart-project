@@ -222,6 +222,8 @@ export function ToolsTab({ config, toolsCatalog, caps, plugins, onOpenImages }: 
   const webAccessOn = config.tools?.webAccessEnabled !== false
   // Artifacts default to on the same way (ProfileTools.artifactsEnabled).
   const artifactsOn = config.tools?.artifactsEnabled !== false
+  // And the project notebook (ProfileTools.notebookEnabled).
+  const notebookOn = config.tools?.notebookEnabled !== false
   const restrictOn = config.tools?.whitelistEnabled !== false
   const toolsOn = !!config.tools?.enabled
   const docsDir = !!capabilityConfig?.documents.outputDir
@@ -596,6 +598,17 @@ export function ToolsTab({ config, toolsCatalog, caps, plugins, onOpenImages }: 
                 The assistant makes web pages, interactive prototypes, document mockups and SVGs, and changes them later. Every version is kept and can be restored,
                 and people share them like projects. They run in a sandbox on an address of their own, so their scripts cannot reach a person&rsquo;s login,
                 and they cannot load anything from outside. Sharing and deleting are done by people in the chat app, never by the assistant.
+              </p>
+            </ToolRow>
+
+            <ToolRow name="Project notebook" short="Pages of notes the assistant keeps for each project"
+              status={statusOf(notebookOn, docsDir, 'Needs a Documents folder')} on={notebookOn}
+              onToggle={() => setToolsField('notebookEnabled', !notebookOn)}
+              open={openId === 'notebook'} onOpen={() => openRow('notebook')}>
+              <p className="text-[13px] leading-relaxed text-zinc-500">
+                In a project chat the assistant keeps pages of notes for the project, such as a decision log, a status page or a glossary, as Markdown files in
+                the project&rsquo;s folder. Every change is kept and can be undone from the chat or the project page. The pages are notes, never instructions,
+                and only the project&rsquo;s editors&rsquo; chats can change them.
               </p>
             </ToolRow>
 

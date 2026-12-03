@@ -117,6 +117,7 @@ export const CAPABILITY_CONFIG_KEY = {
   image_generation: 'imageGeneration',
   artifacts: 'artifacts',
   assignments: 'assignments',
+  notebook: 'notebook',
 }
 
 /**
