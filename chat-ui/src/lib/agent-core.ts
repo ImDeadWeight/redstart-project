@@ -69,16 +69,13 @@ export {
 	callToolTarget
 } from '../../../shared/agent-core/approval.mjs';
 export {
-	SUMMARY_MAX_TOKENS,
 	TRIGGER_RATIO,
 	applyStoredSummary,
 	compactionBudget,
 	countsFromTotal,
-	finishCompaction,
 	messageText,
-	planCompaction,
-	planManualCompaction,
-	summaryPrompt
+	runCompaction,
+	runManualCompaction
 } from '../../../shared/agent-core/compaction.mjs';
 export type {
 	AskQuestion,

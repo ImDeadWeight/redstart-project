@@ -70,7 +70,7 @@ const FLAGS = {
   '--gateway': 'gateway', '--mcp': 'mcp', '--api-key': 'apiKey', '--temperature': 'temperature',
   '--model': 'model', '--max-tokens': 'maxTokens', '--plan': 'plan',
   '--request-timeout': 'requestTimeout', '--text-asks': 'textAsks', '--retrieval': 'retrieval', '--run-state': 'runState',
-  '--expect-retrieval': 'expectRetrieval', '--set': 'set', '--arms': 'arms',
+  '--summary': 'summary', '--expect-retrieval': 'expectRetrieval', '--set': 'set', '--arms': 'arms',
 }
 export const RETRIEVAL_MODES = ['server', 'off']
 export const PLAN_MODES = ['full', 'tool', 'off']
@@ -120,6 +120,11 @@ export function parseArgs(argv) {
   // it, off for the row it is compared with.
   opts.runState = opts.runState ?? 'on'
   if (!['on', 'off'].includes(opts.runState)) throw new Error('--run-state must be on or off')
+  // The compaction summary (agent-memory Phase 4): sections as shipped, plain
+  // for the row it is compared with. Only the task runner compacts.
+  opts.summary = opts.summary ?? 'sections'
+  if (!['sections', 'plain'].includes(opts.summary)) throw new Error('--summary must be sections or plain')
+  if (opts.summary === 'plain' && !opts.runtime) throw new Error('--summary plain needs --runtime: the hosted loop never compacts')
   opts.plan = opts.plan ?? 'full'
   if (!PLAN_MODES.includes(opts.plan)) throw new Error(`--plan must be one of ${PLAN_MODES.join(', ')}`)
   // A background task always has update_plan and its completion check (what
@@ -481,7 +486,7 @@ export function summaryMarkdown(meta, summary) {
   const lines = [
     `# Agent bench — ${meta.modelLabel}`,
     '',
-    `${meta.date} · commit ${meta.commit} · ${summary.runs} runs (${meta.taskCount} tasks × ${meta.repeat}) · ${meta.toolCount} tools offered · thinking ${meta.thinking ? 'on' : 'off'} · plan ${meta.plan ?? 'full'} · text asks ${meta.textAsks ?? 'end'} · run state ${meta.runState ?? 'off'} · loop hosted by ${meta.host ?? 'bench'}`,
+    `${meta.date} · commit ${meta.commit} · ${summary.runs} runs (${meta.taskCount} tasks × ${meta.repeat}) · ${meta.toolCount} tools offered · thinking ${meta.thinking ? 'on' : 'off'} · plan ${meta.plan ?? 'full'} · text asks ${meta.textAsks ?? 'end'} · run state ${meta.runState ?? 'off'} · summary ${meta.summary ?? 'plain'} · loop hosted by ${meta.host ?? 'bench'}`,
     '',
     `Model file: ${meta.model?.modelFile ?? 'unknown'} · chat template sha256 ${meta.model?.chatTemplateSha ?? 'unknown'}`,
     '',
@@ -653,7 +658,7 @@ export async function main(argv, io = {}) {
       const shift = (r + ti) % variants.length
       for (const v of [...variants.slice(shift), ...variants.slice(0, shift)]) {
         const result = await runTask(v.nest, task, {
-          mcpTools: v.mcpTools, thinking: opts.thinking, temperature: opts.temperature, model: opts.model, maxTokens: opts.maxTokens, fileSystemSnapshot, plan: opts.plan, textAsks: opts.textAsks, runtime: !!opts.runtime, retrieval: opts.retrieval, runState: opts.runState,
+          mcpTools: v.mcpTools, thinking: opts.thinking, temperature: opts.temperature, model: opts.model, maxTokens: opts.maxTokens, fileSystemSnapshot, plan: opts.plan, textAsks: opts.textAsks, runtime: !!opts.runtime, retrieval: opts.retrieval, runState: opts.runState, summary: opts.summary,
           keep: opts.keep, runIndex: r,
         })
         v.runs.push(result)
@@ -713,6 +718,7 @@ export async function main(argv, io = {}) {
       host: opts.runtime ? 'runtime' : 'bench',
       textAsks: opts.textAsks,
       runState: opts.runState,
+      summary: opts.summary,
       // The --retrieval flag. What happened is summary.retrieval, read from the gateway.
       retrieval: opts.retrieval,
       // --expect-retrieval as given, and what the probe read (benchmarks H1).

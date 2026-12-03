@@ -709,6 +709,11 @@ await test('arguments: --model-label required, MCP defaults to the gateway port 
   let e3 = null
   try { parseArgs(['--model-label', 'm', '--run-state', 'maybe']) } catch (e) { e3 = e }
   assert(/--run-state must be on or off/.test(e3?.message), 'a bad --run-state is refused')
+  eq([parseArgs(['--model-label', 'm']).summary, parseArgs(['--model-label', 'm', '--runtime', '--summary', 'plain']).summary], ['sections', 'plain'],
+    '--summary: sections by default (agent-memory Phase 4)')
+  let e4
+  try { parseArgs(['--model-label', 'm', '--summary', 'plain']) } catch (e) { e4 = e }
+  assert(/needs --runtime/.test(e4?.message), '--summary plain without --runtime is refused: the hosted loop never compacts')
   for (const bad of ['0', '-5', '1.5', 'lots']) {
     let e2 = null
     try { parseArgs(['--model-label', 'm', '--max-tokens', bad]) } catch (e) { e2 = e }

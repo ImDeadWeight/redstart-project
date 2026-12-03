@@ -120,6 +120,8 @@ function harness(opts = {}) {
   const toolResults = []
   const progress = []
   const sentMessages = []
+  /** runFacts as each streamTurn got it (agent-memory Phase 4, C3) */
+  const sentFacts = []
   let turnIndex = 0
   let clock = 0
 
@@ -151,9 +153,10 @@ function harness(opts = {}) {
 
   const ports = {
     model: {
-      streamTurn: async ({ acc, messages, signal: turnSignal }) => {
+      streamTurn: async ({ acc, messages, signal: turnSignal, runFacts }) => {
         calls.push('streamTurn')
         sentMessages.push(structuredClone(messages))
+        sentFacts.push(runFacts === undefined ? undefined : structuredClone(runFacts))
         const turn = turns[turnIndex++]
         if (turn) await turn(acc, messages, turnSignal)
         else acc.content += 'done'
@@ -203,7 +206,7 @@ function harness(opts = {}) {
 
   const messages = [{ role: 'user', content: 'hello' }]
   const done = runAgentLoop({ messages, maxTurns, ports, callbacks, signal })
-  return { done, calls, saved, flowCompletions, toolResults, progress, messages, sentMessages }
+  return { done, calls, saved, flowCompletions, toolResults, progress, messages, sentMessages, sentFacts }
 }
 
 const before = (calls, a, b) => {
@@ -1139,7 +1142,7 @@ await test('a stored summary on this branch replaces its span; one off the branc
   const counts = [10, 10, 10, 10]
   const plan = compaction.planCompaction({ messages, counts, usable: 1000, stored: { text: 'S', upToMessageId: 'm1' } })
   eq(plan.messages.map((m) => m.id), ['sys', 'compaction-m1', 'm2'], 'span replaced')
-  eq([plan.messages[1].role, plan.messages[1].content, plan.compacted], ['system', compaction.SUMMARY_PREFIX + 'S', true], 'the summary message')
+  eq([plan.messages[1].role, plan.messages[1].content, plan.compacted], ['system', compaction.SUMMARY_PREFIX + 'S' + compaction.SUMMARY_SUFFIX, true], 'the summary message')
   const off = compaction.planCompaction({ messages, counts, usable: 1000, stored: { text: 'S', upToMessageId: 'other-branch' } })
   assert(off.messages === messages && !off.compacted, 'not on this branch: untouched')
 })
@@ -1253,6 +1256,114 @@ await test('the summarizer input is clipped', async () => {
   const prompt = compaction.summaryPrompt('', [msg('long', 'user', 'z'.repeat(compaction.SUMMARIZER_INPUT_CHARS * 2))])
   assert(prompt.includes('Current summary:\n(none)'), 'no summary yet')
   assert(prompt.length < compaction.SUMMARIZER_INPUT_CHARS + 1000, `clipped (${prompt.length})`)
+})
+
+// D21 (agent-memory Phase 4): the steps both hosts ran around the plan.
+// Text of 300 chars is ~100 tokens by the chars/3 estimate (tokenize → undefined).
+const big = (n) => [msg('sys', 'system'), ...Array.from({ length: n }, (_, i) => msg(`m${i}`, i % 2 ? 'assistant' : 'user', 'w'.repeat(300)))]
+const noCount = async () => undefined
+
+// D20 (agent-memory Phase 4): the summary in sections.
+await test('the summary prompt asks for the sections; plain keeps the old prompt', async () => {
+  const p = compaction.buildSummaryPrompt('', 'user: hi')
+  for (const name of compaction.SUMMARY_SECTIONS) assert(p.includes(`${name}:`), `asks for ${name}`)
+  assert(/Progressively summarize/.test(compaction.buildSummaryPrompt('', 'user: hi', 'plain')), 'plain')
+  assert(compaction.summaryPrompt('S', [msg('a')], 'plain').includes('Current summary:\nS'), 'summaryPrompt passes the format')
+})
+
+await test('normalizeSummary: labels as models write them, canonical order, none for empty', async () => {
+  const r = compaction.normalizeSummary([
+    'Sure! Here is the updated summary:',
+    '## Next steps',
+    '* run the tests',
+    '**Goal:** fix the login bug',
+    'Decisions made:',
+    '- use bcrypt',
+    'Next time use the fixture', // a content line, not a label
+    '**Open questions**',
+    'None',
+    'Decisions:',
+    '- keep sessions in Redis',
+  ].join('\n'))
+  eq(r.structured, true, 'structured')
+  eq(r.text.split('\n'), [
+    'Goal: fix the login bug',
+    'Decisions:', '- use bcrypt', '- Next time use the fixture', '- keep sessions in Redis',
+    'Open questions: none',
+    'Files and artifacts: none',
+    'Next:', '- run the tests',
+  ], 'canonical')
+})
+
+await test('normalizeSummary: under two labels the text is kept as written; recorded files are always there', async () => {
+  eq(compaction.normalizeSummary('They chose Hugo.\nGoal: a blog'), { text: 'They chose Hugo.\nGoal: a blog', structured: false }, 'one label: as written')
+  const plain = compaction.normalizeSummary('They edited src/a.ts.', { files: ['src/a.ts', 'src/b.ts'] })
+  eq(plain.text, 'They edited src/a.ts.\nFiles and artifacts:\n- src/b.ts', 'the missing file is added')
+  const s = compaction.normalizeSummary('Goal: x\nFiles and artifacts:\n- src/a.ts (changed)', { files: ['src/a.ts', 'src/b.ts'] })
+  eq(s.text.split('\n').filter((l) => l.includes('src/')), ['- src/a.ts (changed)', '- src/b.ts'], "unioned, the model's line kept")
+})
+
+await test('summaryMaxTokens: 6% of usable, 400 to 1000; plain stays 400', async () => {
+  eq([3000, 10000, 25000, 100000].map((u) => compaction.summaryMaxTokens(u)), [400, 600, 1000, 1000], 'scaled')
+  eq(compaction.summaryMaxTokens(100000, 'plain'), 400, 'plain')
+})
+
+await test('runCompaction: the sectioned answer is normalised; plain is stored as written', async () => {
+  const answer = 'Goal: a\nNext:\n- b'
+  const r = await compaction.runCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: noCount, summarize: async () => answer })
+  eq([r.structured, r.contextSummary.text], [true, 'Goal: a\nDecisions: none\nOpen questions: none\nFiles and artifacts: none\nNext:\n- b'], 'sections')
+  const p = await compaction.runCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: noCount, summarize: async () => ` ${answer} `, format: 'plain' })
+  eq([p.structured, p.contextSummary.text], [false, answer], 'plain, trimmed')
+  const none = await compaction.runCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: noCount, summarize: async () => '   ' })
+  eq([none.contextSummary, none.structured], [null, null], 'blank is no summary')
+})
+
+await test('runCompaction: under the threshold sends as planned, no summarizer call', async () => {
+  const messages = chat(3)
+  let called = 0
+  const r = await compaction.runCompaction({ messages, usable: 1000, stored: null, tokenize: noCount, summarize: async () => { called++; return 'x' } })
+  assert(r.messages === messages && !r.compacted && r.folded === 0 && r.contextSummary === null, 'passthrough')
+  eq(called, 0, 'no model call')
+})
+
+await test('runCompaction: over the threshold summarizes the old turns, once, with the cap', async () => {
+  const messages = big(12)
+  const asked = []
+  const r = await compaction.runCompaction({ messages, usable: 1000, stored: null, tokenize: noCount, summarize: async (req) => { asked.push(req); return 'S' } })
+  eq(asked.length, 1, 'one call')
+  eq(asked[0].maxTokens, compaction.SUMMARY_MAX_TOKENS, 'the cap')
+  assert(asked[0].prompt.includes('New lines of conversation'), 'the summary prompt')
+  assert(r.compacted && r.folded > 0, 'folded')
+  eq(r.contextSummary, { text: 'S', upToMessageId: `m${r.folded - 1}` }, 'the summary to store')
+  eq(r.messages[1].id, `compaction-m${r.folded - 1}`, 'the summary message after the head')
+})
+
+await test('runCompaction: a summarizer that throws or answers null cuts the old turns, stores nothing', async () => {
+  for (const summarize of [async () => { throw new Error('busy') }, async () => null]) {
+    const r = await compaction.runCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: noCount, summarize })
+    assert(r.compacted && r.folded > 0 && r.contextSummary === null, 'truncated')
+    assert(!r.messages.some((m) => m.id.startsWith('compaction-')), 'no summary message')
+  }
+})
+
+await test('runCompaction: the tokenizer total is used, and its throw is the host\'s', async () => {
+  // 13 messages, a tiny total: fits by the tokenizer, not by the estimate.
+  const r = await compaction.runCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: async () => 13, summarize: async () => 'S' })
+  assert(r.folded === 0 && r.contextSummary === null, 'measured, fits')
+  let threw = false
+  try {
+    await compaction.runCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: async () => { throw new Error('down') }, summarize: async () => 'S' })
+  } catch {
+    threw = true
+  }
+  assert(threw, 'propagates, so the host sends the original')
+})
+
+await test('runManualCompaction: nothing, failed, or the summary to store', async () => {
+  eq(await compaction.runManualCompaction({ messages: chat(1), usable: 1000, stored: null, tokenize: noCount, summarize: async () => 'S' }), { nothing: 'fits' }, 'fits')
+  eq(await compaction.runManualCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: noCount, summarize: async () => null }), { failed: true }, 'no summary')
+  const r = await compaction.runManualCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: noCount, summarize: async () => 'S' })
+  assert(r.folded > 0 && r.contextSummary.text === 'S' && r.contextSummary.upToMessageId === `m${r.folded - 1}`, 'stored span')
 })
 
 console.log('\n-- the core is host-agnostic --')
@@ -1754,6 +1865,44 @@ await test('run state: a repeated failure leaves one note on the next request on
   assert(!/You seem to be stuck/.test(String(lastSent(h, 4).content)), 'owed once, not carried on')
   const fired = h.calls.filter((c) => c === 'askContinue:stuck').length
   eq(fired, 0, 'level 1 does not ask')
+})
+
+await test('run state: each turn hands the host what was recorded so far; without run state, null (Phase 4, C3)', async () => {
+  let n = 0
+  const failing = async (acc) => { acc.toolCalls = [cmdCall(`c${n}`, `npm run build --try ${n++}`)] }
+  const h = harness({ maxTurns: 4, turns: [failing, async () => {}], execute: fails('Error: Cannot find module "vite"'), runState: runStatePort() })
+  await h.done
+  eq(h.sentFacts[0], { files: [], errors: [] }, 'nothing recorded before the first call')
+  eq(h.sentFacts[1].errors.length, 1, 'the open error, on the next turn')
+  assert(/Cannot find module "vite"/.test(h.sentFacts[1].errors[0]), h.sentFacts[1].errors[0])
+  const off = harness({ turns: [async () => {}] })
+  await off.done
+  eq(off.sentFacts, [null], 'no run state: null')
+})
+
+await test('working state facts(): the files with their state and the open errors, nothing else', () => {
+  const ws = createWorkingState()
+  ws.observe(write('a.ts'), { ok: true, writes: [{ path: 'a.ts', isNew: true }] })
+  ws.observe(write('b.ts'), { ok: true, writes: [{ path: 'b.ts' }] })
+  ws.observe(cmd('npm test'), { ok: false, text: 'Error: expected 2 got 3' })
+  ws.observe(read('c.ts'), { ok: true, text: 'export const c = 1' })
+  eq(ws.facts(), { files: [{ path: 'a.ts', state: 'created' }, { path: 'b.ts', state: 'changed' }], errors: ['Error: expected 2 got 3 (run_command npm test)'] }, 'facts')
+})
+
+await test('the summarizer is told the recorded facts, and every recorded file survives its answer (C3)', async () => {
+  const facts = { files: [{ path: 'src/a.ts', state: 'created' }, { path: 'src/b.ts', state: 'changed' }], errors: ['Error: boom (run_command npm test)'] }
+  const p = compaction.summaryPrompt('', [msg('a')], 'sections', facts)
+  assert(/Recorded by the app during this run/.test(p) && p.includes('- src/a.ts (created)') && p.includes('- Error: boom (run_command npm test)'), p)
+  assert(p.indexOf('Recorded by the app') < p.indexOf('New lines of conversation'), 'before the lines')
+  assert(!/Recorded by the app/.test(compaction.summaryPrompt('', [msg('a')], 'plain', facts)), 'the plain row is the old prompt')
+  assert(!/Recorded by the app/.test(compaction.summaryPrompt('', [msg('a')], 'sections', { files: [], errors: [] })), 'nothing recorded: no block')
+  const asked = []
+  const r = await compaction.runCompaction({
+    messages: big(12), usable: 1000, stored: null, tokenize: noCount, facts,
+    summarize: async (req) => { asked.push(req.prompt); return 'Goal: g\nFiles and artifacts:\n- src/a.ts, the new module' },
+  })
+  assert(asked[0].includes('- src/b.ts (changed)'), 'told')
+  eq(r.contextSummary.text.split('\n').filter((l) => l.includes('src/')), ['- src/a.ts, the new module', '- src/b.ts'], 'the dropped file is put back')
 })
 
 await test('run state: level 2 refuses the stuck action before the gate; another action still runs', async () => {

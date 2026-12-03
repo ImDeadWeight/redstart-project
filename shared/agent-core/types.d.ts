@@ -176,6 +176,12 @@ export interface ToolExecution {
  * carries what `extractAttachments` returned to the store callbacks and to
  * `extraParts`.
  */
+/** working-state.mjs facts(): what a run recorded, for the compaction summary. */
+export interface RunFacts {
+	files: { path: string; state: 'created' | 'changed' | 'deleted' }[];
+	errors: string[];
+}
+
 export interface AgentPorts<A = unknown> {
 	model: {
 		/**
@@ -187,6 +193,12 @@ export interface AgentPorts<A = unknown> {
 			acc: TurnAccumulator;
 			messages: AgentMessage[];
 			signal?: AbortSignal;
+			/**
+			 * What the run state has recorded so far (files changed, open
+			 * errors), when the host opted in. A host that compacts inside the
+			 * turn hands it to the summarizer (agent-memory Phase 4, C3).
+			 */
+			runFacts?: RunFacts | null;
 		}): Promise<void>;
 	};
 	tools: {

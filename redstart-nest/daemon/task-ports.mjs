@@ -24,8 +24,7 @@ import { wireSafeToolCalls, CUT_OFF_ARGS_HINT } from '../../shared/agent-core/to
 import { formatMcpToolResult } from '../../shared/agent-core/tool-result.mjs'
 import { currentBranch, branchToWire } from '../../shared/agent-core/stored-messages.mjs'
 import {
-  PER_MESSAGE_OVERHEAD_TOKENS, SUMMARY_MAX_TOKENS, compactionBudget, countsFromTotal, finishCompaction, messageText,
-  planCompaction, summaryPrompt,
+  PER_MESSAGE_OVERHEAD_TOKENS, compactionBudget, messageText, runCompaction,
 } from '../../shared/agent-core/compaction.mjs'
 import { ASK_USER_TOOL } from '../../shared/agent-core/ask-user.mjs'
 import { callToolTarget } from '../../shared/agent-core/approval.mjs'
@@ -365,12 +364,12 @@ export function createPass({ task, l, conv, generation, seams }) {
  * callbacks, so storage holds the same history the loop does, with the ids a
  * stored summary is keyed to.
  */
-async function payloadFor(pass, msgs, ready, t, overheadTokens) {
+async function payloadFor(pass, msgs, ready, t, overheadTokens, runFacts = null) {
   const tail = msgs.length > pass.messages.length ? msgs[msgs.length - 1] : null
   const current = conversations.getConversation(t.storeAccountId, t.conversationId)
   if (!current) throw new TaskEnded('cancelled', 'The conversation was deleted.')
   const stored = currentBranch(current).filter((m) => m.type !== 'root')
-  const compacted = await compact(pass, stored, current, ready, t, overheadTokens)
+  const compacted = await compact(pass, stored, current, ready, t, overheadTokens, runFacts)
   const wire = branchToWire(compacted, pass.wireOpts)
   return toWire(tail ? [...wire, tail] : wire)
 }
@@ -409,46 +408,44 @@ async function overheadFor(pass, head, facts, ready) {
   return tokens
 }
 
-/** chat-ui's maybeCompact, with the daemon's I/O. Never blocks a send. */
-async function compact(pass, stored, current, ready, t, overheadTokens = 0) {
+/** chat-ui's maybeCompact, with the daemon's I/O (compaction.mjs runCompaction). Never blocks a send. */
+async function compact(pass, stored, current, ready, t, overheadTokens = 0, runFacts = null) {
   if (pass.generation.contextCompaction === false) return stored
   const budget = compactionBudget(ready.config?.ctxSize, pass.generation.max_tokens, overheadTokens)
   if (!budget) return stored
   try {
-    const texts = stored.map((m) => messageText(m))
-    const counts = countsFromTotal(texts, await pass.seams.tokenize(ready.port, texts.join('\n')))
-    const plan = planCompaction({ messages: stored, counts, usable: budget.usable, stored: current.contextSummary })
-    if (plan.action === 'send') {
-      if (plan.compacted) pass.trimmed = true
-      return plan.messages
+    const result = await runCompaction({
+      messages: stored,
+      usable: budget.usable,
+      stored: current.contextSummary,
+      tokenize: (text) => pass.seams.tokenize(ready.port, text),
+      summarize: (request) => summarize(pass, request, ready, t),
+      format: pass.generation.structuredSummary === false ? 'plain' : 'sections',
+      // The run state's record (C3): the summary is told, not left to find.
+      facts: runFacts,
+    })
+    if (result.compacted) pass.trimmed = true
+    if (result.folded === 0) return result.messages
+    if (result.contextSummary) {
+      conversations.updateConversation(t.storeAccountId, t.conversationId, { contextSummary: result.contextSummary })
     }
-    pass.trimmed = true
-    let summary = plan.existingSummary
-    if (plan.toSummarize.length) {
-      try {
-        summary = await summarize(pass, summaryPrompt(plan.existingSummary, plan.toSummarize), ready, t)
-      } catch {
-        summary = null
-      }
-    }
-    const done = finishCompaction(plan, summary)
-    if (done.contextSummary) {
-      conversations.updateConversation(t.storeAccountId, t.conversationId, { contextSummary: done.contextSummary })
-    }
-    store.appendEvent(pass.task.id, { type: 'compacted', folded: plan.pruned.length, summarized: !!done.contextSummary })
-    return done.messages
+    store.appendEvent(pass.task.id, {
+      type: 'compacted', folded: result.folded, summarized: !!result.contextSummary,
+      ...(result.structured === null ? {} : { structured: result.structured }),
+    })
+    return result.messages
   } catch {
     return stored
   }
 }
 
 /** The one non-streamed summarizer call, through the gateway's path like chat-ui's. */
-async function summarize(pass, prompt, ready, t) {
+async function summarize(pass, { prompt, maxTokens }, ready, t) {
   const { parsed } = await pass.seams.prepareCompletion({
     messages: [{ role: 'user', content: prompt }],
     stream: false,
     temperature: 0.2,
-    max_tokens: SUMMARY_MAX_TOKENS,
+    max_tokens: maxTokens,
     reasoning_format: 'auto',
     chat_template_kwargs: { enable_thinking: false },
   }, { account: pass.turnCtx.account, surface: t.surface, effectiveConfig: ready.config, accountId: t.storeAccountId, timeZone: t.timeZone })
@@ -468,7 +465,7 @@ async function summarize(pass, prompt, ready, t) {
 export function modelPort(pass) {
   const { task, seams, generation, conv, turnCtx } = pass
   return {
-    streamTurn: async ({ acc, messages: msgs, signal: sig }) => {
+    streamTurn: async ({ acc, messages: msgs, signal: sig, runFacts }) => {
       const ready = await pass.refresh()
       if (!ready) throw abortError()
       await withModelTurn(async () => {
@@ -503,7 +500,7 @@ export function modelPort(pass) {
         // The overhead first: compaction's budget is what is left of the
         // context once the prompt and the tools are in (overheadFor).
         const overhead = pass.generation.contextCompaction === false ? 0 : await overheadFor(pass, head, facts, ready)
-        const body = { messages: await payloadFor(pass, msgs, ready, t, overhead), ...head }
+        const body = { messages: await payloadFor(pass, msgs, ready, t, overhead, runFacts), ...head }
         const { parsed } = await seams.prepareCompletion(body, facts)
         store.appendEvent(task.id, { type: 'turn' })
         // This turn exists because the model answered with plan steps still

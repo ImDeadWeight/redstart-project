@@ -355,7 +355,7 @@ export async function runAgentLoop(params) {
 		const stream = runState ? watchedStream(acc, runState, signal) : null;
 
 		try {
-			await ports.model.streamTurn({ acc, messages: sent, signal: stream?.signal ?? signal });
+			await ports.model.streamTurn({ acc, messages: sent, signal: stream?.signal ?? signal, runFacts: runState?.facts() ?? null });
 			// Inside the try because it ran inside the browser's turn before it
 			// moved here.
 			recoverNarratedCalls(acc, ports);

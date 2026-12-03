@@ -200,6 +200,11 @@ export function createRunState(options) {
 			return notes;
 		},
 
+		/** Files changed and open errors so far (working-state facts()). */
+		facts() {
+			return working.facts();
+		},
+
 		/** Every recovery so far, oldest first. */
 		get firings() {
 			return monitor.firings;

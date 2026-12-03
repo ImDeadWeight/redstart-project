@@ -164,6 +164,8 @@ function pickGeneration(gen) {
   if (typeof gen.contextCompaction === 'boolean') out.contextCompaction = gen.contextCompaction
   // Run state off (agent-memory plan D9): the bench's A/B against the same build.
   if (typeof gen.runState === 'boolean') out.runState = gen.runState
+  // The compaction summary's sections off (agent-memory Phase 4): the bench's before row.
+  if (typeof gen.structuredSummary === 'boolean') out.structuredSummary = gen.structuredSummary
   return out
 }
 

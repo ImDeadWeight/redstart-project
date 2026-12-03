@@ -50,6 +50,8 @@ export const MAX_MESSAGE_CHARS = 2000
 export const MAX_ASSISTANT_CHARS = 600
 export const MAX_TOOL_ERROR_CHARS = 150
 export const MAX_REVIEW_CHARS = 16000
+/** The compaction summary as the reviewer reads it, at most (agent-memory Phase 4, C6). */
+export const MAX_SUMMARY_CONTEXT_CHARS = 1200
 export const MIN_QUOTE_CHARS = 12
 export const MAX_OPS = 3
 export const MAX_EXISTING_SHOWN = 60
@@ -120,10 +122,17 @@ function toolLine(name, message) {
  * context, so a correction has its referent. Nothing to review (no fresh user
  * turn) is an empty list.
  *
- * Over MAX_REVIEW_CHARS, user text is kept first (fresh, newest first, then
- * older), then context, newest first; what is kept stays in branch order.
+ * A compaction summary whose span is on this branch leads, as context
+ * (plan D22, C6): in a compacted chat it explains what the oldest turns
+ * were, which the cap may have dropped. It is never quotable (quotes come
+ * from user lines only) and its words count as context, never as the
+ * user's.
  *
- * @returns {{ turns: { id: string, role: 'user' | 'assistant' | 'tool', text: string, fresh?: boolean }[] }}
+ * Over MAX_REVIEW_CHARS, user text is kept first (fresh, newest first, then
+ * older), then the summary, then context, newest first; what is kept stays
+ * in branch order.
+ *
+ * @returns {{ turns: { id: string, role: 'user' | 'assistant' | 'tool' | 'summary', text: string, fresh?: boolean }[] }}
  */
 export function branchForReview(conversation, reviewed = new Set()) {
   const branch = currentBranch(conversation)
@@ -144,11 +153,17 @@ export function branchForReview(conversation, reviewed = new Set()) {
     }
   }
   if (!all.some((t) => t.role === 'user' && t.fresh)) return { turns: [] }
+  const summary = conversation?.contextSummary
+  if (summary?.text && branch.some((m) => m.id === summary.upToMessageId)) {
+    const text = oneLine(summary.text)
+    all.unshift({ id: 'context-summary', role: 'summary', text: text.length > MAX_SUMMARY_CONTEXT_CHARS ? `${text.slice(0, MAX_SUMMARY_CONTEXT_CHARS)} …` : text })
+  }
 
   const order = [
     ...all.map((t, i) => ({ t, i })).filter(({ t }) => t.role === 'user' && t.fresh).reverse(),
     ...all.map((t, i) => ({ t, i })).filter(({ t }) => t.role === 'user' && !t.fresh).reverse(),
-    ...all.map((t, i) => ({ t, i })).filter(({ t }) => t.role !== 'user').reverse(),
+    ...all.map((t, i) => ({ t, i })).filter(({ t }) => t.role === 'summary'),
+    ...all.map((t, i) => ({ t, i })).filter(({ t }) => t.role !== 'user' && t.role !== 'summary').reverse(),
   ]
   const keep = new Set()
   let used = 0
@@ -293,6 +308,7 @@ export function buildReviewRequest({ turns, userMemories = [], projectMemories =
       n++
       return `<user ${n}${t.fresh ? '' : ' reviewed'}>\n${t.text}\n</user ${n}>`
     }
+    if (t.role === 'summary') return `<context>summary of earlier messages, written by the assistant: ${t.text}</context>`
     return `<context>${t.role === 'assistant' ? `assistant: ${t.text}` : t.text}</context>`
   }).join('\n')
   parts.push(`The conversation, oldest first. User messages marked "reviewed" were looked at before: keep nothing new from them alone, but they may explain the newer ones.\n${body}`)
