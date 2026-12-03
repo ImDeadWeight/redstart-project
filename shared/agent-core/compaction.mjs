@@ -98,10 +98,14 @@ export function buildSummaryPrompt(existingSummary, newLines, format = 'sections
 		'Update the current summary with the new lines and reply with the whole new summary, in exactly these sections:\n\n' +
 		'Goal: what the person wants, in one or two sentences.\n' +
 		'Decisions:\n- each choice made, and why\n' +
-		'Open questions:\n- each question or problem not yet resolved\n' +
+		'Open questions:\n- each question not yet answered, and each error still failing, with its message as written\n' +
 		'Files and artifacts:\n- each file, page or artifact made, changed or relied on, and what happened to it\n' +
 		'Next:\n- what was about to happen\n\n' +
-		'Keep names, numbers, paths, dates and error messages exact. Drop what the new lines settled or replaced. ' +
+		// Probe, 35B (2026-12-03): "Drop what the new lines settled or replaced"
+		// made it drop the current summary's decision and file outright, and an
+		// error the next step was about to fix was left out of Open questions.
+		'Keep every item of the current summary unless the new lines change it: a question they answer moves to Decisions, a decision they replace is rewritten. ' +
+		'Keep names, numbers, paths, dates and error messages exact. ' +
 		'Write "none" for a section with nothing in it. Reply with the sections only.\n\n' +
 		`Current summary:\n${existingSummary || '(none)'}\n\n` +
 		recordedFacts(facts) +
