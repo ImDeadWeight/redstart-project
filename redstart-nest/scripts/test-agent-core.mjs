@@ -1142,7 +1142,7 @@ await test('a stored summary on this branch replaces its span; one off the branc
   const counts = [10, 10, 10, 10]
   const plan = compaction.planCompaction({ messages, counts, usable: 1000, stored: { text: 'S', upToMessageId: 'm1' } })
   eq(plan.messages.map((m) => m.id), ['sys', 'compaction-m1', 'm2'], 'span replaced')
-  eq([plan.messages[1].role, plan.messages[1].content, plan.compacted], ['system', compaction.SUMMARY_PREFIX + 'S', true], 'the summary message')
+  eq([plan.messages[1].role, plan.messages[1].content, plan.compacted], ['system', compaction.SUMMARY_PREFIX + 'S' + compaction.SUMMARY_SUFFIX, true], 'the summary message')
   const off = compaction.planCompaction({ messages, counts, usable: 1000, stored: { text: 'S', upToMessageId: 'other-branch' } })
   assert(off.messages === messages && !off.compacted, 'not on this branch: untouched')
 })
