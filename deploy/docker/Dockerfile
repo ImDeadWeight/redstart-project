@@ -19,6 +19,8 @@
 # bundle exactly as it does on Windows and macOS:
 #
 #   /opt/redstart/app/{bin,daemon,dist,node_modules}   nestd, daemon, admin UI
+#   /opt/redstart/app/product-docs, /opt/redstart/docs/configuration.md
+#                                                       what redstart_info reads
 #   /opt/redstart/shared                                shared modules
 #   /opt/redstart/chat-ui                               the chat UI
 #   /opt/redstart/bin/{llama-server,*.so*,caddy}        binaries
@@ -55,8 +57,9 @@ RUN cd redstart-nest && npx vite build && npm run license:gen && node scripts/fe
 # Assemble /out in the resources/ layout. app/node_modules is production-only,
 # installed fresh rather than copied, as stage-shell-bundle.mjs does.
 RUN set -eux; \
-    mkdir -p /out/app /out/bin /out/licenses; \
-    cp -r redstart-nest/bin redstart-nest/daemon redstart-nest/dist redstart-nest/package.json redstart-nest/package-lock.json /out/app/; \
+    mkdir -p /out/app /out/bin /out/licenses /out/docs; \
+    cp -r redstart-nest/bin redstart-nest/daemon redstart-nest/dist redstart-nest/product-docs redstart-nest/package.json redstart-nest/package-lock.json /out/app/; \
+    cp docs/configuration.md /out/docs/configuration.md; \
     cd /out/app && npm ci --omit=dev --ignore-scripts; cd /src; \
     cp -r shared /out/shared; \
     cp -r chat-ui/dist /out/chat-ui; \

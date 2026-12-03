@@ -47,6 +47,7 @@ export const TOOL_CATEGORIES = Object.freeze([
   'images',      // making pictures (generate_image)
   'artifacts',   // pages, prototypes and mockups the user opens beside the chat
   'tasks',       // the tasks people give each other (assignment_*)
+  'help',        // Redstart's own documentation (redstart_info)
   'other',       // an MCP or client tool that declared nothing
 ])
 
@@ -71,6 +72,7 @@ const S = {
   artifacts: "the user's artifacts (pages, prototypes, mockups) on the Redstart server",
   assignments: "the team's task list (My tasks, each project's tasks) on the Redstart server",
   notebook: "this chat's project notebook (pages of notes in the project's folder)",
+  redstart: "Redstart's own documentation",
 }
 
 const FS_READ_TAGS = ['file', 'open file', 'config', 'settings', 'source code', 'text file', 'log']
@@ -157,6 +159,7 @@ export const BUILTIN_TOOL_METADATA = Object.freeze({
   update_plan: { category: 'interaction', store: S.conversation, tags: ['plan', 'checklist', 'steps', 'todo'], useWhen: 'a task with three or more steps' },
   search_tools: { category: 'discovery', store: S.tools, tags: ['find a tool', 'capability', 'can you'], useWhen: 'a needed tool is not in the list' },
   use_skill: { category: 'interaction', store: S.conversation, tags: ['skill', 'saved instructions', 'workflow', 'how we do it'], useWhen: 'a listed skill fits the task' },
+  redstart_info: { category: 'help', store: S.redstart, tags: ['redstart', 'nest', 'twig', 'how do i', 'help', 'setup', 'https', 'connect', 'profile', 'troubleshoot'], useWhen: 'a question about Redstart itself or this server' },
   call_tool: { category: 'discovery', store: S.tools, tags: ['call by name', 'run a found tool'], useWhen: 'calling a found read-only tool without waiting a turn' },
 })
 

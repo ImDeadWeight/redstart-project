@@ -679,6 +679,26 @@
       }
     },
     {
+      "name": "redstart_info",
+      "description": "Look up how Redstart itself works: Nest, Twig, connecting devices, HTTPS, models and hardware, launch profiles, tools and MCP servers, where data is kept, troubleshooting. Returns numbered passages from Redstart's documentation. Use it for any question about Redstart or this server instead of answering from memory. Example: {\"query\": \"connect my phone\"}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "What to look up, in plain words."
+          },
+          "limit": {
+            "type": "number",
+            "description": "How many passages (default 4, max 6)."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
       "name": "ask_user",
       "description": "Ask the user and wait for the answer. Use it when the answer would change what you produce: the request can be read two ways that lead to different work, a choice only the user can make is open (such as level, scope or format) and a sensible default could well be wrong, or the user asked you to ask. Not for permission, and not for anything the conversation or a tool already tells you. Offer 2 to 4 short options when the answers are predictable; the user can always type their own. If you need several things, ask them together in one call with \"questions\" (up to 4, each with a short \"header\") instead of one call after another, e.g. {\"questions\": [{\"header\": \"Audience\", \"question\": \"Who will read the report?\", \"options\": [\"Executives\", \"Engineers\"]}, {\"header\": \"Length\", \"question\": \"How long should it be?\"}]}. Ask through this tool, not at the end of your reply: a question in your reply ends your turn without an answer, and in a background task it ends the task.",
       "inputSchema": {

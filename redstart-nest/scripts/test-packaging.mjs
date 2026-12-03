@@ -460,6 +460,26 @@ test('🔍 the Docker image runs nestd as a packaged build, never as root', () =
   for (const lib of ['libgomp1', 'libatomic1']) assert(DOCKERFILE.includes(lib), `the runtime image is missing ${lib}`)
 })
 
+// redstart_info (redstart-info plan, piece 1) reads <daemon>/../product-docs
+// and <daemon>/../../docs/configuration.md. Neither is code, so the
+// escaping-import test above cannot see them: an installer without them has
+// a tool that answers "the documentation is missing".
+test('🔍 redstart_info\'s pages ship in the installers and the image, where the daemon looks', () => {
+  const tool = fs.readFileSync(path.join(NEST, 'daemon', 'redstart-info-tool.mjs'), 'utf8')
+  assert(tool.includes("path.join(here, '..', 'product-docs')") && tool.includes("path.join(here, '..', '..', 'docs')"),
+    'redstart-info-tool.mjs moved its corpus; update the staging and this test with it')
+  assert(STAGE_SRC.includes("copyDir(path.join(NEST, 'product-docs'), out('app', 'product-docs')"), 'stage-shell-bundle.mjs does not stage product-docs at app/product-docs')
+  assert(STAGE_SRC.includes("out('docs', 'configuration.md')"), 'stage-shell-bundle.mjs does not stage docs/configuration.md at resources/docs')
+  assert(/cp -r [^;]*redstart-nest\/product-docs[^;]* \/out\/app\//.test(DOCKERFILE), 'the Dockerfile does not copy product-docs into /out/app')
+  assert(DOCKERFILE.includes('cp docs/configuration.md /out/docs/configuration.md'), 'the Dockerfile does not copy docs/configuration.md to /out/docs')
+  const ignore = fs.readFileSync(path.join(REPO, '.dockerignore'), 'utf8').split(/\r?\n/)
+  assert(ignore.includes('!docs/configuration.md') && ignore.indexOf('!docs/configuration.md') > ignore.indexOf('docs'),
+    '.dockerignore excludes docs/ without re-including docs/configuration.md after it')
+  const pages = fs.readdirSync(path.join(NEST, 'product-docs')).filter((f) => f.endsWith('.md'))
+  assert(pages.length >= 8, `expected the product pages in redstart-nest/product-docs, found ${pages.length}`)
+  return `${pages.length} pages + configuration.md`
+})
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

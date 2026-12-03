@@ -24,5 +24,7 @@ chat-ui/android
 redstart-twig
 infra
 docs
+# ...except the one page redstart_info reads (redstart-info-tool.mjs).
+!docs/configuration.md
 tooling
 *.log
