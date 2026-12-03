@@ -271,6 +271,9 @@ jobs:
       - name: "Security: document search is per account; index, citations, sync"
         run: node scripts/test-document-search.mjs
 
+      - name: "redstart_info: Redstart's own pages, found by real questions; always offered"
+        run: node scripts/test-redstart-info.mjs
+
       - name: "Documents: formats written verbatim, tables, the [FILE:] marker"
         run: node scripts/test-document-formats.mjs
 

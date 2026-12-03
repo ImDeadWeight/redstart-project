@@ -74,9 +74,74 @@ export function chunkText(text, { size = CHUNK_CHARS, overlap = CHUNK_OVERLAP } 
     const piece = clean.slice(start, end).trim()
     if (piece) chunks.push(piece)
     if (end >= clean.length) break
-    start = Math.max(end - overlap, start + 1)
+    const next = Math.max(end - overlap, start + 1)
+    // Start the next window on a word, not inside one: a passage that opens
+    // "en has to be encrypted" reads as damaged to a model. Only forward, and
+    // only within the overlap, so nothing between the windows is lost.
+    const space = clean.slice(next, end).search(/\s/)
+    start = space >= 0 && next + space + 1 < end ? next + space + 1 : next
   }
   return chunks
+}
+
+/**
+ * Markdown, cut at its headings (redstart-info plan, piece 1): one passage per
+ * section, so a passage is about one thing and never starts in the middle of
+ * the section before. A section longer than `size` is windowed by chunkText,
+ * and every window after the first is prefixed with the section's heading
+ * line(s), so the words that say what it is about stay with it. The headings
+ * above a section (but not the page's single `#` title) lead each of its
+ * passages too. Headings inside ``` fences are text. Pure; exported for the suite.
+ *
+ * @param {string} text
+ * @param {{ size?: number, overlap?: number }} [opts]
+ * @returns {string[]}
+ */
+export function chunkMarkdown(text, { size = CHUNK_CHARS, overlap = CHUNK_OVERLAP } = {}) {
+  const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n')
+  /** @type {{ trail: string[], body: string[] }[]} */
+  const sections = []
+  /** @type {string[]} the heading line at each level 1-6 */
+  const levels = []
+  let current = { trail: [], body: /** @type {string[]} */ ([]) }
+  let fenced = false
+  for (const line of lines) {
+    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced
+    const h = !fenced && /^(#{1,6})\s+\S/.exec(line)
+    if (h) {
+      sections.push(current)
+      const depth = h[1].length
+      levels.length = depth - 1
+      levels[depth - 1] = line.trim()
+      // The ancestors that are not the page title: a `#` heading leads only its own passage.
+      const trail = levels.slice(0, depth - 1).filter((l, i) => l && !(i === 0 && /^#\s/.test(l)))
+      current = { trail, body: [line] }
+    } else {
+      current.body.push(line)
+    }
+  }
+  sections.push(current)
+
+  const out = []
+  for (const s of sections) {
+    const body = s.body.join('\n').trim()
+    // A heading with nothing under it (a page title right before its first
+    // section) says nothing on its own.
+    if (!body || /^#{1,6}\s[^\n]*$/.test(body)) continue
+    const lead = s.trail.length ? s.trail.join('\n') + '\n' : ''
+    const heading = /^#{1,6}\s/.test(body) ? body.split('\n', 1)[0] : ''
+    const windows = chunkText(body, { size: Math.max(200, size - lead.length), overlap })
+    windows.forEach((w, i) => {
+      const prefix = i === 0 || !heading ? lead : `${lead}${heading}\n`
+      out.push(prefix + w)
+    })
+  }
+  return out
+}
+
+/** Which chunker a file gets: Markdown by its headings, everything else by windows. */
+export function chunkerFor(relPath) {
+  return /\.md$/i.test(relPath) ? chunkMarkdown : chunkText
 }
 
 // ---------------------------------------------------------------------------
@@ -181,8 +246,29 @@ async function db(dir) {
     handle.exec(SCHEMA)
   }
   const entry = { db: handle, file, dirty: false }
+  migrate(entry)
   open.set(file, entry)
   return entry
+}
+
+/**
+ * The index format, in SQLite's user_version. Sync is by mtime, so a file
+ * indexed by an older chunker keeps its old passages until it changes; a
+ * version step forgets exactly what the change affects, and the next sync
+ * re-indexes it.
+ *   2  Markdown cut at its headings (chunkMarkdown)
+ */
+export const INDEX_VERSION = 2
+function migrate(entry) {
+  const h = entry.db
+  const v = rows(h, 'PRAGMA user_version')[0]?.user_version ?? 0
+  if (v >= INDEX_VERSION) return
+  if (v < 2) {
+    h.run("DELETE FROM chunks WHERE lower(path) LIKE '%.md'")
+    h.run("DELETE FROM sources WHERE lower(path) LIKE '%.md'")
+  }
+  h.run(`PRAGMA user_version = ${INDEX_VERSION}`)
+  entry.dirty = true
 }
 
 function persist(entry) {
@@ -215,8 +301,12 @@ function rows(handle, sql, params = []) {
 const toBlob = (v) => (v ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : null)
 const fromBlob = (b) => (b && b.length ? new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)) : null)
 
-/** Readable files under a root, relative and '/'-separated, skipping the trash and links. */
-export function listIndexable(root, { limit = MAX_FILES_PER_SCOPE } = {}) {
+/**
+ * Readable files under a root, relative and '/'-separated, skipping the trash
+ * and links. `include`, when given, keeps only the relative paths it accepts
+ * (redstart_info indexes one file of the repo's docs/ folder this way).
+ */
+export function listIndexable(root, { limit = MAX_FILES_PER_SCOPE, include = null } = {}) {
   const out = []
   const walk = (dir) => {
     let entries
@@ -230,7 +320,9 @@ export function listIndexable(root, { limit = MAX_FILES_PER_SCOPE } = {}) {
       let st
       try { st = fs.lstatSync(full) } catch { continue }
       if (st.size > MAX_FILE_BYTES || st.size === 0) continue
-      out.push({ path: path.relative(root, full).split(path.sep).join('/'), full, mtime: Math.floor(st.mtimeMs), size: st.size })
+      const rel = path.relative(root, full).split(path.sep).join('/')
+      if (include && !include(rel)) continue
+      out.push({ path: rel, full, mtime: Math.floor(st.mtimeMs), size: st.size })
     }
   }
   walk(root)
@@ -255,16 +347,17 @@ function grantCond(grantId) {
  * @param {{ dir: string, scope: string, grantId?: string | null, root: string,
  *           extract: (fullPath: string) => Promise<string>,
  *           embed?: (texts: string[]) => Promise<Float32Array[]|null>,
- *           budgetMs?: number, now?: () => number }} args
+ *           budgetMs?: number, now?: () => number,
+ *           include?: ((relPath: string) => boolean) | null }} args
  * @returns {Promise<{ files: number, indexed: number, removed: number, pending: number, embedded: number, unembedded: number, errors: string[] }>}
  */
-export async function syncScope({ dir, scope, grantId = null, root, extract, embed, budgetMs = 20000, now = Date.now }) {
+export async function syncScope({ dir, scope, grantId = null, root, extract, embed, budgetMs = 20000, now = Date.now, include = null }) {
   const entry = await db(dir)
   const h = entry.db
   const g = grantCond(grantId)
   const gid = grantId ?? null
   const started = now()
-  const onDisk = listIndexable(root)
+  const onDisk = listIndexable(root, { include })
   const known = new Map(rows(h, `SELECT path, mtime, size FROM sources WHERE scope = ? AND ${g.cond}`, [scope, ...g.params]).map((r) => [r.path, r]))
   const present = new Set(onDisk.map((f) => f.path))
   const drop = (p) => {
@@ -288,7 +381,7 @@ export async function syncScope({ dir, scope, grantId = null, root, extract, emb
     let chunks = []
     let error = null
     try {
-      chunks = chunkText(await extract(f.full))
+      chunks = chunkerFor(f.path)(await extract(f.full))
     } catch (err) {
       error = String(err?.message || err).slice(0, 200)
       errors.push(`${f.path}: ${error}`)

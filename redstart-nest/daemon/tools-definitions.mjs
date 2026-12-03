@@ -403,6 +403,10 @@ export const TOOL_CLASSES = {
   ask_user: 'read',
   // Writes only the conversation's own plan, which the client stores.
   update_plan: 'read',
+  // Redstart's own documentation (redstart-info-tool.mjs): pages shipped with
+  // Nest and Nest's own index of them. Always offered, belongs to no
+  // capability, writes nothing.
+  redstart_info: 'read',
   // Reads a saved skill the caller owns or their org's (skills-tool.mjs). It
   // copies the skill's .py files into the conversation's own workspace,
   // where only run_python (its own class and gate) can run them.

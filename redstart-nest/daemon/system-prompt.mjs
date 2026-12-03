@@ -281,6 +281,13 @@ function buildToolPolicy(config, hasTools, toolNames, catalog = null) {
     parts.push('When an answer comes from search_documents, cite each claim with its passage number and file name, and if no passage covers the question, say so instead of answering from general knowledge.')
   }
 
+  // redstart_info (redstart-info plan, piece 1). What the schema cannot say:
+  // a model asked about Redstart describes some other product it half
+  // remembers, settings and menus included, unless told not to.
+  if (has('redstart_info')) {
+    parts.push('For questions about Redstart itself or this server (setup, connecting devices, models, settings, problems), look it up with redstart_info first, and do not describe a feature, menu or setting it does not document.')
+  }
+
   // ask_user (agent-runtime plan §4, 1.1). What the schema cannot say is WHEN.
   // A small model given a way to ask asks instead of retrying a failed tool,
   // and asks for permission it already has; both cost the user a round trip.

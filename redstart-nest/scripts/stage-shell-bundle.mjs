@@ -14,6 +14,10 @@
 //   node/node.exe, node/LICENSE      the pinned Node 26 (tooling/stage-node.mjs)
 //   app/bin, app/daemon       nestd and the daemon
 //   app/dist                         the launcher the admin listener serves
+//   app/product-docs                 the pages redstart_info reads
+//   docs/configuration.md            the one docs/ page it reads too, at the
+//                                    same ../../docs from app/daemon as in
+//                                    a checkout (redstart-info-tool.mjs)
 //   app/node_modules                 production dependencies only (npm ci)
 //   shared/*.mjs                     ../../../shared from app/daemon
 //   chat-ui/                         the chat UI llama-server serves
@@ -96,6 +100,9 @@ function main() {
   copyDir(path.join(NEST, 'bin'), out('app', 'bin'))
   copyDir(path.join(NEST, 'daemon'), out('app', 'daemon'))
   copyDir(path.join(NEST, 'dist'), out('app', 'dist'))
+  copyDir(path.join(NEST, 'product-docs'), out('app', 'product-docs'), (p) => p.endsWith('.md'))
+  fs.mkdirSync(out('docs'))
+  fs.copyFileSync(need(path.join(REPO, 'docs', 'configuration.md')), out('docs', 'configuration.md'))
   for (const f of ['package.json', 'package-lock.json']) fs.copyFileSync(need(path.join(NEST, f)), out('app', f))
   // --ignore-scripts: no production dependency needs an install script, and
   // a release build should not run any.
