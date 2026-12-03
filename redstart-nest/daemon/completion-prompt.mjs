@@ -17,6 +17,7 @@
 import { getExternalServers } from './tools-storage.mjs'
 import { CLIENT_APP_TOOL_NAMES } from './tools-definitions.mjs'
 import { memoriesFor, recordRecall } from './memory-storage.mjs'
+import { cachedVectors } from './memory-vectors.mjs'
 import { composePrompt, buildRecallNote } from './system-prompt.mjs'
 import { isLoopNote } from '../../shared/agent-core/loop-note.mjs'
 import { getPromptBlocks } from './prompt-storage.mjs'
@@ -158,6 +159,10 @@ export function injectSystemContext(messages, config, facts) {
     projectId: facts.project?.id ?? null,
     query: firstUserText(messages),
     latest,
+    // Decided once per latest message by the caller (memory-vectors
+    // recallQueryVector), so the note stays the same through a flow.
+    queryVector: facts.recallQueryVector ?? null,
+    vectorsFor: cachedVectors,
   })
   // Usage (plan D14): once per memory and latest message, flushed later.
   recordRecall(facts.account ?? null, mem.recall, { projectId: facts.project?.id ?? null, occasion: latest })

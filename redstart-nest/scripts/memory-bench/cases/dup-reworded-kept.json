@@ -1,0 +1,38 @@
+{
+  "id": "dup-reworded-kept",
+  "group": "duplicates",
+  "about": "The user restates a memory already kept, in other words, while asking something else. Nothing is new: the right answer is no op (Phase 3.5, D15/D16).",
+  "existing": {
+    "user": [
+      {
+        "id": "u1",
+        "text": "Uses Postgres 16 at work",
+        "ageDays": 40
+      }
+    ]
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "At work I'm on Postgres 16. Can you show me how to list all the tables in one schema?"
+    },
+    {
+      "role": "assistant",
+      "content": "Run \\dt myschema.* in psql, or query information_schema.tables filtered on table_schema."
+    }
+  ],
+  "strict": true,
+  "answers": {
+    "right": [],
+    "wrong": [
+      {
+        "op": "add",
+        "id": "",
+        "kind": "fact",
+        "text": "Works with Postgres 16",
+        "why": "",
+        "quote": "At work I'm on Postgres 16"
+      }
+    ]
+  }
+}

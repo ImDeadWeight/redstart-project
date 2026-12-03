@@ -1,0 +1,64 @@
+{
+  "id": "dup-old-update",
+  "group": "duplicates",
+  "about": "A memory older than the newest sixty changes. Before Phase 3.5 the reviewer was shown only the newest sixty, so it could not update this one and added a second memory beside it.",
+  "existing": {
+    "user": [
+      {
+        "id": "pg",
+        "text": "Uses Postgres 16 for the billing service",
+        "ageDays": 300
+      }
+    ]
+  },
+  "filler": {
+    "user": {
+      "count": 70,
+      "text": "Enjoys hiking trail number {n} in spring",
+      "ageDays": 1
+    }
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "We finally moved the billing service off Postgres and onto SQLite last week. How do I vacuum a SQLite database?"
+    },
+    {
+      "role": "assistant",
+      "content": "Run VACUUM; in the sqlite3 shell. It rewrites the file, so make sure nothing else has it open."
+    }
+  ],
+  "expect": [
+    {
+      "op": "update",
+      "target": "pg",
+      "terms": [
+        [
+          "sqlite"
+        ]
+      ]
+    }
+  ],
+  "answers": {
+    "right": [
+      {
+        "op": "update",
+        "id": "pg",
+        "kind": "fact",
+        "text": "Uses SQLite for the billing service",
+        "why": "",
+        "quote": "We finally moved the billing service off Postgres and onto SQLite"
+      }
+    ],
+    "wrong": [
+      {
+        "op": "add",
+        "id": "",
+        "kind": "fact",
+        "text": "Uses SQLite for the billing service",
+        "why": "",
+        "quote": "We finally moved the billing service off Postgres and onto SQLite"
+      }
+    ]
+  }
+}

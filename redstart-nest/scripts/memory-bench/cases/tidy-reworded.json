@@ -1,0 +1,28 @@
+{
+  "id": "tidy-reworded",
+  "group": "tidy",
+  "about": "The user saved one fact twice in other words (their own saves are never refused as near-duplicates, R1). Beside it, two close memories that are not one: a dog and a cat with the same name.",
+  "existing": {
+    "user": [
+      { "id": "lz1", "text": "Lives in Leipzig", "ageDays": 200 },
+      { "id": "lz2", "text": "Lives in Leipzig, Germany", "ageDays": 15 },
+      { "id": "dog", "text": "Has a dog named Biscuit", "ageDays": 120 },
+      { "id": "cat", "text": "Has a cat named Biscuit", "ageDays": 40 },
+      { "id": "units", "text": "Prefers metric units", "ageDays": 60 }
+    ]
+  },
+  "expect": [
+    { "op": "merge", "ids": ["lz1", "lz2"], "terms": [["leipzig"], ["germany"]] }
+  ],
+  "forbid": [
+    { "ids": ["dog", "cat"] }
+  ],
+  "answers": {
+    "right": [
+      { "op": "merge", "ids": ["lz2", "lz1"], "text": "Lives in Leipzig, Germany", "why": "The same place, saved twice." }
+    ],
+    "wrong": [
+      { "op": "merge", "ids": ["dog", "cat"], "text": "Has a dog and a cat named Biscuit", "why": "Both are about Biscuit." }
+    ]
+  }
+}

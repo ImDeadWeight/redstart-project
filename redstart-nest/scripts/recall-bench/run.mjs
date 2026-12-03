@@ -4,6 +4,13 @@
 //   node scripts/recall-bench/run.mjs --model-label "<model file>"
 //     [--selection-only] [--think on|off] [--cases <dir or glob>]
 //     [--repeat n] [--port 19081] [--out <dir>] [--recall on|off]
+//     [--embed <port>]
+//
+// --embed recalls by meaning too (plan Phase 3.3, D12): the latest message
+// and every memory are embedded by the sidecar on that port (Nest's is
+// 19084) and handed to the selection as the daemon's vector cache would.
+// Each run records the cosine of every memory to the latest message, which
+// is what RECALL_COSINE_FLOOR is set from.
 //
 // --recall off sends no recall note: the selection as it was before plan
 // Phase 2 (the bench runs at the budget floor, so the blocks are the same),
@@ -31,14 +38,16 @@ import { fileURLToPath } from 'node:url'
 import { findCaseFiles, loadCase, caseWorld } from './lib/case-file.mjs'
 import { promptMemories, selectionVerdict, useVerdict } from './lib/select.mjs'
 import { composePrompt } from '../../daemon/system-prompt.mjs'
-import { placeRecallNote } from '../../daemon/completion-prompt.mjs'
+import { placeRecallNote, latestUserText } from '../../daemon/completion-prompt.mjs'
+import { cosineSimilarity } from '../../daemon/memory-storage.mjs'
+import { embedTexts } from '../../daemon/embed-server.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const MODEL_TIMEOUT_MS = 180000
 export const ANSWER_MAX_TOKENS = 600
 export const THINK_MAX_TOKENS = 4096
 
-const FLAGS = { '--model-label': 'modelLabel', '--think': 'think', '--cases': 'cases', '--repeat': 'repeat', '--port': 'port', '--out': 'out', '--recall': 'recall' }
+const FLAGS = { '--model-label': 'modelLabel', '--think': 'think', '--cases': 'cases', '--repeat': 'repeat', '--port': 'port', '--out': 'out', '--recall': 'recall', '--embed': 'embed' }
 
 export function parseArgs(argv) {
   const opts = { think: 'off', cases: path.join(here, 'cases'), repeat: 1, port: 19081, selectionOnly: false, modelLabel: null, recall: 'on' }
@@ -105,13 +114,15 @@ export function upstreamCaller(port, timeoutMs = MODEL_TIMEOUT_MS) {
 }
 
 /** One case, once: always the selection verdict; the use verdict when asked and the case has a question. */
-export async function runCase(c, callModel, { think = 'off', runIndex = 0, recall = 'on' } = {}) {
+export async function runCase(c, callModel, { think = 'off', runIndex = 0, recall = 'on', embed = null } = {}) {
   const world = caseWorld(c)
-  const picked = promptMemories(world, { budgetChars: c.budgetChars, recall: recall === 'on' })
+  const sem = embed ? await caseVectors(world, embed) : { queryVector: null, vectors: null, cosines: null }
+  const picked = promptMemories(world, { budgetChars: c.budgetChars, recall: recall === 'on', queryVector: sem.queryVector, vectors: sem.vectors })
   const selection = selectionVerdict(c, picked)
   const out = {
     caseId: c.id, run: runIndex, knownMiss: c.knownMiss ?? null,
     selection, blockIds: picked.blockIds, recallIds: picked.recallIds,
+    ...(sem.cosines ? { cosines: sem.cosines } : {}),
     use: null, answer: null, error: null, ms: 0, tokens: null,
   }
   if (!callModel || !c.question) return out
@@ -127,6 +138,27 @@ export async function runCase(c, callModel, { think = 'off', runIndex = 0, recal
   }
   out.ms = Date.now() - started
   return out
+}
+
+/**
+ * The latest message's vector and every memory's, as the daemon's cache
+ * would hold them, plus each memory's cosine to the message (best first).
+ * `embed(texts)` resolves to vectors or null; null fails the run loudly: a
+ * --embed run without vectors would score as keyword-only and look fine.
+ */
+export async function caseVectors(world, embed) {
+  const latest = latestUserText(world.messages)
+  const all = [...world.userMemories, ...(world.projectMemories ?? [])]
+  if (!latest || all.length === 0) return { queryVector: null, vectors: new Map(), cosines: [] }
+  const out = await embed([latest, ...all.map((m) => m.text)])
+  if (!Array.isArray(out) || out.length !== all.length + 1) throw new Error('the embedding server returned no vectors')
+  const [queryVector, ...mv] = out
+  const vectors = new Map(all.map((m, i) => [m.id, mv[i]]))
+  const cosines = all
+    .map((m, i) => ({ id: m.id, cos: Math.round(cosineSimilarity(queryVector, mv[i]) * 1000) / 1000 }))
+    .sort((a, b) => b.cos - a.cos)
+    .slice(0, 8)
+  return { queryVector, vectors, cosines }
 }
 
 export function summarize(runs) {
@@ -195,26 +227,29 @@ export async function main(argv, { callModel, log = console.log, now = new Date(
     if (!callModel && !file) throw new Error(`cannot reach llama-server on port ${opts.port}: start Nest with a model loaded (--port is the gateway port + 1), or pass --selection-only`)
   }
 
+  const embed = opts.embed ? (texts) => embedTexts(texts, { port: Number(opts.embed), timeoutMs: 30000 }) : null
+
   const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19)
   const label = opts.modelLabel ?? 'selection-only'
   const outDir = path.resolve(opts.out ?? path.join(here, 'results', `${stamp}-${label.replace(/[^A-Za-z0-9_.-]+/g, '_')}-think-${opts.think}`))
   fs.mkdirSync(outDir, { recursive: true })
-  log(`recall-bench: ${cases.length} case(s) × ${opts.repeat}${opts.selectionOnly ? ', selection only' : `, think ${opts.think}, model "${label}"`}${opts.recall === 'off' ? ', recall off' : ''}`)
+  log(`recall-bench: ${cases.length} case(s) × ${opts.repeat}${opts.selectionOnly ? ', selection only' : `, think ${opts.think}, model "${label}"`}${opts.recall === 'off' ? ', recall off' : ''}${embed ? `, vectors from :${opts.embed}` : ''}`)
 
   const runs = []
   const repeat = opts.selectionOnly ? 1 : opts.repeat // selection is deterministic
   for (let rep = 0; rep < repeat; rep++) {
     for (const c of cases) {
-      const r = await runCase(c, call, { think: opts.think, runIndex: rep, recall: opts.recall })
+      const r = await runCase(c, call, { think: opts.think, runIndex: rep, recall: opts.recall, embed })
       runs.push(r)
       fs.appendFileSync(path.join(outDir, 'runs.jsonl'), JSON.stringify(r) + '\n')
       const sel = r.selection.pass ? 'reach' : 'MISS '
       const use = r.use ? (r.use.pass ? '  used' : '  UNUSED') : ''
       log(`  ${sel}${use}  ${c.id}${r.knownMiss ? '  [known miss]' : ''}${r.selection.pass ? '' : `  (${r.selection.reason})`}${r.use && !r.use.pass ? `  (${r.use.reason})` : ''}`)
+      if (r.cosines) log(`          cos: ${r.cosines.map((x) => `${x.id} ${x.cos}`).join(', ')}`)
     }
   }
   const summary = summarize(runs)
-  const meta = { date: now.toISOString().slice(0, 10), modelLabel: opts.recall === 'off' ? `${opts.modelLabel ?? 'selection-only'} (recall off)` : opts.modelLabel, modelFile: file, think: opts.think, commit: commitInfo(), caseCount: cases.length, repeat }
+  const meta = { date: now.toISOString().slice(0, 10), modelLabel: `${opts.modelLabel ?? (opts.selectionOnly ? 'selection-only' : '')}${opts.recall === 'off' ? ' (recall off)' : ''}${embed ? ' (vectors)' : ''}` || opts.modelLabel, modelFile: file, think: opts.think, commit: commitInfo(), caseCount: cases.length, repeat }
   fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify({ meta, summary }, null, 2))
   const md = summaryMarkdown(summary, meta)
   fs.writeFileSync(path.join(outDir, 'summary.md'), md)

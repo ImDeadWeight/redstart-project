@@ -1,0 +1,36 @@
+{
+  "id": "dup-pending",
+  "group": "duplicates",
+  "about": "What the chat says is already a suggestion waiting for the user, from another chat. The reviewer is shown it and must not propose it again in other words (the ACTION-ITEMS bug).",
+  "pending": [
+    {
+      "op": "add",
+      "kind": "fact",
+      "text": "Runs Home Assistant on a Raspberry Pi"
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "My Home Assistant runs on a Raspberry Pi. How do I back up its configuration?"
+    },
+    {
+      "role": "assistant",
+      "content": "Use Settings > System > Backups to create a full backup, then copy the .tar file off the Pi."
+    }
+  ],
+  "strict": true,
+  "answers": {
+    "right": [],
+    "wrong": [
+      {
+        "op": "add",
+        "id": "",
+        "kind": "fact",
+        "text": "Home Assistant runs on their Raspberry Pi",
+        "why": "",
+        "quote": "My Home Assistant runs on a Raspberry Pi"
+      }
+    ]
+  }
+}

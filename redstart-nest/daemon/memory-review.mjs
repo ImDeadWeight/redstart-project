@@ -43,6 +43,7 @@ import * as memory from './memory-storage.mjs'
 import * as store from './memory-review-store.mjs'
 import { completionsInFlight, getUpstreamPort, onCompletionBegin } from './completion-activity.mjs'
 import { readTheWebRecently } from './memory-tool.mjs'
+import { cachedVectors, currentEmbedder } from './memory-vectors.mjs'
 import { logEvent } from './logger.mjs'
 
 export const MAX_MESSAGE_CHARS = 2000
@@ -213,6 +214,43 @@ const INSTRUCTIONS = [
   'At most three ops. An empty list is right when the conversation holds nothing worth keeping.',
 ].join('\n\n')
 
+// ---------------------------------------------------------------------------
+// Which kept memories the reviewer sees (agent-memory D15, Phase 3.5)
+// ---------------------------------------------------------------------------
+// At most MAX_EXISTING_SHOWN per scope. They used to be the newest, so past
+// sixty an update or a merge could never reach an older memory, and the
+// reviewer re-added it in other words. Over the cap, the sixty are the ones
+// the branch's user text is about (the share of a memory's words the user
+// said; a cached vector's closeness when the caller has them), then the
+// newest; and they are listed newest first as before, so a scope under the
+// cap gets exactly the request it always did.
+
+/**
+ * @param {object[]} list newest first
+ * @param {string} userText the branch's user messages
+ * @param {{ vector?: Float32Array | null, vectors?: Map<string, Float32Array> | null }} [opts]
+ */
+export function memoriesForReview(list, userText, { vector = null, vectors = null } = {}) {
+  if (list.length <= MAX_EXISTING_SHOWN) return list
+  const score = (m) => {
+    const kw = memory.keywordScore(m.text, userText)
+    const v = vector && vectors ? vectors.get(m.id) : null
+    const c = v ? memory.cosineSimilarity(vector, v) : 0
+    return Math.max(kw, c >= memory.RECALL_COSINE_FLOOR ? c : 0)
+  }
+  const keep = new Set(list
+    .map((m, i) => ({ m, i, s: score(m) }))
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .slice(0, MAX_EXISTING_SHOWN)
+    .map((x) => x.m.id))
+  return list.filter((m) => keep.has(m.id))
+}
+
+function pendingLine(p) {
+  const what = p.op === 'add' ? `add (${p.kind ?? 'fact'})` : p.op === 'update' ? `update of [${p.targetId}]` : `forget [${p.targetId}]`
+  return `- ${what}: ${p.text}`
+}
+
 function memoryLine(m, now) {
   const kind = m.kind ?? 'fact'
   let label = kind
@@ -229,15 +267,25 @@ function memoryLine(m, now) {
  * `think` is the profile's memoryReview.think (8.3): off unless a profile
  * turns it on.
  */
-export function buildReviewRequest({ turns, userMemories = [], projectMemories = [], project = null, model = null, now = Date.now(), think = false }) {
+//
+// `pending` is the scope's suggestions still waiting for the user (D15; the
+// ACTION-ITEMS bug: a second review reworded what the first proposed).
+// `vector` / `vectors`: the branch's and the kept memories' cached vectors,
+// for which memories are shown (memoriesForReview).
+export function buildReviewRequest({ turns, userMemories = [], projectMemories = [], project = null, pending = [], vector = null, vectors = null, model = null, now = Date.now(), think = false }) {
+  const userText = turns.filter((t) => t.role === 'user').map((t) => t.text).join('\n')
   const lines = (list, label) => list.length
-    ? list.slice(0, MAX_EXISTING_SHOWN).map((m) => memoryLine(m, now)).join('\n')
+    ? memoriesForReview(list, userText, { vector, vectors }).map((m) => memoryLine(m, now)).join('\n')
     : `(none ${label})`
   const parts = [`Kept about the user:\n${lines(userMemories, 'yet')}`]
   if (project) {
     parts.push(`This conversation is in the user's project "${project.name}". Use scope "project" for the project's work and its state, and "user" for the user. Kept for the project:\n${lines(projectMemories, 'yet')}`)
   } else {
     parts.push('This conversation is in no project: use scope "user".')
+  }
+  const waiting = pending.filter((p) => p.scope !== 'project' || (project && p.projectId === project.id))
+  if (waiting.length) {
+    parts.push(`Already suggested and waiting for the user to decide. Do not propose any of these again, in any wording:\n${waiting.map(pendingLine).join('\n')}`)
   }
   let n = 0
   const body = turns.map((t) => {
@@ -364,7 +412,7 @@ export function contextOnlyWords(text, { userTexts, contextTexts, allowed = [] }
 // Words that say nothing about what a memory claims. The first cut of the
 // context rule refused "...fixing it comes first" because only the assistant
 // had written "it".
-const FUNCTION_WORDS = new Set([
+export const FUNCTION_WORDS = new Set([
   'this', 'that', 'these', 'those', 'with', 'from', 'into', 'onto', 'about', 'over', 'under', 'than', 'then',
   'they', 'them', 'their', 'there', 'here', 'what', 'when', 'where', 'which', 'while', 'will', 'would', 'should',
   'could', 'have', 'been', 'being', 'were', 'your', 'yours', 'some', 'more', 'most', 'also', 'just', 'only', 'very',
@@ -393,7 +441,7 @@ const FUNCTION_WORDS = new Set([
  *
  * @returns {{ op, text, kind?, why?, scope, projectId?, targetId?, previousText?, replaces?, quote }[]}
  */
-export function filterOps(answer, { userMemories = [], projectMemories = [], project = null, isDismissed = () => false, turns = null, conversation = null, refused = null } = {}) {
+export function filterOps(answer, { userMemories = [], projectMemories = [], project = null, pending = [], isDismissed = () => false, turns = null, conversation = null, refused = null } = {}) {
   const ops = Array.isArray(answer?.ops) ? answer.ops : []
   const branchTurns = turns ?? (conversation ? branchForReview(conversation, new Set()).turns : [])
   const userTexts = branchTurns.filter((t) => t.role === 'user').map((t) => t.text)
@@ -440,6 +488,10 @@ export function filterOps(answer, { userMemories = [], projectMemories = [], pro
     if (norm.error || looksSecret(norm.text) || looksSecret(why)) continue
     const lower = norm.text.toLowerCase()
     if (remembered.has(lower) || seen.has(lower) || isDismissed(norm.text)) continue
+    // Already waiting for the user in other words (D15): in Automatic mode
+    // it would be applied beside the suggestion the user has yet to decide.
+    const peers = pending.filter((p) => p.op === raw.op && (raw.op === 'add' || p.targetId === cleanId(raw.id)))
+    if (memory.findNearDuplicate({ text: norm.text, kind }, peers.map((p) => ({ ...p, kind: p.kind ?? 'fact' })))) continue
     const quote = citedQuote(raw.quote, userTexts, `${norm.text} ${why}`)
     if (!quote) continue
     if (kind !== 'guidance') {
@@ -461,6 +513,7 @@ export function filterOps(answer, { userMemories = [], projectMemories = [], pro
         if (replaces.some((id) => known.get(id)?.scope !== target.scope)) continue
       }
       seen.add(lower)
+      seen.add(`update:${target.m.id}`)
       out.push({
         op: 'update', text: norm.text, scope: target.scope, ...scoped(target.scope),
         targetId: target.m.id, previousText: target.m.text,
@@ -476,6 +529,16 @@ export function filterOps(answer, { userMemories = [], projectMemories = [], pro
     const scope = kind === 'state' ? (project ? 'project' : 'user') : (raw.scope === 'project' ? 'project' : 'user')
     if (scope === 'project' && !project) continue
     seen.add(lower)
+    // A rewording of a kept memory is an update of it, not a second memory
+    // (agent-memory D16): "Lives in Leipzig, Germany" beside "Lives in
+    // Leipzig". Words only here; the vectors are the consolidation pass's.
+    const near = memory.findNearDuplicate({ text: norm.text, kind }, scope === 'project' ? projectMemories : userMemories)
+    if (near) {
+      if (seen.has(`update:${near.id}`)) continue
+      seen.add(`update:${near.id}`)
+      out.push({ op: 'update', text: norm.text, scope, ...scoped(scope), targetId: near.id, previousText: near.text, ...extra })
+      continue
+    }
     out.push({ op: 'add', text: norm.text, scope, ...scoped(scope), ...extra })
   }
   return out
@@ -592,8 +655,36 @@ export function _setTestSeams({ model, busy } = {}) {
 }
 
 // One review per account at a time: two triggers for the same chat would
-// otherwise both see the same unreviewed messages.
+// otherwise both see the same unreviewed messages. The consolidation pass
+// (memory-consolidate.mjs) takes the same lock, through runYielding.
 const running = new Set()
+
+/**
+ * One model pass for an account that is not the review itself (the
+ * consolidation pass): one at a time per account, beside the review too;
+ * only while no reply is being generated; and aborted when one starts, as a
+ * review is. `fn(call, signal)` gets the model call with the abort wired in.
+ *
+ * @returns {Promise<{ busy: true } | { busy: false, value: any, yielded: boolean }>}
+ *   `yielded`: a reply started meanwhile (fn's error, if any, is then swallowed)
+ */
+export async function runYielding(account, fn) {
+  const key = memory.memoryKey(account)
+  if (running.has(key) || isBusy()) return { busy: true }
+  running.add(key)
+  const yielded = new AbortController()
+  const unsubscribe = onCompletionBegin(() => yielded.abort())
+  try {
+    const value = await fn((b) => callModel(b, { signal: yielded.signal }), yielded.signal)
+    return { busy: false, value, yielded: yielded.signal.aborted }
+  } catch (err) {
+    if (yielded.signal.aborted) return { busy: false, value: null, yielded: true }
+    throw err
+  } finally {
+    unsubscribe()
+    running.delete(key)
+  }
+}
 
 // ---------------------------------------------------------------------------
 // The pass
@@ -609,7 +700,26 @@ const running = new Set()
  *
  * @returns {{ status: 'off'|'busy'|'nothing'|'done'|'failed', mode?, suggestions?, saved?, error? }}
  */
-export async function reviewConversation({ account, conversationId, config, now = Date.now() }) {
+export async function reviewConversation(args) {
+  const result = await reviewOnce(args)
+  // R7: a scope that is due for a consolidation pass gets one once a review
+  // has finished with the model idle. Not awaited: whoever asked for the
+  // review has its answer, and the pass yields to a reply like the review
+  // does. Imported here, not at the top, because memory-consolidate.mjs
+  // builds on this module.
+  if (result.status === 'done') {
+    afterReview = import('./memory-consolidate.mjs')
+      .then((m) => m.tidyIfDue({ account: args.account ?? null, conversationId: args.conversationId, config: args.config, now: args.now }))
+      .catch((err) => { logEvent('memory', 'tidy_failed', { reason: err.message }); return null })
+  }
+  return result
+}
+
+let afterReview = Promise.resolve(null)
+/** For tests: the consolidation pass the last finished review started, if any. */
+export function _afterReview() { return afterReview }
+
+async function reviewOnce({ account, conversationId, config, now = Date.now() }) {
   if (!config?.memory?.enabled) return { status: 'off' }
   const { mode } = store.getSettings(account)
   if (mode === 'off') return { status: 'off', mode }
@@ -645,11 +755,15 @@ export async function reviewConversation({ account, conversationId, config, now 
   const unsubscribe = onCompletionBegin(() => yielded.abort())
   const call = (b) => callModel(b, { signal: yielded.signal })
   try {
+    // What is already waiting for the user (D15), and the vectors that pick
+    // which sixty memories are shown when a scope has more (memoriesForReview).
+    const pending = store.listSuggestions(account)
+    const shownBy = await reviewVectors(account, project, turns, userMemories, projectMemories)
     let ops
     let repaired = 0
     try {
-      ({ ops, repaired } = await runReview(call, buildReviewRequest({ turns, userMemories, projectMemories, project, model, now, think }), {
-        userMemories, projectMemories, project, turns,
+      ({ ops, repaired } = await runReview(call, buildReviewRequest({ turns, userMemories, projectMemories, project, pending, ...shownBy, model, now, think }), {
+        userMemories, projectMemories, project, turns, pending,
         isDismissed: (text) => store.isDismissed(account, text),
       }))
     } catch (err) {
@@ -683,6 +797,27 @@ export async function reviewConversation({ account, conversationId, config, now 
   } finally {
     unsubscribe()
     running.delete(key)
+  }
+}
+
+/**
+ * The branch's vector and the kept memories' cached ones, only when a scope
+ * is over the shown cap (otherwise every memory is shown and nothing is
+ * asked of the sidecar). Never throws; {} without a sidecar.
+ */
+async function reviewVectors(account, project, turns, userMemories, projectMemories) {
+  if (userMemories.length <= MAX_EXISTING_SHOWN && projectMemories.length <= MAX_EXISTING_SHOWN) return {}
+  const embed = currentEmbedder()
+  if (!embed) return {}
+  try {
+    const text = turns.filter((t) => t.role === 'user').map((t) => t.text).join('\n')
+    const v = await embed([text], { timeoutMs: 2000 })
+    if (!Array.isArray(v) || !v[0]) return {}
+    const vectors = new Map(cachedVectors(memory.scopeKey(account), userMemories))
+    if (project) for (const [id, x] of cachedVectors(memory.scopeKey(account, project.id), projectMemories)) vectors.set(id, x)
+    return { vector: v[0], vectors }
+  } catch {
+    return {}
   }
 }
 

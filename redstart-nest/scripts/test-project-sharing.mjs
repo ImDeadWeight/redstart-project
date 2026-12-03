@@ -243,6 +243,8 @@ await test('owner-keyed project memory moves to the project\'s key', async () =>
   const data = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { accounts: {} }
   data.accounts[`${ALICE.id}#project:legacy-1`] = [{ id: 'm-old', text: 'Kept from before', createdAt: 1 }]
   fs.writeFileSync(file, JSON.stringify(data))
+  // At daemon startup since agent-memory D19; a read no longer writes.
+  assert(memory.migrateLegacyMemoryKeys() === 1, 'the legacy key was not moved')
   assert(memory.listMemories(BOB, { projectId: 'legacy-1' }).some((m) => m.text === 'Kept from before'), 'legacy project memory lost')
   assert(!Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')).accounts).some((k) => k.endsWith('#project:legacy-1') && !k.startsWith('#')), 'old key left behind')
 })

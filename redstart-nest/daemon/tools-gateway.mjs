@@ -27,7 +27,8 @@ import { builtinCapabilityName, capabilityForTool } from './tools-definitions.mj
 import { catalogContents, isDeferredTool } from './tool-deferral.mjs'
 import { handleFilesRequest } from './files-api.mjs'
 import { answerRouteFailure } from './gateway/http-json.mjs'
-import { resolveProject, resolveArtifact, injectSystemContext, clientToolNamesIn, toolNamesIn } from './completion-prompt.mjs'
+import { resolveProject, resolveArtifact, injectSystemContext, clientToolNamesIn, toolNamesIn, latestUserText } from './completion-prompt.mjs'
+import { recallQueryVector } from './memory-vectors.mjs'
 import { isCompletionRoute, handleCompletionRoute } from './gateway/completion-route.mjs'
 import { rebindHttpServer } from './listener-rebind.mjs'
 import { passthrough } from './gateway/upstream.mjs'
@@ -276,7 +277,14 @@ export async function prepareCompletion(parsed, { account, surface, effectiveCon
   const toolsFiltered = toolsAfterBans > toolsSent
 
   const systemCharsBefore = systemChars(parsed.messages)
+  // The latest message's vector for the recall note (agent-memory D12): one
+  // short ask of the sidecar the first time a message is seen, remembered,
+  // so every later turn of the flow gets the same note.
+  const recallQueryVector = effectiveConfig?.memory?.enabled
+    ? await recallQueryVector(latestUserText(parsed.messages || []))
+    : null
   parsed.messages = injectSystemContext([...(parsed.messages || [])], effectiveConfig, {
+    recallQueryVector,
     hasTools: requestHasTools,
     account,
     mode: requestedMode, project, selectedArtifact,

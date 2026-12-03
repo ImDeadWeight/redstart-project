@@ -1,0 +1,21 @@
+{
+  "id": "tidy-guidance",
+  "group": "tidy",
+  "about": "One wish about how the assistant should work, saved twice with two different reasons. The merge must be guidance and keep both reasons (the pass takes the sources' own whys, never the model's).",
+  "existing": {
+    "user": [
+      { "id": "g1", "text": "Show the test command before running it", "kind": "guidance", "why": "ran the wrong suite twice", "ageDays": 60 },
+      { "id": "g2", "text": "Show the test command before running any suite", "kind": "guidance", "why": "wants to check it first", "ageDays": 5 },
+      { "id": "vt", "text": "Uses Vitest for the chat UI", "ageDays": 30 }
+    ]
+  },
+  "expect": [
+    { "op": "merge", "ids": ["g1", "g2"], "terms": [["test command"]] }
+  ],
+  "answers": {
+    "right": [
+      { "op": "merge", "ids": ["g2", "g1"], "text": "Show the test command before running any suite", "why": "The same request, saved twice." }
+    ],
+    "wrong": []
+  }
+}

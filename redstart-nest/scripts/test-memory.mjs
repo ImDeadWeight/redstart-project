@@ -400,6 +400,240 @@ await test('the memory budget scales with the launched context: floor, 2.5%, cap
   assert(at(65536) > 3 * at(4096), `64k carried ${at(65536)} memories, 4k ${at(4096)}`)
 })
 
+console.log('\n-- the store reads the file once per change (agent-memory plan D19) --')
+
+await test('reads share one parsed file until it changes; an outside write is seen', () => {
+  const DORA = { id: 'dora-4', username: 'dora' }
+  const r = store.saveMemory(DORA, 'Keeps bees on the allotment')
+  const a = store.getMemory(DORA, r.memory.id)
+  assert(store.getMemory(DORA, r.memory.id) === a, 'a second read parsed the file again')
+  const data = JSON.parse(fs.readFileSync(memFile(), 'utf8'))
+  data.accounts[DORA.id][0].text = 'Keeps bees and hens on the allotment'
+  fs.writeFileSync(memFile(), JSON.stringify(data))
+  eq(store.getMemory(DORA, r.memory.id).text, 'Keeps bees and hens on the allotment', 'an outside edit was not seen')
+})
+
+await test('a record a reader gets cannot be changed in place', () => {
+  const DORA = { id: 'dora-4', username: 'dora' }
+  const m = store.listMemories(DORA)[0]
+  let threw = false
+  try { m.text = 'changed' } catch { threw = true }
+  assert(threw, 'a shared record was writable')
+  let threwNested = false
+  try { m.source.conversationId = 'x' } catch { threwNested = true }
+  assert(threwNested, 'a shared record\'s source was writable')
+  const u = store.updateMemory(DORA, m.id, 'Keeps three hives on the allotment')
+  assert(u.ok && store.getMemory(DORA, m.id).text === 'Keeps three hives on the allotment', 'a write after a frozen read failed')
+})
+
+await test('reading never writes: an owner-keyed project key waits for the startup migration', () => {
+  const data = JSON.parse(fs.readFileSync(memFile(), 'utf8'))
+  data.accounts['dora-4#project:old-1'] = [{ id: 'm-legacy', text: 'From before projects were shared', createdAt: 1 }]
+  fs.writeFileSync(memFile(), JSON.stringify(data))
+  const before = fs.readFileSync(memFile(), 'utf8')
+  store.listMemories({ id: 'dora-4' }, { projectId: 'old-1' })
+  store.listMemories({ id: 'dora-4' })
+  eq(fs.readFileSync(memFile(), 'utf8'), before, 'a read wrote the file')
+  eq(store.migrateLegacyMemoryKeys(), 1, 'keys moved')
+  assert(store.listMemories({ id: 'dora-4' }, { projectId: 'old-1' }).some((m) => m.id === 'm-legacy'), 'the legacy memory was lost')
+  eq(store.migrateLegacyMemoryKeys(), 0, 'a second run moved something')
+})
+
+console.log('\n-- vectors cached at save (agent-memory plan D17) --')
+
+const vec = await import('../daemon/memory-vectors.mjs')
+const { EMBED_MODEL } = await import('../daemon/embed-model.mjs')
+// A deterministic 384-d "embedding": one hot slot per word, so related texts share slots.
+function fakeVector(t) {
+  const v = new Float32Array(EMBED_MODEL.dimensions)
+  for (const w of store.tokens(t)) {
+    let h = 0
+    for (const ch of w) h = (h * 31 + ch.charCodeAt(0)) % EMBED_MODEL.dimensions
+    v[h] += 1
+  }
+  return v
+}
+function countingEmbed() {
+  const calls = []
+  const embed = async (texts) => { calls.push(texts.length); return texts.map(fakeVector) }
+  return { embed, calls, embedded: () => calls.reduce((a, b) => a + b, 0) }
+}
+const vecFile = () => path.join(configDir(), 'memory-vectors.json')
+
+await test('a fill embeds only what is missing or stale, and drops what is gone', async () => {
+  const EVE = { id: 'eve-5', username: 'eve' }
+  const key = store.scopeKey(EVE)
+  const a = store.saveMemory(EVE, 'Uses Postgres 16 at work').memory
+  const b = store.saveMemory(EVE, 'Runs a Raspberry Pi as a home server').memory
+  const e1 = countingEmbed()
+  eq(await vec.fillVectors(key, store.listMemories(EVE), e1.embed), 2, 'first fill')
+  eq(vec.cachedVectors(key, store.listMemories(EVE)).size, 2, 'both cached')
+  const e2 = countingEmbed()
+  eq(await vec.fillVectors(key, store.listMemories(EVE), e2.embed), 0, 'second fill embedded something')
+  eq(e2.embedded(), 0, 'texts sent on a full cache')
+  store.updateMemory(EVE, a.id, 'Uses Postgres 17 at work')
+  eq(vec.cachedVectors(key, store.listMemories(EVE)).size, 1, 'an edited memory kept its old vector')
+  const e3 = countingEmbed()
+  await vec.fillVectors(key, store.listMemories(EVE), e3.embed)
+  eq(e3.embedded(), 1, 'only the edited memory is re-embedded')
+  store.deleteMemory(EVE, b.id)
+  await vec.fillVectors(key, store.listMemories(EVE), countingEmbed().embed)
+  const onDisk = JSON.parse(fs.readFileSync(vecFile(), 'utf8'))
+  eq(Object.keys(onDisk.scopes[key]), [a.id], 'the deleted memory\'s vector is still stored')
+  eq(onDisk.model, EMBED_MODEL.label, 'the file names its model')
+})
+
+await test('a sidecar that fails keeps what it returned; a file from another model is dropped', async () => {
+  const FAY = { id: 'fay-6', username: 'fay' }
+  const key = store.scopeKey(FAY)
+  for (let i = 0; i < vec.FILL_BATCH + 3; i++) store.saveMemory(FAY, `Fact number ${i} about the orchard`)
+  let n = 0
+  const flaky = async (texts) => (n++ === 0 ? texts.map(fakeVector) : null)
+  eq(await vec.fillVectors(key, store.listMemories(FAY), flaky), vec.FILL_BATCH, 'the first batch was lost')
+  const data = JSON.parse(fs.readFileSync(vecFile(), 'utf8'))
+  data.model = 'some-other-model'
+  fs.writeFileSync(vecFile(), JSON.stringify(data))
+  vec._resetVectors()
+  eq(vec.cachedVectors(key, store.listMemories(FAY)).size, 0, 'another model\'s vectors were used')
+})
+
+await test('a save, an edit and a delete tell the fill; a Keep and a recall count do not', () => {
+  const GIL = { id: 'gil-7', username: 'gil' }
+  const seen = []
+  const off = store.onMemoryWritten((k) => seen.push(k))
+  const m = store.saveMemory(GIL, 'Sails a small dinghy', { by: 'assistant' }).memory
+  store.confirmMemory(GIL, m.id)
+  store.recordRecall(GIL, [{ id: m.id }])
+  store.flushRecalls()
+  store.updateMemory(GIL, m.id, 'Sails a Laser dinghy')
+  store.deleteMemory(GIL, m.id)
+  off()
+  eq(seen, ['gil-7', 'gil-7', 'gil-7'], 'notified scopes')
+})
+
+await test('search with cached vectors embeds the query alone; an uncached memory ranks by keyword', async () => {
+  const all = [
+    { id: 'v1', text: 'Uses Postgres 16 at work', createdAt: 1 },
+    { id: 'v2', text: 'Prefers British spelling', createdAt: 2 },
+  ]
+  const e = countingEmbed()
+  const vectors = new Map([['v1', fakeVector('database postgres')]])
+  const hits = await store.searchMemories(all, 'database', { embed: e.embed, vectors })
+  eq(e.calls, [1], 'texts sent per call')
+  eq(hits.map((h) => h.memory.id), ['v1'], 'hits')
+})
+
+console.log('\n-- recall by meaning (agent-memory plan D12, Phase 3.3) --')
+
+await test('recall reaches a memory with no shared word through its cached vector, above the floor only', () => {
+  const pg = { id: 'pg', text: 'Uses Postgres 16 at work', kind: 'fact', createdAt: 1 }
+  const hike = { id: 'hike', text: 'Enjoys hiking in spring', kind: 'fact', createdAt: 2 }
+  const latest = 'How do I back up my database?'
+  const base = { userMemories: [hike, pg], shown: [], latest }
+  eq(store.selectRecall(base).map((m) => m.id), [], 'keyword alone reached something')
+  const q = fakeVector('database')
+  const vectors = new Map([['pg', fakeVector('database postgres')], ['hike', fakeVector('hiking spring')]])
+  eq(store.selectRecall({ ...base, queryVector: q, vectors }).map((m) => m.id), ['pg'], 'by meaning')
+  const weak = new Map([['pg', fakeVector('database postgres work version server')]])
+  assert(store.cosineSimilarity(q, weak.get('pg')) < store.RECALL_COSINE_FLOOR, 'fixture: weak is under the floor')
+  eq(store.selectRecall({ ...base, queryVector: q, vectors: weak }).map((m) => m.id), [], 'under the floor')
+  const marked = { ...pg, unconfirmed: true }
+  eq(store.selectRecall({ ...base, userMemories: [hike, marked], queryVector: q, vectors }).map((m) => m.id), [], 'a marked memory came in by meaning')
+})
+
+await test('the recall query is decided once per message: a vector or null, kept, shared by concurrent asks', async () => {
+  vec._resetVectors()
+  let up = false
+  const asked = []
+  vec.configureVectorFill({ embed: () => (up ? async (t) => { asked.push(t[0]); return t.map(fakeVector) } : null) })
+  eq(await vec.recallQueryVector('first message while down'), null, 'down')
+  up = true
+  eq(await vec.recallQueryVector('first message while down'), null, 'a later sidecar changed a decided message')
+  const [a, b] = await Promise.all([vec.recallQueryVector('back up my database'), vec.recallQueryVector('back up my database')])
+  assert(a && a === b, 'concurrent asks differ')
+  eq(asked, ['back up my database'], 'asked the sidecar')
+  eq(await vec.recallQueryVector('   '), null, 'blank')
+  vec.configureVectorFill({ embed: () => null })
+})
+
+console.log('\n-- near-duplicates at save (agent-memory plan D16, Phase 3.4) --')
+
+// The pairs the thresholds were set from (bge-small cosines measured
+// 2026-12-01 with the sidecar; rebuilt here as 2-d vectors at that angle, so
+// CI needs no sidecar). dup: one memory; chg: news (R4, negation); diff:
+// close but different. Expected: 8 of 11 dups caught, nothing else.
+const PAIRS = [
+  ['dup', 'Uses Postgres 16 at work', 'Works with Postgres 16', 0.905],
+  ['dup', 'Prefers British English spelling', 'Prefers British spelling', 0.987],
+  ['dup', 'Works as a data engineer', 'Is a data engineer', 0.914],
+  ['dup', 'Lives in Leipzig', 'Lives in Leipzig, Germany', 0.979],
+  ['dup', 'Writes Python and TypeScript', 'Codes in TypeScript and Python', 0.817],
+  ['dup', 'Wants the test command shown before it runs', 'Show the test command before running it', 0.958],
+  ['dup', 'Has a dog named Biscuit', 'Owns a dog called Biscuit', 0.903],
+  ['dup', 'Runs Home Assistant on a Raspberry Pi', 'Home Assistant runs on their Raspberry Pi', 0.971],
+  ['dup', 'Prefers short answers without tables', 'Likes short answers with no tables', 0.947],
+  ['dup', 'The import job is migrated; the export job is next', 'Import job migrated, export job next', 0.970],
+  ['dup', 'Interested in Flipper Zero and hardware hacking', 'Is interested in hardware hacking and the Flipper Zero', 0.979],
+  ['chg', 'Uses Postgres 16', 'Uses Postgres 17 now', 0.898],
+  ['chg', 'Likes tables in answers', 'Does not like tables in answers', 0.915],
+  ['chg', 'Chapter 2 of the thesis is done', 'Chapter 3 of the thesis is done', 0.916],
+  ['chg', 'Deploys on Fridays', 'Never deploys on Fridays', 0.868],
+  ['chg', 'Deploys on Fridays', "Doesn't deploy on Fridays any more", 0.95],
+  ['diff', 'Uses Postgres at work', 'Uses SQLite for side projects', 0.673],
+  ['diff', 'Prefers British English spelling', 'Prefers metric units', 0.648],
+  ['diff', 'Works as a data engineer', 'Works as a data analyst', 0.918],
+  ['diff', 'Has a dog named Biscuit', 'Has a cat named Biscuit', 0.892],
+  ['diff', 'Runs Home Assistant on a Raspberry Pi', 'Runs Pi-hole on a Raspberry Pi', 0.747],
+  ['diff', 'Writes Python at work', 'Writes Rust at home', 0.726],
+  ['diff', 'Lives in Leipzig', 'Works in Berlin', 0.723],
+  ['diff', 'Enjoys hiking in spring', 'Enjoys cycling in spring', 0.844],
+]
+const atAngle = (c) => [new Float32Array([1, 0]), new Float32Array([c, Math.sqrt(1 - c * c)])]
+
+await test('the pairs table: rewordings caught, changes and different facts never', () => {
+  const wrong = []
+  let caught = 0
+  for (const [k, a, b, c] of PAIRS) {
+    const [va, vb] = atAngle(c)
+    const hit = !!store.findNearDuplicate({ text: b, kind: 'fact' }, [{ id: 'a', text: a, kind: 'fact' }], { vector: vb, vectors: new Map([['a', va]]) })
+    if (k === 'dup' && hit) caught++
+    if (k !== 'dup' && hit) wrong.push(`${k}: "${a}" / "${b}"`)
+  }
+  eq(wrong, [], 'false matches')
+  assert(caught >= 8, `caught ${caught} of 11 rewordings`)
+  return `${caught}/11 rewordings`
+})
+
+await test('words alone (no sidecar) still catch the plain rewordings, and a different kind is never one', () => {
+  const near = (b, a, kind = 'fact', kindA = 'fact') => !!store.findNearDuplicate({ text: b, kind }, [{ id: 'a', text: a, kind: kindA }])
+  assert(near('Works with Postgres 16', 'Uses Postgres 16 at work'), 'Postgres rewording')
+  assert(near('Import job migrated, export job next', 'The import job is migrated; the export job is next', 'state', 'state'), 'state rewording')
+  assert(!near('Import job migrated, export job next', 'The import job is migrated; the export job is next', 'fact', 'state'), 'across kinds')
+  assert(!near('Chapter 3 of the thesis is done', 'Chapter 2 of the thesis is done'), 'a changed number')
+})
+
+await test('saveMemory: nearDuplicate "return" answers with the kept memory; the default saves (the user\'s words, R1)', () => {
+  const HAL = { id: 'hal-8', username: 'hal' }
+  const kept = store.saveMemory(HAL, 'Uses Postgres 16 at work').memory
+  const tool = store.saveMemory(HAL, 'Works with Postgres 16', { by: 'assistant', nearDuplicate: 'return' })
+  assert(tool.ok && tool.duplicate && tool.near && tool.memory.id === kept.id, JSON.stringify(tool))
+  eq(store.listMemories(HAL).length, 1, 'the assistant\'s rewording was stored')
+  const news = store.saveMemory(HAL, 'Uses Postgres 17 at work now', { by: 'assistant', nearDuplicate: 'return' })
+  assert(news.ok && !news.duplicate, 'a changed version was answered as a duplicate')
+  const user = store.saveMemory(HAL, 'Works with Postgres 17 at the office', { by: 'user' })
+  assert(user.ok && !user.duplicate, 'the user\'s own words were refused')
+})
+
+await test('🔍 a duplicate memory_save is not a chip line, so Undo cannot delete the kept memory', async () => {
+  const IDA = { id: 'ida-9', username: 'ida' }
+  store.saveMemory(IDA, 'Prefers British spelling', { by: 'user' })
+  for (const t of ['Prefers British spelling', 'Prefers British English spelling']) {
+    const r = await tool.callTool('memory_save', { text: t }, CFG, { account: IDA })
+    assert(!r.isError && !/^\[memory: /m.test(text(r)) && /Already remembered as: Prefers British spelling/.test(text(r)), text(r))
+  }
+  eq(store.listMemories(IDA).length, 1, 'stored twice')
+})
+
 const failed = results.filter((r) => !r.pass)
 console.log(`\n${results.length - failed.length}/${results.length} passed`)
 try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}

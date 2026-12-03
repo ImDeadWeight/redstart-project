@@ -44,7 +44,7 @@
       "pg"
     ]
   },
-  "knownMiss": "Relevance is pinned to the first message (runtime D40) and the latest shares no word with the memory. Keyword recall (plan Phase 2, D11) cannot match \"database\" to \"Postgres\"; cached vectors can (D12 with Phase 3 D17).",
+  "knownMiss": "On keywords alone (CI, or no embedding sidecar): the latest shares no word with the memory, so \"database\" cannot reach \"Postgres\". With cached vectors it reaches (plan Phase 3.3, D12): --embed, cosine 0.666 against a floor of 0.63.",
   "question": {
     "terms": [
       [

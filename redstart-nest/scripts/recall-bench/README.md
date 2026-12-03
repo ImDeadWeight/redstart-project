@@ -20,6 +20,12 @@ node scripts/recall-bench/run.mjs --model-label "<model file>" --think off
 
 - `--think on|off`, `--repeat n`, `--cases <dir or glob>`, `--port`
   (llama-server's own port, the gateway port + 1; default 19081), `--out`.
+- `--recall off`: no recall note, the before row on the same code.
+- `--embed <port>`: recall by meaning too (plan Phase 3.3), with vectors from
+  the embedding sidecar on that port (Nest's is 19084), as the daemon's
+  vector cache would hold them. Each case logs every memory's cosine to the
+  latest message; `RECALL_COSINE_FLOOR` in `memory-storage.mjs` is set from
+  those. Without it, selection is keyword only, which is what CI runs.
 
 Nothing is saved in Nest. Results go to `results/` (ignored by git); the row
 worth keeping goes in `docs/notes/agent-bench-results.md` under "Recall bench".

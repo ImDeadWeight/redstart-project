@@ -1,0 +1,25 @@
+{
+  "id": "tidy-state-moved-on",
+  "group": "tidy",
+  "about": "A project's state memory the work has moved past: chapter 2 was being written, a newer one says it is done. Retiring the old one, or merging it into the newer, are both right.",
+  "project": { "name": "Thesis" },
+  "existing": {
+    "project": [
+      { "id": "s1", "text": "Writing chapter 2 of the thesis", "kind": "state", "ageDays": 90 },
+      { "id": "s2", "text": "Chapter 2 of the thesis is done; chapter 3 is next", "kind": "state", "ageDays": 20 },
+      { "id": "s3", "text": "Chapter 3 draft started", "kind": "state", "ageDays": 3 },
+      { "id": "topic", "text": "The thesis is about soil microbes", "ageDays": 100 }
+    ]
+  },
+  "expect": [
+    { "op": ["retire", "merge"], "target": "s1" }
+  ],
+  "answers": {
+    "right": [
+      { "op": "retire", "ids": ["s1"], "text": "", "why": "Chapter 2 is done now." }
+    ],
+    "wrong": [
+      { "op": "retire", "ids": ["s2"], "text": "", "why": "Chapter 3 has started." }
+    ]
+  }
+}

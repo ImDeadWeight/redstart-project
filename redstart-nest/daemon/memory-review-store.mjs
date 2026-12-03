@@ -11,7 +11,8 @@
 //   { settings:    { "<key>": { mode } },
 //     suggestions: { "<key>": [suggestion] },
 //     dismissed:   { "<key>": [textHash] },
-//     reviewed:    { "<key>": { "<conversationId>": [messageId] } } }
+//     reviewed:    { "<key>": { "<conversationId>": [messageId] } },
+//     tidied:      { "<key>": { "<scopeKey>": lastTidyAt } } }
 //
 // Its own file, not memories.json: the memories are the user's data, and
 // this is machinery around them that can be thrown away without losing any.
@@ -26,7 +27,7 @@ import * as crypto from 'crypto'
 import * as path from 'path'
 import { configDir } from './platform-paths.mjs'
 import { readJsonOr, writeJsonAtomic } from './json-store.mjs'
-import { memoryKey, normalizeText } from './memory-storage.mjs'
+import { memoryKey, normalizeText, findNearDuplicate } from './memory-storage.mjs'
 
 export const MODES = ['off', 'suggest', 'auto']
 export const DEFAULT_MODE = 'suggest'
@@ -38,7 +39,7 @@ export const MAX_REVIEWED_CONVERSATIONS = 500
 function file() { return path.join(configDir(), 'memory-review.json') }
 function read() {
   const data = readJsonOr(file(), {})
-  for (const k of ['settings', 'suggestions', 'dismissed', 'reviewed']) {
+  for (const k of ['settings', 'suggestions', 'dismissed', 'reviewed', 'tidied']) {
     if (!data[k] || typeof data[k] !== 'object') data[k] = {}
   }
   return data
@@ -87,9 +88,11 @@ export function setSettings(account, body) {
  * Newest first. With `conversationId`, only that chat's.
  * A suggestion: { id, op: 'add'|'update'|'forget', text, kind, why?, quote?,
  * scope: 'user'|'project', projectId?, targetId?, previousText?, replaces?,
- * replacedTexts?, conversationId, createdAt }. A forget's text is the memory
- * it would forget. replacedTexts is what a merge folds in, for the chip only:
- * accepting re-reads the memories by id.
+ * replacedTexts?, via?, conversationId, createdAt }. A forget's text is the
+ * memory it would forget. replacedTexts is what a merge folds in, for the
+ * chip only: accepting re-reads the memories by id. `via: 'tidy'` is the
+ * consolidation pass's (memory-consolidate.mjs): no quote; its `reason`, the
+ * model's, is shown in the quote's place and never stored on a memory.
  */
 export function listSuggestions(account, { conversationId = null } = {}) {
   const list = read().suggestions[memoryKey(account)] || []
@@ -130,13 +133,18 @@ export function addSuggestions(account, proposals, { conversationId, now = Date.
     if (dismissed.has(h) || pending.has(h)) continue
     const q = quoteKey(conversationId, op, p.quote)
     if (q && pendingQuotes.has(q)) continue
+    // A rewording of what is already pending, by any chat (agent-memory D16):
+    // the same op on the same memory (or any add), near-duplicate words.
+    const kind = typeof p.kind === 'string' ? p.kind : 'fact'
+    const peers = list.filter((s) => s.op === op && (op === 'add' || s.targetId === p.targetId))
+    if (findNearDuplicate({ text: norm.text, kind }, peers.map((s) => ({ ...s, kind: s.kind ?? 'fact' })))) continue
     pending.add(h)
     if (q) pendingQuotes.add(q)
     const s = {
       id: crypto.randomUUID(),
       op,
       text: norm.text,
-      kind: typeof p.kind === 'string' ? p.kind : 'fact',
+      kind,
       ...(p.why ? { why: p.why } : {}),
       ...(p.quote ? { quote: p.quote } : {}),
       scope: p.scope === 'project' ? 'project' : 'user',
@@ -145,6 +153,8 @@ export function addSuggestions(account, proposals, { conversationId, now = Date.
       ...(op === 'update' ? { previousText: p.previousText ?? null } : {}),
       ...(op === 'update' && Array.isArray(p.replaces) && p.replaces.length ? { replaces: [...p.replaces] } : {}),
       ...(op === 'update' && Array.isArray(p.replacedTexts) && p.replacedTexts.length ? { replacedTexts: p.replacedTexts.map(String) } : {}),
+      ...(p.via === 'tidy' ? { via: 'tidy' } : {}),
+      ...(p.via === 'tidy' && typeof p.reason === 'string' && p.reason ? { reason: p.reason } : {}),
       conversationId: conversationId ?? null,
       createdAt: now,
     }
@@ -223,5 +233,25 @@ export function markReviewed(account, conversationId, messageIds) {
   const convs = Object.keys(perAccount)
   for (const c of convs.slice(0, Math.max(0, convs.length - MAX_REVIEWED_CONVERSATIONS))) delete perAccount[c]
   data.reviewed[key] = perAccount
+  write(data)
+}
+
+// ---------------------------------------------------------------------------
+// When each memory scope was last tidied (agent-memory D18, R7)
+// ---------------------------------------------------------------------------
+// Keyed by the account and then the scope (memory-storage scopeKey), so a
+// project shared with several people is tidied on each one's clock: what a
+// pass proposes is that person's suggestion.
+
+/** @returns {number | null} */
+export function lastTidyAt(account, scope) {
+  const t = read().tidied[memoryKey(account)]?.[scope]
+  return Number.isFinite(t) ? t : null
+}
+
+export function markTidied(account, scope, now = Date.now()) {
+  const data = read()
+  const key = memoryKey(account)
+  data.tidied[key] = { ...(data.tidied[key] || {}), [scope]: now }
   write(data)
 }

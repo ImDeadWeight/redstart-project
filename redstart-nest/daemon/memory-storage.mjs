@@ -24,6 +24,7 @@
 // =============================================================================
 
 import * as crypto from 'crypto'
+import * as fs from 'fs'
 import * as path from 'path'
 import { configDir } from './platform-paths.mjs'
 import { readJsonOr, writeJsonAtomic } from './json-store.mjs'
@@ -33,28 +34,105 @@ export const MAX_MEMORIES_PER_ACCOUNT = 200
 export const ANONYMOUS_KEY = '_local'
 
 function file() { return path.join(configDir(), 'memories.json') }
+
+// ---------------------------------------------------------------------------
+// The file, read once per change (agent-memory plan D19)
+// ---------------------------------------------------------------------------
+// A request reads memories several times (the blocks, the recall note, the
+// tool), and each read used to parse the whole file, every account in it.
+// The parsed file is kept here, checked against the file's mtime, size and
+// inode on every read, so an edit from outside (a test, a restore) is still
+// seen. Records in the cache are frozen: a caller that changes one in place
+// would change what every later reader sees, and in strict mode it throws
+// instead. A write works on a copy and the copy becomes the cache.
+
+let cache = null   // { file, stamp, data }
+
+function stampOf(f) {
+  try {
+    const s = fs.statSync(f)
+    return `${s.mtimeMs}:${s.size}:${s.ino}`
+  } catch {
+    return 'absent'
+  }
+}
+
+function deepFreeze(o) {
+  if (o && typeof o === 'object' && !Object.isFrozen(o)) {
+    Object.freeze(o)
+    for (const v of Object.values(o)) deepFreeze(v)
+  }
+  return o
+}
+
+/** The parsed file, shared and frozen: for reading only. */
+function readShared() {
+  const f = file()
+  const stamp = stampOf(f)
+  if (cache && cache.file === f && cache.stamp === stamp) return cache.data
+  const data = readJsonOr(f, { accounts: {} })
+  if (!data.accounts || typeof data.accounts !== 'object') data.accounts = {}
+  cache = { file: f, stamp, data: deepFreeze(data) }
+  return cache.data
+}
+
+/** A private copy to change and pass to write(). */
+function read() { return structuredClone(readShared()) }
+
+function write(data) {
+  const f = file()
+  writeJsonAtomic(f, data)
+  cache = { file: f, stamp: stampOf(f), data: deepFreeze(data) }
+}
+
 // Before 2026-11-24 a project's memories lived under its owner's key,
 // `<owner>#project:<id>`. Projects are shared now, so they live under the
-// project alone, `#project:<id>`; old keys are renamed the first time the file
-// is read, merging if both somehow exist.
+// project alone, `#project:<id>`. Renamed once at daemon startup, merging if
+// both somehow exist; before D19 this ran inside every read, so a read could
+// write.
 const LEGACY_PROJECT_KEY = /^[^#]+#project:([A-Za-z0-9-]{1,64})$/
 
-function read() {
-  const data = readJsonOr(file(), { accounts: {} })
-  if (!data.accounts || typeof data.accounts !== 'object') data.accounts = {}
-  let moved = false
+/** Rename owner-keyed project memories to the project's key. Returns how many keys moved. */
+export function migrateLegacyMemoryKeys() {
+  const data = read()
+  let moved = 0
   for (const key of Object.keys(data.accounts)) {
     const m = LEGACY_PROJECT_KEY.exec(key)
     if (!m) continue
     const next = `#project:${m[1]}`
     data.accounts[next] = [...(data.accounts[next] || []), ...(data.accounts[key] || [])]
     delete data.accounts[key]
-    moved = true
+    moved++
   }
   if (moved) write(data)
-  return data
+  return moved
 }
-function write(data) { writeJsonAtomic(file(), data) }
+
+/** Tests: drop the cached file. */
+export function _resetMemoryCache() { cache = null }
+
+// A scope whose texts changed (a save, an edit, a delete). The daemon hangs
+// the vector fill on this (memory-vectors.mjs, D17), so this module never
+// touches the embedding sidecar. A listener's failure is its own.
+const writeListeners = new Set()
+/** @param {(key: string) => void} fn  @returns {() => void} unsubscribe */
+export function onMemoryWritten(fn) {
+  writeListeners.add(fn)
+  return () => writeListeners.delete(fn)
+}
+function written(key) {
+  for (const fn of writeListeners) { try { fn(key) } catch { /* the listener's own */ } }
+}
+
+/** Every scope key with memories in it. */
+export function scopeKeys() {
+  return Object.keys(readShared().accounts).filter((k) => (readShared().accounts[k] || []).length > 0)
+}
+
+/** One scope's memories by its key, newest first (the vector fill reads them). */
+export function memoriesByKey(key) {
+  return [...(readShared().accounts[key] || [])].sort((a, b) => b.createdAt - a.createdAt).map(withKind)
+}
 
 /** The storage key for an account: its id, or the shared auth-off key. */
 export function memoryKey(account) {
@@ -164,12 +242,12 @@ export function newestFirst(list) {
 
 /** Newest first (see newestFirst). Every record carries a kind (old ones read as `fact`). */
 export function listMemories(account, { projectId = null } = {}) {
-  const list = read().accounts[scopeKey(account, projectId)] || []
+  const list = readShared().accounts[scopeKey(account, projectId)] || []
   return newestFirst(list).map(withKind)
 }
 
 export function getMemory(account, id, { projectId = null } = {}) {
-  return withKind((read().accounts[scopeKey(account, projectId)] || []).find((m) => m.id === id) || null)
+  return withKind((readShared().accounts[scopeKey(account, projectId)] || []).find((m) => m.id === id) || null)
 }
 
 /**
@@ -181,7 +259,13 @@ export function getMemory(account, id, { projectId = null } = {}) {
  *
  * @returns {{ ok: true, memory: object, duplicate?: boolean } | { ok: false, error: string }}
  */
-export function saveMemory(account, text, { conversationId = null, fromWebTurn = false, projectId = null, via = null, by = null, kind, why, now = Date.now() } = {}) {
+//
+// `nearDuplicate: 'return'` (memory_save) also answers a near-duplicate of the
+// same kind with the existing memory, `duplicate: true, near: true`; the
+// default 'save' stores it (the user's own words are never refused or
+// rewritten: implementation doc R1). `vector` / `vectors` let the check use
+// cached vectors.
+export function saveMemory(account, text, { conversationId = null, fromWebTurn = false, projectId = null, via = null, by = null, kind, why, nearDuplicate = 'save', vector = null, vectors = null, now = Date.now() } = {}) {
   const norm = normalizeMemoryInput({ text, kind, why })
   if (norm.error) return { ok: false, error: norm.error }
   const data = read()
@@ -196,6 +280,10 @@ export function saveMemory(account, text, { conversationId = null, fromWebTurn =
       write(data)
     }
     return { ok: true, memory: withKind(existing), duplicate: true }
+  }
+  if (nearDuplicate === 'return') {
+    const near = findNearDuplicate({ text: norm.text, kind: norm.kind ?? 'fact' }, list.map(withKind), { vector, vectors })
+    if (near) return { ok: true, memory: near, duplicate: true, near: true }
   }
   if (list.length >= MAX_MEMORIES_PER_ACCOUNT) {
     return { ok: false, error: `This account already has ${MAX_MEMORIES_PER_ACCOUNT} memories, the limit. Ask the user which to forget (memory_forget), or they can remove some under Settings → Memory.` }
@@ -218,6 +306,7 @@ export function saveMemory(account, text, { conversationId = null, fromWebTurn =
   }
   data.accounts[key] = [...list, memory]
   write(data)
+  written(key)
   return { ok: true, memory }
 }
 
@@ -297,6 +386,7 @@ export function updateMemory(account, id, text, { projectId = null, kind, why, b
   list[idx] = { ...rest, text: norm.text, updatedAt: now, ...marks, ...kindFields(nextKind, nextWhy, now) }
   data.accounts[key] = list
   write(data)
+  written(key)
   return { ok: true, memory: list[idx] }
 }
 
@@ -308,17 +398,19 @@ export function deleteMemory(account, id, { projectId = null } = {}) {
   if (next.length === list.length) return false
   data.accounts[key] = next
   write(data)
+  written(key)
   return true
 }
 
 /** A deleted project's memories go with it (plan D13). Returns how many. */
 export function deleteProjectMemories(account, projectId) {
-  const data = read()
   const key = scopeKey(account, projectId)
+  if (!(key in readShared().accounts)) return 0
+  const data = read()
   const count = (data.accounts[key] || []).length
-  if (!(key in data.accounts)) return 0
   delete data.accounts[key]
   write(data)
+  written(key)
   return count
 }
 
@@ -348,14 +440,21 @@ export function keywordScore(query, text) {
  *
  * @param {object[]} memories
  * @param {string} query
- * @param {{ embed?: (texts: string[]) => Promise<Float32Array[]|null>, limit?: number }} [opts]
+ * @param {{ embed?: (texts: string[]) => Promise<Float32Array[]|null>, vectors?: Map<string, Float32Array>, limit?: number }} [opts]
  *   `embed` is embed-server's embedTexts, which never throws and returns null
- *   when the sidecar is down; then this is keyword-only.
+ *   when the sidecar is down; then this is keyword-only. With `vectors` (the
+ *   cache, memory-vectors.mjs) only the query is embedded, and a memory with
+ *   no cached vector ranks by keyword alone.
  */
-export async function searchMemories(memories, query, { embed, limit = 10 } = {}) {
+export async function searchMemories(memories, query, { embed, vectors: cached, limit = 10 } = {}) {
   if (!memories.length || typeof query !== 'string' || !query.trim()) return []
   let semantic = null
-  if (embed) {
+  if (embed && cached) {
+    const q = await embed([query])
+    if (Array.isArray(q) && q.length === 1 && q[0]) {
+      semantic = memories.map((m) => (cached.has(m.id) ? cosineSimilarity(q[0], cached.get(m.id)) : 0))
+    }
+  } else if (embed) {
     const vectors = await embed([query, ...memories.map((m) => m.text)])
     if (Array.isArray(vectors) && vectors.length === memories.length + 1) {
       const [qv, ...mv] = vectors
@@ -373,7 +472,80 @@ export async function searchMemories(memories, query, { embed, limit = 10 } = {}
   return scored.filter((s) => s.score > 0).sort((a, b) => b.score - a.score).slice(0, limit)
 }
 
-function cosineSimilarity(a, b) {
+// ---------------------------------------------------------------------------
+// Near-duplicates (agent-memory plan D16, Phase 3.4)
+// ---------------------------------------------------------------------------
+// "Uses Postgres 16 at work" and "Works with Postgres 16" are one memory.
+// Exact text was the only check, so the assistant and the review re-added
+// rewordings. Two memories are near-duplicates when they are the same kind,
+// say the same numbers, agree on negation, and either share most content
+// words (Jaccard over light stems) or, when both have cached vectors, sit
+// very close.
+//
+// The thresholds are from a pairs table (test-memory.mjs, measured with
+// bge-small on 2026-12-01): 11 rewordings, 4 changes, 8 close but different.
+// Cosine alone cannot separate them: "Works as a data engineer" against
+// "... data analyst" scores 0.918, above three real rewordings (0.903-0.914).
+// Jaccard >= 0.66 or cosine >= 0.94 catches 8 of 11 rewordings and none of
+// the other 12. A miss costs a duplicate (what happened before); a false
+// match costs the assistant's save (memory_save answers with the existing
+// memory) or turns a review's add into an update the user decides.
+//
+// A NUMBER CHANGED IS NEVER A DUPLICATE (implementation doc R4): "Uses
+// Postgres 16" and "Uses Postgres 17 now" share every word but one, and the
+// second is news. tokens() drops one-character words, so without this rule
+// "Chapter 2 ... done" and "Chapter 3 ... done" score 1.0. Same for a
+// negation: "Deploys on Fridays" / "Never deploys on Fridays".
+
+export const NEAR_DUP_JACCARD = 0.66   // two words of three: "Lives in Leipzig" / "..., Germany"
+export const NEAR_DUP_COSINE = 0.94
+
+const lightStem = (w) => w.replace(/(ing|ed|es|s)$/, '').slice(0, 6)
+const NEGATION = /\b(?:not|no|never|none|nothing|without|cannot|no longer|stopped|\w+n['’]t)\b/i
+
+/** Share of content words two texts have in common (light stems). */
+export function wordOverlap(a, b) {
+  const A = new Set(tokens(a).map(lightStem))
+  const B = new Set(tokens(b).map(lightStem))
+  if (A.size === 0 || B.size === 0) return 0
+  let both = 0
+  for (const w of A) if (B.has(w)) both++
+  return both / (A.size + B.size - both)
+}
+
+const numbersIn = (t) => [...new Set(String(t).match(/\d+(?:[.,]\d+)*/g) ?? [])].sort().join(' ')
+
+/** Could these two be one memory at all? (kind, numbers, negation) */
+export function comparable(a, b) {
+  return (a.kind ?? 'fact') === (b.kind ?? 'fact')
+    && numbersIn(a.text) === numbersIn(b.text)
+    && NEGATION.test(a.text) === NEGATION.test(b.text)
+}
+
+/**
+ * The memory in `list` that `candidate` near-duplicates, best first, or null.
+ * `vector` is the candidate's and `vectors` the list's cached ones; either
+ * missing, words alone decide.
+ *
+ * @param {{ text: string, kind?: string }} candidate
+ * @param {{ id: string, text: string, kind?: string }[]} list
+ * @param {{ vector?: Float32Array | null, vectors?: Map<string, Float32Array> | null, jaccard?: number, cosine?: number }} [opts]
+ */
+export function findNearDuplicate(candidate, list, { vector = null, vectors = null, jaccard = NEAR_DUP_JACCARD, cosine = NEAR_DUP_COSINE } = {}) {
+  let best = null
+  for (const m of list) {
+    if (!comparable(candidate, m)) continue
+    const j = wordOverlap(candidate.text, m.text)
+    const v = vector && vectors ? vectors.get(m.id) : null
+    const c = v ? cosineSimilarity(vector, v) : 0
+    if (j < jaccard && c < cosine) continue
+    const score = Math.max(j, c)
+    if (!best || score > best.score) best = { memory: m, score }
+  }
+  return best?.memory ?? null
+}
+
+export function cosineSimilarity(a, b) {
   let dot = 0, na = 0, nb = 0
   for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i] }
   return na && nb ? dot / Math.sqrt(na * nb) : 0
@@ -556,16 +728,29 @@ export function memoryBudgetChars(config) {
   return Math.max(floor, Math.min(BUDGET_CAP_CHARS, Math.round(ctx * CHARS_PER_TOKEN * BUDGET_CONTEXT_RATIO)))
 }
 
-export function memoriesFor(config, account, { projectId = null, query = '', latest = '' } = {}) {
+//
+// `queryVector` (the latest message's, memory-vectors recallQueryVector) and
+// `vectorsFor(scopeKey, memories)` (the cache) let recall match by meaning
+// too (D12). Either missing: keyword only, as before.
+export function memoriesFor(config, account, { projectId = null, query = '', latest = '', queryVector = null, vectorsFor = null } = {}) {
   if (!config?.memory?.enabled) return {}
   try {
+    const userMemories = listMemories(account)
+    // projectId is one the caller already verified (getProject).
+    const projectMemories = projectId ? listMemories(account, { projectId }) : null
+    let vectors = null
+    if (queryVector && vectorsFor) {
+      vectors = new Map(vectorsFor(scopeKey(account), userMemories))
+      if (projectMemories) for (const [id, v] of vectorsFor(scopeKey(account, projectId), projectMemories)) vectors.set(id, v)
+    }
     return selectMemoryBlocks({
-      userMemories: listMemories(account),
-      // projectId is one the caller already verified (getProject).
-      projectMemories: projectId ? listMemories(account, { projectId }) : null,
+      userMemories,
+      projectMemories,
       budgetChars: memoryBudgetChars(config),
       query,
       latest,
+      queryVector,
+      vectors,
     })
   } catch {
     return {} // a malformed account gets no memories rather than someone else's
@@ -584,7 +769,7 @@ export function memoriesFor(config, account, { projectId = null, query = '', lat
  *
  * @returns {{ memories, memoriesOmitted, projectMemories?, projectMemoriesOmitted?, recall }}
  */
-export function selectMemoryBlocks({ userMemories, projectMemories = null, budgetChars, query = '', latest = '' }) {
+export function selectMemoryBlocks({ userMemories, projectMemories = null, budgetChars, query = '', latest = '', queryVector = null, vectors = null }) {
   const { chosen, omitted } = selectForPrompt(userMemories, budgetChars, { query })
   const out = { memories: chosen, memoriesOmitted: omitted }
   if (projectMemories) {
@@ -597,6 +782,8 @@ export function selectMemoryBlocks({ userMemories, projectMemories = null, budge
     projectMemories: projectMemories ?? [],
     shown: [...out.memories, ...(out.projectMemories ?? [])],
     latest,
+    queryVector,
+    vectors,
   })
   return out
 }
@@ -612,8 +799,10 @@ export function selectMemoryBlocks({ userMemories, projectMemories = null, budge
 // message, sent right after that message (completion-prompt.mjs), so it is
 // the same on every turn of one flow and moves only with the next message.
 //
-// Keyword only (D12): this runs on every request and never waits on the
-// embedding sidecar. Any shared content word counts, as in the blocks'
+// Keyword always, cached vectors when present (D12): this runs on every
+// request and never waits on the embedding sidecar beyond the one short,
+// remembered ask for the latest message's vector (memory-vectors
+// recallQueryVector). Any shared content word counts, as in the blocks'
 // relevance: "Now run the tests" must reach "Show the test command before
 // running any tests", and one word in five is all they share.
 //
@@ -630,21 +819,36 @@ export function selectMemoryBlocks({ userMemories, projectMemories = null, budge
 
 export const RECALL_MAX_MEMORIES = 3
 export const RECALL_BUDGET_CHARS = 600
+// By meaning (D12, Phase 3.3): a cached vector this close to the latest
+// message's counts as a match with no shared word ("back up my database" and
+// "Uses Postgres 16"). Stricter than memory_search's 0.55: the note is
+// unasked for, and a wrong memory beside the question is noise the model
+// may act on. From the recall bench with bge-small (2026-12-01, --embed):
+// the memories only meaning reaches scored 0.666 (drift-database) and up;
+// the highest unrelated filler 0.601, most 0.42-0.51. The floor sits
+// between, nearer the noise.
+export const RECALL_COSINE_FLOOR = 0.63
 
 /**
- * @param {{ userMemories: object[], projectMemories?: object[], shown: object[], latest: string }} input
+ * @param {{ userMemories: object[], projectMemories?: object[], shown: object[], latest: string, queryVector?: Float32Array | null, vectors?: Map<string, Float32Array> | null }} input
  *   both lists newest first; `shown` is what the pinned blocks carry
  * @returns {object[]} each memory with `scope: 'user' | 'project'`, best first
  */
-export function selectRecall({ userMemories, projectMemories = [], shown, latest }) {
+export function selectRecall({ userMemories, projectMemories = [], shown, latest, queryVector = null, vectors = null }) {
   if (typeof latest !== 'string' || !latest.trim()) return []
   const inBlock = new Set(shown.map((m) => m.id))
+  const semantic = (m) => {
+    const v = queryVector && vectors ? vectors.get(m.id) : null
+    if (!v) return 0
+    const c = cosineSimilarity(queryVector, v)
+    return c >= RECALL_COSINE_FLOOR ? c : 0
+  }
   const candidates = [
     ...userMemories.map((m) => ({ ...m, scope: 'user' })),
     ...projectMemories.map((m) => ({ ...m, scope: 'project' })),
   ]
     .filter((m) => !inBlock.has(m.id) && !isMarked(m))
-    .map((m) => ({ m, s: keywordScore(latest, m.text), t: m.updatedAt ?? m.createdAt ?? 0 }))
+    .map((m) => ({ m, s: Math.max(keywordScore(latest, m.text), semantic(m)), t: m.updatedAt ?? m.createdAt ?? 0 }))
     .filter((x) => x.s > 0)
     .sort((a, b) => b.s - a.s || b.t - a.t)
   const out = []
