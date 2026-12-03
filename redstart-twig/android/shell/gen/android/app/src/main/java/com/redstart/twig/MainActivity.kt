@@ -3,17 +3,50 @@ package com.redstart.twig
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
+  private var webView: WebView? = null
+
+  // TauriActivity turns wry's Back handling off (handleBackNavigation = false,
+  // leaving Back to Tauri's app plugin, which this shell does not use), so
+  // with nothing registered Back closed the app on every screen (seen on the
+  // Pixel, 2026-12-03). Ours is registered in onCreate.
   override fun onCreate(savedInstanceState: Bundle?) {
     // Light bar icons on transparent bars: Redstart is dark-only.
     enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
     keepPageClearOfSystemBars()
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() = backInPage()
+    })
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    this.webView = webView
+  }
+
+  /**
+   * Back is the page's first: the chat-ui closes what is open (a dialog, a
+   * menu, the sidebar) or goes back a screen, and says whether it did
+   * (onTwigBack in chat-ui/src/lib/utils/twig.ts). Only when it has nothing
+   * to undo does Twig leave, and then to the background, as Home would: a
+   * reply still streaming keeps going and the app comes back where it was.
+   */
+  private fun backInPage() {
+    val view = webView ?: return leave()
+    view.evaluateJavascript("(window.__redstartTwigBack ? window.__redstartTwigBack() : false) === true") { handled ->
+      if (handled != "true") leave()
+    }
+  }
+
+  private fun leave() {
+    moveTaskToBack(true)
   }
 
   /**

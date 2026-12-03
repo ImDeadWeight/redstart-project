@@ -1,5 +1,6 @@
 //! The Android half of the shell's own plugin: Android 17's local network
-//! permission, through LocalNetworkPlugin.kt (gen/android, app module).
+//! permission, through LocalNetworkPlugin.kt, and saving downloads, through
+//! DownloadsPlugin.kt (both gen/android, app module).
 //!
 //! A host build (`cargo test`, a desktop `cargo run`) has no such permission:
 //! every state reads "granted" there, as it does below API 37.
@@ -20,6 +21,15 @@ pub const NEVER_ASKED: &str = "prompt";
 struct LocalNetwork(tauri::plugin::PluginHandle<Wry>);
 
 #[cfg(target_os = "android")]
+struct Downloads(tauri::plugin::PluginHandle<Wry>);
+
+#[cfg(target_os = "android")]
+#[derive(serde::Deserialize)]
+struct SavedReply {
+    name: String,
+}
+
+#[cfg(target_os = "android")]
 #[derive(serde::Deserialize)]
 struct StateReply {
     state: String,
@@ -32,6 +42,8 @@ pub fn init() -> TauriPlugin<Wry> {
             {
                 let handle = _api.register_android_plugin("com.redstart.twig", "LocalNetworkPlugin")?;
                 _app.manage(LocalNetwork(handle));
+                let handle = _api.register_android_plugin("com.redstart.twig", "DownloadsPlugin")?;
+                _app.manage(Downloads(handle));
             }
             Ok(())
         })
@@ -73,6 +85,20 @@ pub fn open_app_settings(_app: &AppHandle) -> Result<(), String> {
         .0
         .run_mobile_plugin::<serde_json::Value>("openAppSettings", ())
         .map(|_| ())
+        .map_err(|e| e.to_string());
+    #[cfg(not(target_os = "android"))]
+    Err("Not on Android".into())
+}
+
+/// Writes a download to the phone's Downloads (the name and type already
+/// checked by bridge.rs); returns the name Android saved it under.
+pub fn save_download(_app: &AppHandle, _name: &str, _mime: &str, _base64: &str) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    return _app
+        .state::<Downloads>()
+        .0
+        .run_mobile_plugin::<SavedReply>("save", serde_json::json!({ "name": _name, "mime": _mime, "data": _base64 }))
+        .map(|r| r.name)
         .map_err(|e| e.to_string());
     #[cfg(not(target_os = "android"))]
     Err("Not on Android".into())

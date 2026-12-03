@@ -11,6 +11,10 @@
 //   shell        window chrome only, which a phone has none of
 //   artifacts    no popout windows; the in-page viewer is used, as in a browser
 //   updates      the APK updater, later (plan Phase 5)
+// `files` is Android's own: `save({ name, mime, data })` writes a download
+// (data is base64) to the phone's Downloads and resolves { name } as saved.
+// Android's WebView drops `<a download>` clicks, so the chat-ui's downloads
+// all come here (chat-ui/src/lib/utils/save-file.ts).
 // `platform` says which Twig this is, beside desktop's `shell.platform`.
 //
 // `network` is desktop's discovery interface plus Android 17's local network
@@ -31,6 +35,9 @@
 
   window.redstartTwigAPI = Object.freeze({
     platform: 'android',
+    files: {
+      save: (file) => call('files:save', file),
+    },
     network: {
       getLocalNetworkInfo: () => call('network:get-info'),
       scanForServers: (options) => call('network:scan', options),

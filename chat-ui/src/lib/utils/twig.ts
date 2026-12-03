@@ -197,9 +197,20 @@ export interface TwigNetworkApi {
 	openSettings?: () => Promise<void>;
 }
 
+/**
+ * Twig for Android's file saving: the bytes (base64) go to the phone's
+ * Downloads. Resolves with the name Android gave the file (it adds " (1)" to
+ * a name already taken). Desktop Twig has no such namespace: its WebView
+ * downloads `<a download>` clicks itself.
+ */
+export interface TwigFilesApi {
+	save(file: { name: string; mime: string; data: string }): Promise<{ name: string }>;
+}
+
 interface TwigApi {
 	/** Twig for Android sets this; desktop Twig says it in `shell.platform`. */
 	platform?: 'android';
+	files?: TwigFilesApi;
 	network?: TwigNetworkApi;
 	artifacts?: TwigArtifactsApi;
 	fs?: TwigFsApi;
@@ -250,6 +261,78 @@ export function twigPlatform(): 'windows' | 'macos' | 'android' | null {
 	const api = twigApi() as (TwigApi & { shell?: { platform?: 'windows' | 'macos' } }) | null;
 	if (!api) return null;
 	return api.platform ?? api.shell?.platform ?? 'windows';
+}
+
+/**
+ * An overlay the page draws over itself that Escape closes: bits-ui's
+ * dialogs, sheets, menus, popovers and selects all mark their open content.
+ */
+const OPEN_OVERLAY =
+	'[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"], [data-slot$="-content"][data-state="open"]';
+
+export interface BackContext {
+	/** document.querySelector, so a test can stand in for the DOM. */
+	query: (selector: string) => Element | null;
+	/** Sends Escape to whatever has focus (bits-ui closes its top layer on it). */
+	escape: () => void;
+	sidebarOpen: boolean;
+	closeSidebar: () => void;
+	/** The Navigation API's canGoBack: whether this tab has a screen to go back to. */
+	canGoBack: boolean;
+	goBack: () => void;
+}
+
+/**
+ * What the phone's Back does, innermost first: close an open overlay, else
+ * the sidebar, else go back a screen. False when there is nothing to undo;
+ * the shell then sends the app to the background (MainActivity.kt).
+ */
+export function backStep(ctx: BackContext): boolean {
+	if (ctx.query(OPEN_OVERLAY)) {
+		ctx.escape();
+		return true;
+	}
+	if (ctx.sidebarOpen) {
+		ctx.closeSidebar();
+		return true;
+	}
+	if (ctx.canGoBack) {
+		ctx.goBack();
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Twig for Android: answers the phone's Back gesture. The shell calls
+ * `window.__redstartTwigBack()` on every Back and leaves only on false.
+ * Returns the uninstaller.
+ */
+export function onTwigBack(sidebar: { open: () => boolean; close: () => void }): () => void {
+	const w = window as Window & {
+		__redstartTwigBack?: () => boolean;
+		navigation?: { canGoBack?: boolean };
+	};
+	w.__redstartTwigBack = () =>
+		backStep({
+			query: (s) => document.querySelector(s),
+			escape: () =>
+				(document.activeElement ?? document).dispatchEvent(
+					new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+				),
+			sidebarOpen: sidebar.open(),
+			closeSidebar: sidebar.close,
+			canGoBack: w.navigation?.canGoBack ?? history.length > 1,
+			goBack: () => history.back()
+		});
+	return () => {
+		delete w.__redstartTwigBack;
+	};
+}
+
+/** Twig for Android's file saving, or null anywhere else. */
+export function twigFilesApi(): TwigFilesApi | null {
+	return twigApi()?.files ?? null;
 }
 
 /** The shell's discovery interface, or null outside Twig. */

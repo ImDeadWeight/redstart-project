@@ -13,6 +13,11 @@
 //! LOCAL_NETWORK_DENIED and only the person's own tap asks again
 //! (`network:request-permission`, or Settings for "don't ask again"). Without
 //! that rule the connect loop's 10-second retries would re-ask forever.
+//!
+//! `files:save` is how the page downloads: Android's WebView ignores an
+//! `<a download>` click, so the chat-ui hands the bytes (base64) here and they
+//! go to the phone's Downloads (DownloadsPlugin.kt). Only a file name and its
+//! bytes cross over: the page chooses no folder and no path.
 
 use serde_json::{json, Value};
 use tauri::AppHandle;
@@ -28,7 +33,14 @@ pub const PAGE_METHODS: &[&str] = &[
     "network:permission",
     "network:request-permission",
     "network:open-settings",
+    "files:save",
 ];
+
+/// The largest download `files:save` takes, in base64 characters (~96 MB of
+/// file). The bytes are held several times over on the way to Downloads (the
+/// page's blob, its base64, this string, the plugin's copy), which a phone's
+/// app heap does not forgive.
+pub const MAX_SAVE_BASE64: usize = 128 * 1024 * 1024;
 
 /// Discovery's error while the permission is not granted. The chat-ui keys on
 /// this prefix to explain and offer the button (twig.ts).
@@ -38,14 +50,17 @@ pub fn page_may_call(method: &str) -> bool {
     PAGE_METHODS.contains(&method)
 }
 
-/// The permission, as the bridge sees it (android.rs on a phone; a fake in tests).
-pub trait LocalNetworkAccess {
+/// What the bridge asks of the phone (android.rs on a phone; a fake in tests):
+/// the local network permission, and saving to Downloads.
+pub trait Phone {
     fn state(&self) -> String;
     fn request(&self) -> String;
     fn open_settings(&self) -> Result<(), String>;
+    /// Writes the file; returns the name it was saved under.
+    fn save_download(&self, name: &str, mime: &str, base64: &str) -> Result<String, String>;
 }
 
-impl LocalNetworkAccess for AppHandle {
+impl Phone for AppHandle {
     fn state(&self) -> String {
         android::local_network_state(self)
     }
@@ -55,10 +70,13 @@ impl LocalNetworkAccess for AppHandle {
     fn open_settings(&self) -> Result<(), String> {
         android::open_app_settings(self)
     }
+    fn save_download(&self, name: &str, mime: &str, base64: &str) -> Result<String, String> {
+        android::save_download(self, name, mime, base64)
+    }
 }
 
 /// Granted, or (never asked) granted now; otherwise LOCAL_NETWORK_DENIED.
-fn ensure_local_network(access: &impl LocalNetworkAccess) -> Result<(), String> {
+fn ensure_local_network(access: &impl Phone) -> Result<(), String> {
     let state = access.state();
     let state = if state == android::NEVER_ASKED { access.request() } else { state };
     if state == android::GRANTED {
@@ -70,13 +88,60 @@ fn ensure_local_network(access: &impl LocalNetworkAccess) -> Result<(), String> 
     ))
 }
 
-fn dispatch(access: &impl LocalNetworkAccess, method: &str, params: Value) -> Result<Value, String> {
+/// A file name the page offered, made safe to save under: the last path
+/// segment only, no control characters or characters Android's storage
+/// refuses, not hidden, at most 120 characters (keeping the extension).
+pub fn download_name(offered: &str) -> String {
+    let last = offered.rsplit(['/', '\\']).next().unwrap_or("");
+    let cleaned: String = last
+        .chars()
+        .map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c })
+        .collect();
+    let cleaned = cleaned.trim().trim_start_matches('.').trim().to_string();
+    if cleaned.is_empty() {
+        return "download".into();
+    }
+    if cleaned.chars().count() <= 120 {
+        return cleaned;
+    }
+    let (stem, ext) = match cleaned.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() && e.chars().count() <= 10 => (s.to_string(), format!(".{e}")),
+        _ => (cleaned.clone(), String::new()),
+    };
+    let keep = 120 - ext.chars().count();
+    stem.chars().take(keep).collect::<String>() + &ext
+}
+
+/// A MIME type as the page gave it, if it looks like one (type/subtype);
+/// otherwise the generic one, and Android guesses from the name.
+pub fn download_mime(offered: &str) -> &str {
+    let ok = offered.len() <= 100
+        && offered.split_once('/').is_some_and(|(t, s)| {
+            !t.is_empty() && !s.is_empty() && offered.chars().all(|c| c.is_ascii_alphanumeric() || "/.+-_".contains(c))
+        });
+    if ok { offered } else { "application/octet-stream" }
+}
+
+fn save(phone: &impl Phone, params: &Value) -> Result<Value, String> {
+    let data = params.get("data").and_then(Value::as_str).ok_or("No file data")?;
+    if data.len() > MAX_SAVE_BASE64 {
+        return Err("This file is too large to save on the phone (the limit is about 96 MB).".into());
+    }
+    let name = download_name(params.get("name").and_then(Value::as_str).unwrap_or(""));
+    let mime = download_mime(params.get("mime").and_then(Value::as_str).unwrap_or(""));
+    let saved = phone.save_download(&name, mime, data)?;
+    log::event("app", "download_saved", json!({ "bytes": data.len() / 4 * 3 }));
+    Ok(json!({ "name": saved }))
+}
+
+fn dispatch(access: &impl Phone, method: &str, params: Value) -> Result<Value, String> {
     match method {
         "network:get-info" => ensure_local_network(access).and_then(|_| network::get_info()),
         "network:scan" => ensure_local_network(access).and_then(|_| network::scan(params)),
         "network:permission" => Ok(json!({ "state": access.state() })),
         "network:request-permission" => Ok(json!({ "state": access.request() })),
         "network:open-settings" => access.open_settings().map(|_| Value::Null),
+        "files:save" => save(access, &params),
         other => Err(format!("Not available to the page: {other}")),
     }
 }
@@ -109,7 +174,7 @@ mod tests {
     fn fake(state: &str, after: &'static str) -> Fake {
         Fake { state: RefCell::new(state.into()), after, asked: Cell::new(0) }
     }
-    impl LocalNetworkAccess for Fake {
+    impl Phone for Fake {
         fn state(&self) -> String {
             self.state.borrow().clone()
         }
@@ -120,6 +185,9 @@ mod tests {
         }
         fn open_settings(&self) -> Result<(), String> {
             Ok(())
+        }
+        fn save_download(&self, name: &str, _mime: &str, _base64: &str) -> Result<String, String> {
+            Ok(name.into())
         }
     }
 
@@ -195,6 +263,42 @@ mod tests {
             assert!(dispatch(&p, "network:get-info", json!({})).unwrap_err().starts_with(LOCAL_NETWORK_DENIED));
             assert_eq!(p.asked.get(), 0);
         }
+    }
+
+    #[test]
+    fn download_names_lose_paths_and_reserved_characters() {
+        assert_eq!(download_name("report.pdf"), "report.pdf");
+        assert_eq!(download_name("../../etc/passwd"), "passwd");
+        assert_eq!(download_name("C:\\Users\\x\\a.txt"), "a.txt");
+        assert_eq!(download_name("a<b>:c|d?.txt"), "a_b__c_d_.txt");
+        assert_eq!(download_name(".bashrc"), "bashrc");
+        assert_eq!(download_name("line\nbreak.md"), "line_break.md");
+        for empty in ["", "   ", "/", "...", "dir/"] {
+            assert_eq!(download_name(empty), "download", "{empty:?}");
+        }
+        let long = format!("{}.zip", "x".repeat(300));
+        let cut = download_name(&long);
+        assert_eq!(cut.chars().count(), 120);
+        assert!(cut.ends_with(".zip"));
+    }
+
+    #[test]
+    fn download_mime_types_are_checked() {
+        assert_eq!(download_mime("application/json"), "application/json");
+        assert_eq!(download_mime("image/svg+xml"), "image/svg+xml");
+        for bad in ["", "json", "text/html; charset=utf-8", "a/b\nc", "/x", "x/"] {
+            assert_eq!(download_mime(bad), "application/octet-stream", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn saving_cleans_the_name_and_refuses_what_it_cannot_carry() {
+        let p = fake("granted", "granted");
+        let r = dispatch(&p, "files:save", json!({ "name": "../x.json", "mime": "application/json", "data": "e30=" })).unwrap();
+        assert_eq!(r["name"], "x.json");
+        assert!(dispatch(&p, "files:save", json!({ "name": "x" })).is_err());
+        let huge = "A".repeat(MAX_SAVE_BASE64 + 4);
+        assert!(dispatch(&p, "files:save", json!({ "name": "x", "data": huge })).unwrap_err().contains("too large"));
     }
 
     #[test]

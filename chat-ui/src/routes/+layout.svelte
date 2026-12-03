@@ -32,6 +32,8 @@
 		ensureLocalNetwork,
 		inTwig,
 		isArtifactWindow,
+		onTwigBack,
+		twigPlatform,
 		twigNetworkApi,
 		twigShellApi,
 		twigWindowApi,
@@ -395,6 +397,16 @@
 	$effect(() => {
 		if (inTwigShell) document.documentElement.classList.add('twig-desktop');
 		if (isArtifactWindow) document.documentElement.classList.add('artifact-window');
+	});
+
+	// Twig for Android: the phone's Back closes what is open, then goes back a
+	// screen, and only then leaves the app (onTwigBack, MainActivity.kt).
+	$effect(() => {
+		if (twigPlatform() !== 'android') return;
+		return onTwigBack({
+			open: () => !isDesktop && sidebarOpen,
+			close: () => (sidebarOpen = false)
+		});
 	});
 
 	// Sync settings when server props are loaded
