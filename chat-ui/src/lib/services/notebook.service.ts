@@ -60,8 +60,12 @@ export function pageNameFrom(input: string): string {
 }
 
 export class NotebookService {
-	static list(projectId: string): Promise<NotebookList> {
-		return apiFetch<NotebookList>(base(projectId));
+	static async list(projectId: string): Promise<NotebookList> {
+		const list = await apiFetch<NotebookList>(base(projectId));
+		// A server without the notebook routes may answer with something else
+		// (an older Nest's project object, say): treat it as no notebook.
+		if (!list || !Array.isArray(list.pages)) throw new Error('This Nest has no notebook');
+		return list;
 	}
 
 	static read(projectId: string, page: string): Promise<NotebookPage & { text: string }> {

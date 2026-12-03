@@ -41,6 +41,24 @@ function serveProject(access: string) {
 		});
 		return jsonResponse({ ...base, access, members: JSON.parse(String(init?.body)).members });
 	});
+	setOverride('/projects/p1/notebook', () =>
+		jsonResponse({
+			pages: [
+				{
+					name: 'decisions',
+					summary: 'What we settled',
+					chars: 40,
+					by: 'user',
+					unconfirmed: false,
+					fromWebTurn: false,
+					updatedAt: 1
+				}
+			],
+			enabled: true,
+			canWrite: access !== 'viewer',
+			limits: { maxPageChars: 20000, maxPages: 200, maxVersions: 20 }
+		})
+	);
 	setOverride('/memories', () =>
 		jsonResponse({ memories: [{ id: 'm1', text: 'Deploys on Fridays are banned', createdAt: 1 }] })
 	);
@@ -72,6 +90,9 @@ describe('A shared project', () => {
 		await expect.element(screen.getByRole('button', { name: /Add files/ })).not.toBeInTheDocument();
 		await expect.element(screen.getByRole('button', { name: 'Forget' })).not.toBeInTheDocument();
 		await expect.element(screen.getByRole('textbox').first()).toHaveAttribute('readonly');
+		// The notebook: a viewer reads the pages but cannot add one.
+		await expect.element(screen.getByText(/What we settled/)).toBeInTheDocument();
+		await expect.element(screen.getByPlaceholder(/New page/)).not.toBeInTheDocument();
 	});
 
 	it('the owner shares it: add a group as editors, and Save sends the members', async () => {
