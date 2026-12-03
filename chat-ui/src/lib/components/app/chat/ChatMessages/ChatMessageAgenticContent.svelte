@@ -42,6 +42,7 @@
 	import ToolResultResource from './ToolResultResource.svelte';
 	import { resourceKind, type ToolResultResource as ToolResultResourceLine } from '$lib/utils/resource-links';
 	import MemorySavedChip from './MemorySavedChip.svelte';
+	import NotebookWriteChip from './NotebookWriteChip.svelte';
 	import ArtifactCard from '$lib/components/app/artifacts/ArtifactCard.svelte';
 
 	/**
@@ -395,6 +396,12 @@
 								<ToolResultResource resource={line.resource} onDownload={handleDownload} />
 							{:else if line.artifact}
 								<!-- Shown as a card below the block; the line itself is plumbing. -->
+							{:else if line.notebook}
+								<NotebookWriteChip
+									projectId={line.notebook.projectId}
+									page={line.notebook.page}
+									undo={line.notebook.undo}
+								/>
 							{:else if line.memory}
 								<MemorySavedChip
 									id={line.memory.id}
