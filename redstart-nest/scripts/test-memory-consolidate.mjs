@@ -202,6 +202,25 @@ await test('R6: a merge may not bring in a word, a number or a negation its sour
   eq(tidy.wordsNotInSources('Lives in Leipzig, Saxony', ['Lives in Leipzig']), ['saxony'], 'the evidence')
 })
 
+await test('🔍 a merge copying the sources\' "(why: ...)" into its text keeps the text without it (all three bench models, 2026-12-03)', () => {
+  const g = (id, text, why, days) => M(id, text, { kind: 'guidance', why, updatedAt: NOW - days * DAY })
+  const clusters = { similar: [[g('g1', 'Show the test command before running it', 'ran the wrong suite twice', 9), g('g2', 'Show the test command before running any suite', 'wants to check it first', 1)]], state: [], unused: [] }
+  const [op] = tidy.filterTidyOps({ ops: [{ op: 'merge', ids: ['g2', 'g1'], text: 'Show the test command before running any suite (why: wants to check it first)', why: 'stated twice' }] }, { clusters })
+  eq([op?.text, op?.why], ['Show the test command before running any suite', 'wants to check it first; ran the wrong suite twice'], 'the merge')
+  eq(tidy.mergedText('Uses (why) notation (whyever)'), 'Uses (why) notation (whyever)', 'only a trailing "(why: ...)" comes off')
+})
+
+await test('🔍 where the newest and another differ by one word, the merge keeps the newest\'s (the 4B kept the older dog, 2026-12-03)', () => {
+  const two = (a, b) => ({ similar: [[M('old', a, { updatedAt: NOW - 9 * DAY }), M('new', b, { updatedAt: NOW - DAY })]], state: [], unused: [] })
+  const run = (c, text) => tidy.filterTidyOps({ ops: [{ op: 'merge', ids: ['old', 'new'], text, why: 'x' }] }, { clusters: c }).length
+  const pets = two('Has a dog named Biscuit', 'Has a cat named Biscuit')
+  eq([run(pets, 'Has a dog named Biscuit'), run(pets, 'Has a cat named Biscuit'), run(pets, 'Has a dog and a cat named Biscuit')], [0, 1, 1], 'dog / cat')
+  const pg = two('Uses Postgres 16 at work', 'Uses Postgres 17 at work')
+  eq([run(pg, 'Uses Postgres 16 at work'), run(pg, 'Uses Postgres 17 at work')], [0, 1], '16 / 17')
+  // A rewording differs by more than one word: either wording may stay.
+  eq(run(two('Has a dog named Biscuit', 'Owns a dog called Biscuit'), 'Has a dog named Biscuit'), 1, 'a rewording')
+})
+
 await test('refused: unshown or reused ids, one-id merges, mixed kinds, marked sources, retires without a reason or of two, any add, malformed answers', () => {
   const clusters = { similar: [[M('a', 'Lives in Leipzig'), M('b', 'Lives in Leipzig, Germany'), M('m', 'Lives in Leipzig town', { unconfirmed: true })]], state: [M('s', 'Lives in Leipzig now', { kind: 'state' })], unused: [] }
   const run = (op) => tidy.filterTidyOps({ ops: [op] }, { clusters }).length

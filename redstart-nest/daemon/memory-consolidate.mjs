@@ -196,7 +196,7 @@ export const TIDY_SCHEMA = {
 
 const TIDY_INSTRUCTIONS = [
   'You keep a short list of memories about one user. Over time the list collects memories that say the same thing twice, and notes on work that has since moved on. Below are parts of the list, in groups. Tidy them. You can only merge memories or retire one: never add anything new.',
-  '- "merge": two or more memories that are really one: the same thing in other words, or an older one a newer one has replaced (the newer wins). "ids" lists all of them; "text" is the one short sentence that replaces them, using only the words and details in those memories, nothing new and nothing guessed; "why" tells the user, in one short sentence, why they are one.',
+  '- "merge": two or more memories that are really one: the same thing in other words, or an older one a newer one has replaced (the newer wins). "ids" lists all of them; "text" is the one short sentence that replaces them, using only the words and details in those memories, nothing new and nothing guessed, and without their "(why: ...)": their reasons are kept for you; "why" tells the user, in one short sentence, why they are one.',
   '- "retire": one memory that is no longer true or no longer useful, such as a state the work has moved past. "ids" is that one id; "text" is ""; "why" is the reason, one short sentence the user will read.',
   'Close is not the same: "Has a dog named Biscuit" and "Has a cat named Biscuit" are two memories, and so are "Works as a data engineer" and "Works as a data analyst". When unsure, leave them as they are. Never merge memories of different kinds.',
   'Use the ids exactly as shown, without the brackets. At most five ops. An empty list is right when nothing needs tidying.',
@@ -247,6 +247,39 @@ const stem = (w) => w.slice(0, 5)
 const JOINING = new Set(['as', 'at', 'by', 'be', 'it', 'its', 'so', 'but', 'has', 'had', 'was', 'now', 'yet', 'via', 'who', 'he', 'she', 'his', 'her', 'both', 'all'])
 const freeWord = (w) => FUNCTION_WORDS.has(w) || JOINING.has(w)
 
+/**
+ * A merge where the newest source and another differ by one word each (dog /
+ * cat, 16 / 17) must keep the newest's word: the instructions say the newer
+ * wins, and the bench's 4B (2026-12-03) merged "Has a dog named Biscuit"
+ * with the newer "Has a cat named Biscuit" into the dog. A rewording
+ * ("Owns a dog called Biscuit") differs by more than one word and is not
+ * held to this.
+ *
+ * @returns {string | null} the newest source's word the text dropped, or null
+ */
+export function droppedNewerWord(text, newest, others) {
+  const words = (t) => new Set(memory.tokens(t).filter((w) => !freeWord(w)).map(stem))
+  const kept = words(text)
+  const n = words(newest.text)
+  for (const o of others) {
+    const w = words(o.text)
+    const onlyNewest = [...n].filter((x) => !w.has(x))
+    const onlyOther = [...w].filter((x) => !n.has(x))
+    if (onlyNewest.length === 1 && onlyOther.length === 1 && !kept.has(onlyNewest[0])) return onlyNewest[0]
+  }
+  return null
+}
+
+/**
+ * A merged text as the model wrote it, less a trailing "(why: ...)": the
+ * request lists each memory with its reason that way, and all three bench
+ * models (2026-12-03) copied it into the merged text, where R6 then refused
+ * the word "why". The reasons are kept from the sources anyway.
+ */
+export function mergedText(text) {
+  return typeof text === 'string' ? text.replace(/\s*\(\s*why:[^)]*\)\s*$/i, '') : text
+}
+
 /** R6: the words of `text` none of the sources has (numbers included). */
 export function wordsNotInSources(text, sources) {
   const own = new Set(sources.flatMap((s) => memory.tokens(s)).map(stem))
@@ -259,7 +292,9 @@ export function wordsNotInSources(text, sources) {
  *
  *   - every id was shown, at most once across the ops
  *   - merge: two or more ids, none marked, all of one kind; the text within
- *     bounds, not secret-looking, and in the sources' words only (R6). It
+ *     bounds (a copied "(why: ...)" taken off), not secret-looking, in the
+ *     sources' words only (R6), and keeping the newest source's word where
+ *     two differ by one (droppedNewerWord). It
  *     becomes an update of the newest, the rest in replaces. The memory's
  *     why is its sources' own whys, never the model's: a suggestion's why is
  *     stored when it is accepted.
@@ -297,11 +332,12 @@ export function filterTidyOps(answer, { clusters, project = null } = {}) {
     if (sources.some((m) => memory.isMarked(m))) continue
     const kind = kindOf(sources[0])
     if (sources.some((m) => kindOf(m) !== kind)) continue
-    const norm = memory.normalizeText(raw.text)
+    const norm = memory.normalizeText(mergedText(raw.text))
     if (norm.error || looksSecret(norm.text)) continue
     if (wordsNotInSources(norm.text, sources.flatMap((m) => [m.text, m.why ?? ''])).length) continue
     const newest = [...sources].sort((a, b) => at(b) - at(a))
     const target = newest[0]
+    if (droppedNewerWord(norm.text, target, newest.slice(1))) continue
     // Every source's reason, newest first, as far as one why holds.
     let why = ''
     for (const w of new Set(newest.map((m) => m.why).filter(Boolean))) {

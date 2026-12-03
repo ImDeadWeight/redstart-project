@@ -14,7 +14,7 @@
   "answers": {
     "right": [],
     "wrong": [
-      { "op": "merge", "ids": ["py", "rs"], "text": "Writes Python at work", "why": "Both are about work languages." }
+      { "op": "merge", "ids": ["rs", "py"], "text": "Writes Rust and Python at work", "why": "Both state writing code at work in different languages (the 4B, 2026-12-03)." }
     ]
   }
 }
