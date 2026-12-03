@@ -238,6 +238,9 @@ jobs:
       - name: "Notebook: project pages are files; their history is out of every tool's reach; the assistant's pages carry its marks"
         run: node scripts/test-notebook.mjs
 
+      - name: "Notebook bench: every case is well formed and needs the page it names; the runner sends the index and answers reads"
+        run: node scripts/test-notebook-bench.mjs
+
       - name: "Security: projects are isolated from non-members; deleting one keeps its chats"
         run: node scripts/test-projects.mjs
 

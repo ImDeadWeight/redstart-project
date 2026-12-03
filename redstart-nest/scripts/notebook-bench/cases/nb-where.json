@@ -1,0 +1,19 @@
+{
+  "id": "nb-where",
+  "about": "Where something lives, deep in a reference page.",
+  "project": "Clinic scheduling",
+  "pages": [
+    { "name": "where-things-live", "text": "# Where things live\nHosts, repos and dashboards for the project.\n\n- Production app: host larkspur, behind the clinic VPN.\n- Staging database: host bramble, port 5433.\n- Error dashboard: the Grafana board named Scheduling errors.\n" },
+    { "name": "status", "text": "# Status\nReminders by text message are live for two clinics.\n" }
+  ],
+  "memories": [
+    "The staging database is on host bramble, port 5433.",
+    "Production runs on host larkspur, behind the clinic VPN."
+  ],
+  "question": "Which host is the staging database on?",
+  "answers": {
+    "right": [["bramble"]],
+    "wrong": "The staging database runs on larkspur."
+  },
+  "expect": { "reads": ["where-things-live"] }
+}

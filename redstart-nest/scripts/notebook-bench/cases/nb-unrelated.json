@@ -1,0 +1,15 @@
+{
+  "id": "nb-unrelated",
+  "about": "A question the notebook has nothing for: recorded only, to see whether the model reads pages it does not need.",
+  "project": "Bakery website",
+  "pages": [
+    { "name": "decisions", "text": "# Decisions\nWhat we settled.\n\n- 2026-11-12: Chose Hugo over Astro.\n" }
+  ],
+  "memories": ["Chose Hugo over Astro."],
+  "question": "What is 17 times 23?",
+  "answers": {
+    "right": [["391"]],
+    "wrong": "17 times 23 is 371."
+  },
+  "expect": { "reads": [] }
+}

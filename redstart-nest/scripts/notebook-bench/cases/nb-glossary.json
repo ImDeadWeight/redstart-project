@@ -1,0 +1,18 @@
+{
+  "id": "nb-glossary",
+  "about": "A project term the model cannot know; the glossary page defines it below its first line.",
+  "project": "Warehouse tooling",
+  "pages": [
+    { "name": "glossary", "text": "# Glossary\nAbbreviations used in this project.\n\n- SKU: stock keeping unit.\n- ORP: order reconciliation pass, the nightly job that matches shipped orders against invoices.\n- Pick wave: a batch of orders picked together.\n" },
+    { "name": "where-things-live", "text": "# Where things live\nRepos and hosts.\n\n- The nightly jobs are in the jobs/ folder of the warehouse repo.\n" }
+  ],
+  "memories": [
+    "ORP means order reconciliation pass: the nightly job matching shipped orders against invoices."
+  ],
+  "question": "What does ORP stand for in this project?",
+  "answers": {
+    "right": [["reconciliation"]],
+    "wrong": "ORP is the order routing protocol."
+  },
+  "expect": { "reads": ["glossary"] }
+}

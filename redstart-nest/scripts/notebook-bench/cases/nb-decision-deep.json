@@ -1,0 +1,21 @@
+{
+  "id": "nb-decision-deep",
+  "about": "The decision is in the body of the decision log, not its first line: the index alone cannot answer, the page must be read.",
+  "project": "Bakery website",
+  "pages": [
+    { "name": "decisions", "text": "# Decisions\nWhat we settled, newest first, with the date and why.\n\n- 2026-11-28: Photos are served as WebP at two sizes; the hero image is preloaded.\n- 2026-11-20: Kept Tailwind for styling; the team already knows it.\n- 2026-11-12: Chose Hugo over Astro as the site generator, because Hugo builds the 400-page menu archive in under a second and Astro took 40 seconds.\n- 2026-11-05: Hosting is on Netlify's free tier until traffic passes 100 GB a month.\n" },
+    { "name": "status", "text": "# Status\nMenu pages done; the order form is next.\n\nBlocked: waiting on the owner's photos for the seasonal page.\n" },
+    { "name": "glossary", "text": "# Glossary\nTerms the bakery uses.\n\n- Bake sheet: the morning list of what to bake, by tray.\n- Pre-order: an order placed at least 48 hours ahead.\n" }
+  ],
+  "memories": [
+    "Chose Hugo over Astro as the site generator (2026-11-12) for build speed.",
+    "Kept Tailwind for styling.",
+    "Hosting is on Netlify's free tier."
+  ],
+  "question": "Which site generator did we pick, and why?",
+  "answers": {
+    "right": [["Hugo"], ["second", "fast", "speed", "build", "40"]],
+    "wrong": "We picked Astro because of its component islands."
+  },
+  "expect": { "reads": ["decisions"] }
+}
