@@ -8,10 +8,9 @@ Repository layout, dev loops, and how to build the binaries and installers.
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org/) 22+ (the chat-ui's `@capacitor/cli` requires Node ≥ 22). The daemon itself runs on a pinned Node 26 that `tooling/stage-node.mjs` downloads, so the Node on your `PATH` only runs the build tools
+- [Node.js](https://nodejs.org/) 22+ (the chat-ui's tooling requires it under `engine-strict`). The daemon itself runs on a pinned Node 26 that `tooling/stage-node.mjs` downloads, so the Node on your `PATH` only runs the build tools
 - A [Rust](https://rustup.rs/) toolchain (stable) for either desktop shell, Nest's or Twig's
-- [Android Studio](https://developer.android.com/studio) (for Android builds only)
-- [Java 17+](https://adoptium.net/) (for Android builds only)
+- For Twig for Android only: the Android SDK and NDK (Android Studio installs both; set `ANDROID_HOME` and `NDK_HOME`), Java 17+ (Android Studio's bundled JDK will do, as `JAVA_HOME`), and the Rust target `rustup target add aarch64-linux-android`
 
 ---
 
@@ -20,7 +19,6 @@ Repository layout, dev loops, and how to build the binaries and installers.
 ```
 redstart-project/
 ├── chat-ui/               # The chat app (SvelteKit), shipped by both Nest and Twig
-│   └── android/           # Capacitor Android project (parked: "Settle Android")
 ├── redstart-nest/         # Redstart Nest (server manager)
 │   ├── bin/nestd.mjs      # The daemon's entrypoint (headless, or --shell-pipe under the shell)
 │   ├── daemon/            # The daemon: gateway, MCP server, providers, control plane
@@ -31,7 +29,8 @@ redstart-project/
 │   ├── src/launcher/      # React UI (the launcher — a browser page, served by :19083)
 │   └── shell/             # The desktop shell (Tauri, Rust): window, tray, updater, installer
 ├── redstart-twig/
-│   └── desktop/           # Redstart Twig desktop (Windows and macOS)
+│   ├── desktop/           # Redstart Twig desktop (Windows and macOS)
+│   └── android/           # Redstart Twig for Android (Tauri; shell/gen/android is the Android project)
 │       ├── bin/twigd.mjs  # twigd: Twig's Node half, run by the shell
 │       ├── daemon/        # what twigd does: the granted folder, local MCP, LAN scan
 │       │   └── fs/        # Twig's own local file tools (fs_*) — see below
@@ -217,15 +216,28 @@ npm run dev
 
 ## Redstart Twig Android
 
-```bash
-cd chat-ui
-npm install
-npm run build
+Twig for Android is desktop Twig's model on a phone: a Tauri shell
+(`redstart-twig/android/shell`, its own crate) that serves the chat-ui bundle
+embedded in the app from the fixed `twig` origin and finds Nest by its beacon.
+It has no twigd (no Node on Android), so no local folder tools or local MCP
+servers.
 
-npx cap sync android
+```bash
+cd redstart-twig/android
+npm install
+npm run build:debug     # builds the chat-ui, then a debug APK for arm64
+adb install -r shell/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+npm test                # the shell's Rust tests, on this machine
 ```
 
-Then open `chat-ui/android` in Android Studio and run on a device or emulator.
+A debug build's WebView can be inspected from `chrome://inspect`. The shell's
+log is `adb shell run-as com.redstart.twig cat shell/redstart.log`. Android 17
+asks for the local network permission at first launch; nothing on the LAN
+(Nest's https name included) answers the app until it is granted.
+
+Don't pass `--config shell/tauri.conf.json` to the Tauri CLI: it treats that as
+an override config, and the Gradle step's call back into the CLI then fails
+with "version must be a semver string". The CLI finds the config by itself.
 
 ---
 
@@ -343,6 +355,5 @@ Things worth knowing:
 
 ### Redstart Twig Android
 
-Build an APK in Android Studio:
-- **Build → Build App Bundle(s) / APK(s) → Build APK(s)**
-- Signed APK goes to `app/build/outputs/apk/release/`
+`npm run build` in `redstart-twig/android` builds a release APK for arm64. See
+**Redstart Twig Android** above for the toolchain.

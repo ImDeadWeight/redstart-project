@@ -7,15 +7,12 @@
 	import { untrack } from 'svelte';
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
-	import { toast } from 'svelte-sonner';
 
 	import RedstartLoadingScreen from '$lib/components/app/RedstartLoadingScreen.svelte';
 	import { LoginForm } from '$lib/components/app';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { setUnauthorizedHandler } from '$lib/utils';
-	import { App as CapApp } from '@capacitor/app';
-	import { NetworkDiscovery, type NetworkDiscoveryPlugin } from '$lib/plugins/network-discovery';
-	import { isCapacitorAndroid, isElectronLog, getServerBaseUrl } from '$lib/utils/server-url';
+	import { getServerBaseUrl } from '$lib/utils/server-url';
 	import { SETTINGS_KEYS } from '$lib/constants/settings-keys';
 
 	import {
@@ -33,6 +30,7 @@
 	import { config, settingsStore } from '$lib/stores/settings.svelte';
 	import {
 		ensureLocalNetwork,
+		inTwig,
 		isArtifactWindow,
 		twigNetworkApi,
 		twigShellApi,
@@ -84,10 +82,10 @@
 	const pwa = usePwa();
 	const { needRefresh, updateServiceWorker } = pwa;
 
-	// Native shells (Twig Windows, Android) talk to a *remote* server, so a
-	// reachable connection is not guaranteed the way it is for the web-ui served
-	// directly by Redstart Nest. Used to gate the chat and to offer server setup.
-	const onNative = isCapacitorAndroid() || isElectronLog();
+	// Twig (desktop or Android) talks to a *remote* server, so a reachable
+	// connection is not guaranteed the way it is for the web-ui served directly
+	// by Redstart Nest. Used to gate the chat and to offer server setup.
+	const onNative = inTwig();
 
 	function updateFavicon() {
 		const dark = theme.isSystemDark;
@@ -187,28 +185,6 @@
 		}
 	}
 
-	// handleDeepLink processes redstart://connect?url=http://... URIs that come in
-	// when the user scans a QR code from Redstart Nest. I handle it in the layout
-	// (rather than a dedicated route) because the connection state needs to be
-	// set up before any child route renders, and the layout is always mounted.
-	// The redstart:// scheme is registered in AndroidManifest.xml so the OS knows
-	// to open Redstart Twig when the camera sees one of these codes.
-	function handleDeepLink(url: string) {
-		try {
-			const parsed = new URL(url);
-			if (parsed.protocol === 'redstart:' && parsed.hostname === 'connect') {
-				const serverUrl = parsed.searchParams.get('url');
-				if (serverUrl) {
-					settingsStore.updateConfig(SETTINGS_KEYS.SERVER_URL, serverUrl);
-					void serverStore.fetch();
-					toast.success('Connected to Redstart Nest!', { duration: 3000 });
-				}
-			}
-		} catch {
-			/* invalid URL */
-		}
-	}
-
 	function raceTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 		return Promise.race([
 			promise,
@@ -262,19 +238,14 @@
 		localNetworkState = await ensureLocalNetwork();
 		if (localNetworkState !== 'granted') return false;
 
-		const onNativePlatform = isCapacitorAndroid() || isElectronLog();
+		const onNativePlatform = inTwig();
+		const discovery = twigNetworkApi();
 
-		if (onNativePlatform && !getServerBaseUrl()) {
+		if (onNativePlatform && !getServerBaseUrl() && discovery) {
 			loadingPhase = 'scanning';
 			try {
-				// Both Android (Capacitor) and Redstart Twig Windows expose the same
-				// NetworkDiscoveryPlugin interface — Capacitor via its native plugin,
-				// Windows via an IPC bridge in the Electron preload.
-				const discovery: NetworkDiscoveryPlugin = isCapacitorAndroid()
-					? NetworkDiscovery
-					: (window as unknown as { redstartTwigAPI: { network: NetworkDiscoveryPlugin } })
-							.redstartTwigAPI.network;
-
+				// Twig's shell finds Nest by its beacon: twigd's network.mjs on
+				// desktop, the shell's network.rs on Android. Same interface.
 				const info = await raceTimeout(discovery.getLocalNetworkInfo(), 5000);
 				const result = await raceTimeout(
 					discovery.scanForServers({ subnet: info.subnet, timeout: 400 }),
@@ -326,17 +297,6 @@
 	}
 
 	async function initApp() {
-		// If the app was opened via QR deep link, apply it before anything else.
-		// This sets SERVER_URL so the scan below is skipped.
-		if (isCapacitorAndroid()) {
-			try {
-				const launchUrl = await CapApp.getLaunchUrl();
-				if (launchUrl?.url) handleDeepLink(launchUrl.url);
-			} catch {
-				/* ignore */
-			}
-		}
-
 		// One attempt before revealing the UI, so an already-running server
 		// connects instantly with no flash of a "retrying" message.
 		await attemptConnect();
@@ -409,11 +369,6 @@
 		// server-props load, because local servers exist without a Nest.
 		// The main window's job: a popout only shows an artifact.
 		if (!isArtifactWindow) void mcpStore.syncLocalServersFromTwig();
-
-		// Handle QR deep links while the app is already running
-		if (isCapacitorAndroid()) {
-			CapApp.addListener('appUrlOpen', (data) => handleDeepLink(data.url));
-		}
 	});
 
 	$effect(() => {

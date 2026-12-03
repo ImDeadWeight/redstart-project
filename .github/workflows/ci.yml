@@ -38,7 +38,6 @@ jobs:
         with:
           # 26: the Node the desktop shell bundles and runs nestd on
           # (tooling/stage-node.mjs), so the suites run where the daemon does.
-          # chat-ui's @capacitor/cli needs >= 22 under engine-strict anyway.
           node-version: 26
           cache: npm
           cache-dependency-path: |
@@ -340,7 +339,6 @@ jobs:
         with:
           # 26: the Node the desktop shell bundles and runs nestd on
           # (tooling/stage-node.mjs), so the suites run where the daemon does.
-          # chat-ui's @capacitor/cli needs >= 22 under engine-strict anyway.
           node-version: 26
           cache: npm
           cache-dependency-path: |
@@ -529,7 +527,6 @@ jobs:
         with:
           # 26: the Node the desktop shell bundles and runs nestd on
           # (tooling/stage-node.mjs), so the suites run where the daemon does.
-          # chat-ui's @capacitor/cli needs >= 22 under engine-strict anyway.
           node-version: 26
           cache: npm
           cache-dependency-path: |
@@ -567,7 +564,6 @@ jobs:
         with:
           # 26: the Node the desktop shell bundles and runs nestd on
           # (tooling/stage-node.mjs), so the suites run where the daemon does.
-          # chat-ui's @capacitor/cli needs >= 22 under engine-strict anyway.
           node-version: 26
           cache: npm
           cache-dependency-path: |

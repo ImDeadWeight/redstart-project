@@ -17,7 +17,7 @@ export {
 	setUnauthorizedHandler,
 	type ApiFetchOptions
 } from './api-fetch';
-export { getServerBaseUrl, isCapacitorAndroid } from './server-url';
+export { getServerBaseUrl } from './server-url';
 export { validateApiKey } from './api-key-validation';
 export { visionUnavailableText } from './vision-hint';
 

@@ -198,6 +198,8 @@ export interface TwigNetworkApi {
 }
 
 interface TwigApi {
+	/** Twig for Android sets this; desktop Twig says it in `shell.platform`. */
+	platform?: 'android';
 	network?: TwigNetworkApi;
 	artifacts?: TwigArtifactsApi;
 	fs?: TwigFsApi;
@@ -230,6 +232,24 @@ export function twigArtifactsApi(): TwigArtifactsApi | null {
  */
 export function mascotSrc(): string {
 	return twigApi() ? '/redstart-twig.svg' : '/redstart.svg';
+}
+
+/**
+ * Running inside Redstart Twig (desktop or Android): the shell injected
+ * `window.redstartTwigAPI`. Twig talks to a Nest elsewhere on the network, so
+ * API paths need the configured server URL and the app must find or be told
+ * where that is. In a browser the page is served BY Nest and none of that
+ * applies.
+ */
+export function inTwig(): boolean {
+	return twigApi() !== null;
+}
+
+/** Which Twig, or null outside one. */
+export function twigPlatform(): 'windows' | 'macos' | 'android' | null {
+	const api = twigApi() as (TwigApi & { shell?: { platform?: 'windows' | 'macos' } }) | null;
+	if (!api) return null;
+	return api.platform ?? api.shell?.platform ?? 'windows';
 }
 
 /** The shell's discovery interface, or null outside Twig. */

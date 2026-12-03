@@ -164,7 +164,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          # chat-ui's @capacitor/cli requires Node >= 22 under engine-strict.
+          # 26: the Node the shells bundle; the chat-ui's tooling needs >= 22.
           node-version: 26
           cache: npm
           cache-dependency-path: |
