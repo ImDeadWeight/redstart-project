@@ -1,0 +1,181 @@
+// =============================================================================
+// The project notebook (agent-memory plan Phase 5)
+// =============================================================================
+// Pinned here:
+//   - names: what a person or model types becomes a safe page name, or none
+//   - the summary line the index shows: the first line that is not a heading
+//   - pages live in project_files/<id>/notes/, one .md each (N1)
+//   - history lives under <config>, never under the documents tree, so no
+//     file tool can reach it (U5, N2); every write and delete keeps the old
+//     text; the newest MAX_VERSIONS are kept; restore is itself undoable
+//   - provenance (N5): the assistant's page carries the unconfirmed or web
+//     marks until a person changes the file; the same text rewritten keeps
+//     the writer it had; a restore keeps the version's writer
+//   - the prompt index: sorted, capped, and unchanged by a body edit (N4)
+//
+// Run:  node scripts/test-notebook.mjs
+// =============================================================================
+
+import { register } from 'node:module'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-notebook-test-'))
+process.env.REDSTART_TEST_USERDATA_DIR = tmpDir
+register('./auth-test-loader.mjs', import.meta.url)
+await import('./electron-stub.mjs')
+
+const nb = await import('../daemon/notebook-storage.mjs')
+const { configDir } = await import('../daemon/platform-paths.mjs')
+
+const results = []
+async function test(name, fn) {
+  try {
+    const detail = await fn()
+    results.push({ name, pass: true })
+    console.log(`  ok  - ${name}${detail ? `  (${detail})` : ''}`)
+  } catch (err) {
+    results.push({ name, pass: false })
+    console.log(`FAIL  - ${name}\n        ${err.message}`)
+  }
+}
+function assert(cond, message) { if (!cond) throw new Error(message) }
+
+const docs = path.join(tmpDir, 'documents')
+fs.mkdirSync(docs, { recursive: true })
+let n = 0
+const newProject = () => ({ id: `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`, ownerKey: '_local', slug: `p${n}`, name: `P${n}` })
+
+await test('names: typed names normalise; unsafe ones are refused', () => {
+  assert(nb.normalizePageName('Decision log.md') === 'decision-log', nb.normalizePageName('Decision log.md'))
+  assert(nb.normalizePageName('  Status  ') === 'status', 'trim + lowercase')
+  assert(nb.normalizePageName('../../etc/passwd') === 'etc-passwd', nb.normalizePageName('../../etc/passwd'))
+  assert(nb.normalizePageName('Café notes') === 'cafe-notes', nb.normalizePageName('Café notes'))
+  assert(nb.normalizePageName('...') === null && nb.normalizePageName('') === null && nb.normalizePageName(5) === null, 'empty accepted')
+  assert(nb.normalizePageName('x'.repeat(80)).length === nb.MAX_NAME_CHARS, 'not capped')
+  assert(!nb.isPageName('a/b') && !nb.isPageName('.hidden') && !nb.isPageName('A') && nb.isPageName('a-1'), 'isPageName')
+})
+
+await test('summary: the first line that is not a heading, markers set aside, capped', () => {
+  assert(nb.summaryOf('# Decisions\n\n- Chose Hugo over Astro, 2026-11-12') === 'Chose Hugo over Astro, 2026-11-12', nb.summaryOf('# Decisions\n\n- Chose Hugo'))
+  assert(nb.summaryOf('---\n## Only headings\n') === '', 'headings only')
+  assert(nb.summaryOf('> quoted   line') === 'quoted line', nb.summaryOf('> quoted   line'))
+  assert(nb.summaryOf('1. first step') === 'first step', '1.')
+  const long = nb.summaryOf('y'.repeat(500))
+  assert(long.length === nb.SUMMARY_CHARS && long.endsWith('…'), `cap: ${long.length}`)
+})
+
+await test('pages are .md files in project_files/<id>/notes/', () => {
+  const p = newProject()
+  const r = nb.writePage(docs, p, 'status', '# Status\nLaunch is on track.\n', { by: 'user', now: 1_000 })
+  assert(r.ok && r.created && r.previous === null, JSON.stringify(r))
+  const file = path.join(docs, 'project_files', p.id, 'notes', 'status.md')
+  assert(fs.readFileSync(file, 'utf8') === '# Status\nLaunch is on track.\n', 'file content')
+  const page = nb.readPage(docs, p, 'status')
+  assert(page.text.includes('on track') && page.by === 'user' && !page.unconfirmed, JSON.stringify(page))
+  assert(nb.readPage(docs, p, 'nope') === null && nb.readPage(docs, p, '../x') === null, 'missing or unsafe read')
+  // A file that is not a page is left alone, unlisted.
+  fs.writeFileSync(path.join(path.dirname(file), 'Scratch Notes.txt'), 'x')
+  assert(nb.listPages(docs, p).map((x) => x.name).join() === 'status', 'non-page listed')
+})
+
+await test('refusals: bad name, empty, over the cap; CRLF and BOM cleaned', () => {
+  const p = newProject()
+  assert(!nb.writePage(docs, p, 'Bad Name', 'x').ok, 'unnormalised name written')
+  assert(!nb.writePage(docs, p, 'a', '   \n').ok, 'empty page written')
+  assert(!nb.writePage(docs, p, 'a', 'x'.repeat(nb.MAX_PAGE_CHARS + 1)).ok, 'over the cap')
+  assert(nb.writePage(docs, p, 'a', '﻿one\r\ntwo').ok, 'write')
+  assert(nb.readPage(docs, p, 'a').text === 'one\ntwo', JSON.stringify(nb.readPage(docs, p, 'a').text))
+})
+
+await test('history is under <config>, never under the documents tree', () => {
+  const p = newProject()
+  nb.writePage(docs, p, 'log', 'v1', { now: 2_000 })
+  const r = nb.writePage(docs, p, 'log', 'v2', { by: 'assistant', now: 3_000 })
+  assert(r.ok && !r.created && typeof r.previous === 'string', JSON.stringify(r))
+  const histDir = path.join(configDir(), 'notebook-history', p.id, 'log')
+  assert(fs.existsSync(path.join(histDir, `${r.previous}.md`)), 'history file missing')
+  assert(!path.resolve(histDir).startsWith(path.resolve(docs) + path.sep), 'history inside documents')
+  // Nothing under the project's folder but the page itself.
+  const all = []
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(path.join(d, e.name)) : all.push(e.name) }
+  walk(path.join(docs, 'project_files', p.id))
+  assert(all.join() === 'log.md', `documents tree holds: ${all.join()}`)
+  assert(nb.readVersion(p, 'log', r.previous) === 'v1', 'version text')
+  const v = nb.listVersions(p, 'log')
+  assert(v.length === 1 && v[0].by === 'user' && v[0].chars === 2, JSON.stringify(v))
+  assert(nb.readVersion(p, 'log', '../../x') === null, 'unsafe version id read')
+})
+
+await test('history keeps the newest MAX_VERSIONS', () => {
+  const p = newProject()
+  for (let i = 0; i < nb.MAX_VERSIONS + 5; i++) nb.writePage(docs, p, 'busy', `v${i}`, { now: 10_000 + i })
+  const v = nb.listVersions(p, 'busy')
+  assert(v.length === nb.MAX_VERSIONS, `kept ${v.length}`)
+  assert(nb.readVersion(p, 'busy', v[0].id) === `v${nb.MAX_VERSIONS + 3}`, 'newest first, and it is the one before current')
+})
+
+await test('delete keeps the text in history; restore brings it back and is undoable', () => {
+  const p = newProject()
+  nb.writePage(docs, p, 'glossary', 'ETA: estimated time', { by: 'assistant', fromWebTurn: true, now: 20_000 })
+  const d = nb.deletePage(docs, p, 'glossary', { now: 21_000 })
+  assert(d.ok && nb.readPage(docs, p, 'glossary') === null, 'not deleted')
+  assert(nb.deletePage(docs, p, 'glossary').code === 'not_found', 'second delete')
+  const r = nb.restoreVersion(docs, p, 'glossary', d.previous, { now: 22_000 })
+  assert(r.ok && r.created, JSON.stringify(r))
+  const page = nb.readPage(docs, p, 'glossary')
+  // The version keeps its writer: the web mark comes back with the text.
+  assert(page.text === 'ETA: estimated time' && page.by === 'assistant' && page.fromWebTurn, JSON.stringify(page))
+  assert(nb.restoreVersion(docs, p, 'glossary', 'nope').code === 'not_found', 'bad version restored')
+})
+
+await test('provenance: the assistant mark holds until a person changes the file', () => {
+  const p = newProject()
+  nb.writePage(docs, p, 'status', 'Shipping Friday.', { by: 'assistant', now: 30_000 })
+  let page = nb.readPage(docs, p, 'status')
+  assert(page.by === 'assistant' && page.unconfirmed && !page.fromWebTurn, JSON.stringify(page))
+  // Edited in the file explorer: the hash no longer matches, so it is the person's.
+  fs.writeFileSync(path.join(docs, 'project_files', p.id, 'notes', 'status.md'), 'Shipping Monday.')
+  page = nb.readPage(docs, p, 'status')
+  assert(page.by === 'user' && !page.unconfirmed, JSON.stringify(page))
+  // A person's write clears the record.
+  nb.writePage(docs, p, 'plan', 'by the assistant', { by: 'assistant', now: 31_000 })
+  nb.writePage(docs, p, 'plan', 'by the user', { by: 'user', now: 32_000 })
+  assert(nb.readPage(docs, p, 'plan').by === 'user', 'user write left the assistant mark')
+  // The assistant writing a person's text word for word does not take it over.
+  const same = nb.writePage(docs, p, 'plan', 'by the user', { by: 'assistant', now: 33_000 })
+  assert(same.ok && same.unchanged && nb.readPage(docs, p, 'plan').by === 'user', JSON.stringify(same))
+  assert(nb.listVersions(p, 'plan').length === 1, 'an unchanged write made a version')
+})
+
+await test('index: sorted, capped, and a body edit leaves it unchanged (N4)', () => {
+  const p = newProject()
+  nb.writePage(docs, p, 'zeta', '# Z\nLast page.')
+  nb.writePage(docs, p, 'alpha', '# A\nFirst page.\n\nBody one.')
+  nb.writePage(docs, p, 'web', 'From a site.', { by: 'assistant', fromWebTurn: true })
+  const a = nb.notebookForPrompt(docs, p)
+  assert(a.notebook.map((x) => x.name).join() === 'alpha,web,zeta' && a.notebookOmitted === 0, JSON.stringify(a))
+  assert(a.notebook[0].summary === 'First page.' && a.notebook[1].fromWebTurn && a.notebook[1].unconfirmed, JSON.stringify(a.notebook))
+  nb.writePage(docs, p, 'alpha', '# A\nFirst page.\n\nBody two, much longer now.')
+  assert(JSON.stringify(nb.notebookForPrompt(docs, p)) === JSON.stringify(a), 'a body edit changed the index')
+  for (let i = 0; i < nb.PROMPT_PAGE_LIMIT; i++) nb.writePage(docs, p, `page-${String(i).padStart(2, '0')}`, `p${i}`)
+  const b = nb.notebookForPrompt(docs, p)
+  assert(b.notebook.length === nb.PROMPT_PAGE_LIMIT && b.notebookOmitted === 3, `${b.notebook.length} + ${b.notebookOmitted}`)
+  assert(nb.notebookForPrompt(null, p).notebook.length === 0 && nb.notebookForPrompt(docs, null).notebook.length === 0, 'no root / no project')
+})
+
+await test('a deleted project drops its history and provenance; its pages stay', () => {
+  const p = newProject()
+  nb.writePage(docs, p, 'keep', 'one', { by: 'assistant' })
+  nb.writePage(docs, p, 'keep', 'two', { by: 'assistant' })
+  nb.dropNotebookRecords(p.id)
+  assert(!fs.existsSync(path.join(configDir(), 'notebook-history', p.id)), 'history left')
+  const page = nb.readPage(docs, p, 'keep')
+  assert(page && page.text === 'two' && page.by === 'user', JSON.stringify(page))
+})
+
+const failed = results.filter((r) => !r.pass)
+console.log(`\n${results.length - failed.length}/${results.length} passed`)
+try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
+process.exit(failed.length ? 1 : 0)
