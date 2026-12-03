@@ -8,16 +8,13 @@ import { DatabaseService } from './database.service';
 import { MessageRole } from '$lib/enums';
 import type { DatabaseMessage } from '$lib/types/database';
 import {
-	SUMMARY_MAX_TOKENS,
 	TRIGGER_RATIO,
 	applyStoredSummary,
 	compactionBudget,
 	countsFromTotal,
-	finishCompaction,
 	messageText,
-	planCompaction,
-	planManualCompaction,
-	summaryPrompt
+	runCompaction,
+	runManualCompaction
 } from '$lib/agent-core';
 
 /**
@@ -36,8 +33,10 @@ import {
  * The algorithm itself (thresholds, tail selection, the per-message cap, the
  * summary prompt) lives in shared/agent-core/compaction.mjs since agent-runtime
  * Phase 3 (D32), so the daemon's background tasks compact exactly as a chat
- * does. What stays here is the browser's I/O: n_ctx and max_tokens from the
- * stores, /tokenize, the summarizer call, and the stored summary.
+ * does; since agent-memory Phase 4 (D21) so do the steps around it
+ * (runCompaction, runManualCompaction). What stays here is the browser's
+ * I/O: n_ctx and max_tokens from the stores, /tokenize, the summarizer call,
+ * and the stored summary.
  *
  * The running summary is persisted on the conversation record, keyed to the
  * last message id it covers. Because conversations are trees (branch
@@ -118,27 +117,24 @@ export class ContextCompactionService {
 			const budget = this.budget();
 			if (!budget) return { compacted: false, message: 'Context size unknown — is the server running?' };
 
-			const counts = await this.countTokensPerMessage(messages);
-			if (!counts) return { compacted: false, message: 'Could not measure the conversation.' };
-
-			const plan = planManualCompaction({ messages, counts, usable: budget.usable, stored: await this.storedSummary(convId) });
-			if ('nothing' in plan) {
-				return plan.nothing === 'fits'
+			const result = await runManualCompaction({
+				messages,
+				usable: budget.usable,
+				stored: await this.storedSummary(convId),
+				tokenize: (text) => this.tokenize(text),
+				summarize: (request) => this.summarize(request)
+			});
+			if ('nothing' in result) {
+				return result.nothing === 'fits'
 					? { compacted: false, message: 'Nothing to compact — the conversation still fits comfortably.' }
 					: { compacted: false, message: 'Already compacted — no new messages to fold in.' };
 			}
+			if ('failed' in result) return { compacted: false, message: 'The model did not produce a summary. Try again.' };
 
-			const summary = plan.toSummarize.length
-				? await this.summarize(plan.existingSummary, plan.toSummarize as DatabaseMessage[])
-				: plan.existingSummary;
-			if (!summary) return { compacted: false, message: 'The model did not produce a summary. Try again.' };
-
-			const pruned = plan.pruned;
-			await DatabaseService.updateConversation(convId, {
-				contextSummary: { text: summary, upToMessageId: pruned[pruned.length - 1].id }
-			});
-			console.info(`[ContextCompaction] Manual compaction: ${pruned.length} message(s) folded into the running summary`);
-			return { compacted: true, message: `Compacted ${pruned.length} older message${pruned.length === 1 ? '' : 's'} into a summary.` };
+			await DatabaseService.updateConversation(convId, { contextSummary: result.contextSummary });
+			const folded = result.folded;
+			console.info(`[ContextCompaction] Manual compaction: ${folded} message(s) folded into the running summary`);
+			return { compacted: true, message: `Compacted ${folded} older message${folded === 1 ? '' : 's'} into a summary.` };
 		} catch (error) {
 			console.warn('[ContextCompaction] Manual compaction failed:', error);
 			return { compacted: false, message: 'Compaction failed — see the console for details.' };
@@ -165,38 +161,24 @@ export class ContextCompactionService {
 			if (!budgetInfo) return passthrough;
 			const { nCtx, usable } = budgetInfo;
 
-			const counts = await this.countTokensPerMessage(messages);
-			if (!counts) return passthrough;
-
-			const plan = planCompaction({ messages, counts, usable, stored: await this.storedSummary(convId) });
-			if (plan.action === 'send') {
-				return { messages: plan.messages as DatabaseMessage[], compacted: plan.compacted };
-			}
-
-			let summary: string | null;
-			try {
-				summary = plan.toSummarize.length
-					? await this.summarize(plan.existingSummary, plan.toSummarize as DatabaseMessage[])
-					: plan.existingSummary;
-			} catch (error) {
-				// summarize() rejects on a busy server or when its own prompt
-				// does not fit; that is the same outcome as an empty summary.
-				console.warn('[ContextCompaction] Summarizer call failed:', error);
-				summary = null;
-			}
-
-			const done = finishCompaction(plan, summary);
-			if (!done.contextSummary) {
+			const result = await runCompaction({
+				messages,
+				usable,
+				stored: await this.storedSummary(convId),
+				tokenize: (text) => this.tokenize(text),
+				summarize: (request) => this.summarize(request)
+			});
+			if (result.folded === 0) return { messages: result.messages as DatabaseMessage[], compacted: result.compacted };
+			if (!result.contextSummary) {
 				console.warn('[ContextCompaction] Summarizer failed — falling back to hard truncation');
-				return { messages: done.messages as DatabaseMessage[], compacted: true };
+				return { messages: result.messages as DatabaseMessage[], compacted: true };
 			}
 
-			await DatabaseService.updateConversation(convId, { contextSummary: done.contextSummary });
-			const total = counts.reduce((a, b) => a + b, 0);
+			await DatabaseService.updateConversation(convId, { contextSummary: result.contextSummary });
 			console.info(
-				`[ContextCompaction] Compacted ${plan.pruned.length} message(s) (~${total} tokens > ${Math.round(usable * TRIGGER_RATIO)} threshold, n_ctx ${nCtx})`
+				`[ContextCompaction] Compacted ${result.folded} message(s) (~${result.total} tokens > ${Math.round(usable * TRIGGER_RATIO)} threshold, n_ctx ${nCtx})`
 			);
-			return { messages: done.messages as DatabaseMessage[], compacted: true };
+			return { messages: result.messages as DatabaseMessage[], compacted: true };
 		} catch (error) {
 			console.warn('[ContextCompaction] Skipping compaction due to error:', error);
 			return passthrough;
@@ -211,34 +193,33 @@ export class ContextCompactionService {
 	 */
 	private static async countTokensPerMessage(messages: DatabaseMessage[]): Promise<number[] | null> {
 		const texts = messages.map((m) => messageText(m));
-		let totalTokens: number | undefined;
+		return countsFromTotal(texts, await this.tokenize(texts.join('\n')));
+	}
+
+	/** Tokens in `text` by the server's tokenizer, or undefined when it cannot say. */
+	private static async tokenize(text: string): Promise<number | undefined> {
 		try {
 			const res = await fetch(resolveApiPath('./tokenize'), {
 				method: 'POST',
 				headers: getJsonHeaders(),
-				body: JSON.stringify({ content: texts.join('\n') })
+				body: JSON.stringify({ content: text })
 			});
-			if (res.ok) {
-				const data = await res.json();
-				totalTokens = Array.isArray(data?.tokens) ? data.tokens.length : undefined;
-			}
+			if (!res.ok) return undefined;
+			const data = await res.json();
+			return Array.isArray(data?.tokens) ? data.tokens.length : undefined;
 		} catch {
-			/* fall through to estimate */
+			return undefined;
 		}
-		return countsFromTotal(texts, totalTokens);
 	}
 
-	/** One non-streamed call to the local model with the progressive prompt. */
-	private static async summarize(existingSummary: string, messages: DatabaseMessage[]): Promise<string | null> {
-		const result = await ChatService.sendMessage(
-			[{ role: MessageRole.USER, content: summaryPrompt(existingSummary, messages) }],
-			{
-				stream: false,
-				temperature: 0.2,
-				max_tokens: SUMMARY_MAX_TOKENS,
-				enableThinking: false
-			}
-		);
+	/** One non-streamed call to the local model with the summarizer prompt. */
+	private static async summarize({ prompt, maxTokens }: { prompt: string; maxTokens: number }): Promise<string | null> {
+		const result = await ChatService.sendMessage([{ role: MessageRole.USER, content: prompt }], {
+			stream: false,
+			temperature: 0.2,
+			max_tokens: maxTokens,
+			enableThinking: false
+		});
 		const text = typeof result === 'string' ? result.trim() : '';
 		return text || null;
 	}

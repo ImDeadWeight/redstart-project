@@ -1255,6 +1255,59 @@ await test('the summarizer input is clipped', async () => {
   assert(prompt.length < compaction.SUMMARIZER_INPUT_CHARS + 1000, `clipped (${prompt.length})`)
 })
 
+// D21 (agent-memory Phase 4): the steps both hosts ran around the plan.
+// Text of 300 chars is ~100 tokens by the chars/3 estimate (tokenize → undefined).
+const big = (n) => [msg('sys', 'system'), ...Array.from({ length: n }, (_, i) => msg(`m${i}`, i % 2 ? 'assistant' : 'user', 'w'.repeat(300)))]
+const noCount = async () => undefined
+
+await test('runCompaction: under the threshold sends as planned, no summarizer call', async () => {
+  const messages = chat(3)
+  let called = 0
+  const r = await compaction.runCompaction({ messages, usable: 1000, stored: null, tokenize: noCount, summarize: async () => { called++; return 'x' } })
+  assert(r.messages === messages && !r.compacted && r.folded === 0 && r.contextSummary === null, 'passthrough')
+  eq(called, 0, 'no model call')
+})
+
+await test('runCompaction: over the threshold summarizes the old turns, once, with the cap', async () => {
+  const messages = big(12)
+  const asked = []
+  const r = await compaction.runCompaction({ messages, usable: 1000, stored: null, tokenize: noCount, summarize: async (req) => { asked.push(req); return 'S' } })
+  eq(asked.length, 1, 'one call')
+  eq(asked[0].maxTokens, compaction.SUMMARY_MAX_TOKENS, 'the cap')
+  assert(asked[0].prompt.includes('New lines of conversation'), 'the summary prompt')
+  assert(r.compacted && r.folded > 0, 'folded')
+  eq(r.contextSummary, { text: 'S', upToMessageId: `m${r.folded - 1}` }, 'the summary to store')
+  eq(r.messages[1].id, `compaction-m${r.folded - 1}`, 'the summary message after the head')
+})
+
+await test('runCompaction: a summarizer that throws or answers null cuts the old turns, stores nothing', async () => {
+  for (const summarize of [async () => { throw new Error('busy') }, async () => null]) {
+    const r = await compaction.runCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: noCount, summarize })
+    assert(r.compacted && r.folded > 0 && r.contextSummary === null, 'truncated')
+    assert(!r.messages.some((m) => m.id.startsWith('compaction-')), 'no summary message')
+  }
+})
+
+await test('runCompaction: the tokenizer total is used, and its throw is the host\'s', async () => {
+  // 13 messages, a tiny total: fits by the tokenizer, not by the estimate.
+  const r = await compaction.runCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: async () => 13, summarize: async () => 'S' })
+  assert(r.folded === 0 && r.contextSummary === null, 'measured, fits')
+  let threw = false
+  try {
+    await compaction.runCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: async () => { throw new Error('down') }, summarize: async () => 'S' })
+  } catch {
+    threw = true
+  }
+  assert(threw, 'propagates, so the host sends the original')
+})
+
+await test('runManualCompaction: nothing, failed, or the summary to store', async () => {
+  eq(await compaction.runManualCompaction({ messages: chat(1), usable: 1000, stored: null, tokenize: noCount, summarize: async () => 'S' }), { nothing: 'fits' }, 'fits')
+  eq(await compaction.runManualCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: noCount, summarize: async () => null }), { failed: true }, 'no summary')
+  const r = await compaction.runManualCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: noCount, summarize: async () => 'S' })
+  assert(r.folded > 0 && r.contextSummary.text === 'S' && r.contextSummary.upToMessageId === `m${r.folded - 1}`, 'stored span')
+})
+
 console.log('\n-- the core is host-agnostic --')
 
 await test('the core imports only its own files: no Svelte, no DOM, no node: built-ins', async () => {

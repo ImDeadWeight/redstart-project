@@ -473,3 +473,74 @@ export function planManualCompaction({ messages, counts, usable, stored }) {
 	if (toSummarize.length === 0 && existingSummary) return { nothing: 'already' };
 	return { pruned, existingSummary, toSummarize };
 }
+
+/**
+ * @typedef {{
+ *   messages: StoredMessage[],
+ *   usable: number,
+ *   stored: StoredSummary,
+ *   tokenize: (text: string) => Promise<number | undefined>,
+ *   summarize: (request: { prompt: string, maxTokens: number }) => Promise<string | null>
+ * }} CompactionIO
+ */
+
+/**
+ * The whole of an automatic compaction, with the host's I/O passed in
+ * (plan D21). Until 2026-12-03 chat-ui's maybeCompact and the task runner's
+ * compact() each did these steps, and drifted.
+ *
+ * `tokenize` answers the token count of one text, or undefined (the chars/3
+ * estimate is used); it may throw, and so may this: the host's own catch
+ * sends the original, never blocking a send. `summarize` answers the
+ * summary or null; a throw is a null. Nothing is stored here: when
+ * `contextSummary` is set, the host stores it.
+ *
+ * `folded` is how many messages the summary path dropped (0: nothing was
+ * summarized); with `contextSummary` null it means the summarizer failed
+ * and those turns were cut outright.
+ *
+ * @param {CompactionIO} io
+ * @returns {Promise<{ messages: StoredMessage[], compacted: boolean, folded: number,
+ *   contextSummary: { text: string, upToMessageId: string } | null, total: number }>}
+ */
+export async function runCompaction({ messages, usable, stored, tokenize, summarize }) {
+	const texts = messages.map((m) => messageText(m));
+	const counts = countsFromTotal(texts, await tokenize(texts.join('\n')));
+	const total = counts.reduce((a, b) => a + b, 0);
+	const plan = planCompaction({ messages, counts, usable, stored });
+	if (plan.action === 'send') return { messages: plan.messages, compacted: plan.compacted, folded: 0, contextSummary: null, total };
+	/** @type {string | null} */
+	let summary = plan.existingSummary;
+	if (plan.toSummarize.length) {
+		try {
+			summary = await summarize({ prompt: summaryPrompt(plan.existingSummary, plan.toSummarize), maxTokens: SUMMARY_MAX_TOKENS });
+		} catch {
+			// A busy server, or a prompt that does not fit: the same as no summary.
+			summary = null;
+		}
+	}
+	const done = finishCompaction(plan, summary);
+	return { messages: done.messages, compacted: true, folded: plan.pruned.length, contextSummary: done.contextSummary, total };
+}
+
+/**
+ * The person asked to compact now: everything older than the keep-tail is
+ * folded in, whatever the threshold. `summarize` may throw (the host reports
+ * it); null is "no summary".
+ *
+ * @param {CompactionIO} io
+ * @returns {Promise<{ nothing: 'fits' | 'already' } | { failed: true }
+ *   | { contextSummary: { text: string, upToMessageId: string }, folded: number }>}
+ */
+export async function runManualCompaction({ messages, usable, stored, tokenize, summarize }) {
+	const texts = messages.map((m) => messageText(m));
+	const counts = countsFromTotal(texts, await tokenize(texts.join('\n')));
+	const plan = planManualCompaction({ messages, counts, usable, stored });
+	if ('nothing' in plan) return plan;
+	const summary = plan.toSummarize.length
+		? await summarize({ prompt: summaryPrompt(plan.existingSummary, plan.toSummarize), maxTokens: SUMMARY_MAX_TOKENS })
+		: plan.existingSummary;
+	if (!summary) return { failed: true };
+	const last = plan.pruned[plan.pruned.length - 1];
+	return { contextSummary: { text: summary, upToMessageId: last.id }, folded: plan.pruned.length };
+}
