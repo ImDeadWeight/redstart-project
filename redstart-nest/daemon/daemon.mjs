@@ -40,7 +40,7 @@ import { startBeaconServer, stopBeaconServer } from './beacon.mjs'
 import { startAdminListener, stopAdminListener, DEFAULT_ADMIN_BIND_HOST, bindHostRejection, effectiveAdminBindHost } from './admin-listener.mjs'
 import { readTls } from './tls-settings.mjs'
 import { lastKnownDiscovery } from './discovery.mjs'
-import { initLan, lanOwner, stopLanNow, tlsInputsFrom, beaconInfo } from './lan.mjs'
+import { initLan, lanOwner, stopLanNow, tlsInputsFrom, beaconInfo, lanStatus } from './lan.mjs'
 import { decryptSecret, encryptSecret } from './secrets.mjs'
 import { ensureBootstrapToken } from './bootstrap-token.mjs'
 import { buildAdminApi } from './admin/api-table.mjs'
@@ -57,7 +57,10 @@ import { reapStaleProcess, deletePidFile } from './process-supervision.mjs'
 import { initGpuLease, recoverGpuLease } from './gpu-lease.mjs'
 import { SD_PID_FILE } from './sd-job.mjs'
 import { initImageGenTool } from './image-gen-tool.mjs'
-import { suspendModel, resumeModel, launchServer } from './ipc/server.mjs'
+import { suspendModel, resumeModel, launchServer, getServerStatus } from './ipc/server.mjs'
+import { cachedHardwareScan } from './ipc/hardware.mjs'
+import { listLocalModels } from './ipc/models.mjs'
+import { initInstallationState } from './installation-state.mjs'
 import { startEmbedServer, stopEmbedServer, embedServerStatus, embedTexts } from './embed-server.mjs'
 import { configureVectorFill, scheduleFill, warmAllScopes } from './memory-vectors.mjs'
 import { embedModelPath, hasEmbedModel } from './embed-model.mjs'
@@ -469,6 +472,17 @@ function setupAdminApi() {
   // chat model through the same lifecycle chain as Start and Stop.
   serverDeps = deps
   initImageGenTool({ resolveModelsDir, baseDir: userDataDir })
+  // redstart_info's live half (installation-state.mjs): the same readers the
+  // launcher's own pages use, read-only. listLocalModels gets no
+  // ensureModelsDir, so a question never creates the models folder.
+  initInstallationState({
+    hardware: () => cachedHardwareScan(deps),
+    models: () => listLocalModels({ resolveModelsDir }),
+    server: async () => ({ ...(await getServerStatus(null, deps)), config: serverState.lastConfig ?? null }),
+    profiles: readProfiles,
+    network: () => ({ lan: lanStatus(), discovery: lastKnownDiscovery(readSettings()) }),
+    modelsDir: resolveModelsDir,
+  })
   initGpuLease({
     suspend: (opts) => suspendModel(deps, opts),
     resume: () => resumeModel(deps),

@@ -60,4 +60,6 @@ when several people use it at once.
 
 The assistant answers with the model Nest is running, so what it knows comes from that model.
 It can look up how Redstart works, and facts about this installation, with its `redstart_info`
-tool, which reads these pages.
+tool, which reads these pages and the server's current state: its hardware, the models on disk
+and the model running now. Launch profiles and network settings are part of that only when an
+administrator asks.

@@ -316,8 +316,45 @@ $r | ConvertTo-Json -Compress
 // models dir (settings.getModelsDir()) and passes it through as
 // FolderPicker's `defaultPath`, so nothing is lost.
 
+// The last finished scan, for readers that must not start one per request
+// (redstart_info, installation-state.mjs): a scan runs PowerShell or
+// system_profiler and the llama-server device probe, which briefly takes VRAM.
+// The launcher's own scan refreshes it; otherwise the first reader starts one
+// and every reader after that shares it. Hardware does not change while the
+// daemon runs, so it is never re-scanned on a timer.
+let lastScan = null
+let scanning = null
+
+/** The last finished scan, or null. */
+export function lastHardwareScan() {
+  return lastScan
+}
+
+/**
+ * The last scan, else one scan shared by every caller until it finishes.
+ * @returns {Promise<object | null>}
+ */
+export function cachedHardwareScan(deps) {
+  if (lastScan) return Promise.resolve(lastScan)
+  scanning ??= scanHardware(deps)
+    .then((specs) => { lastScan = specs; return specs })
+    .catch(() => null)
+    .finally(() => { scanning = null })
+  return scanning
+}
+
+/** Tests only. */
+export function _resetHardwareCache() {
+  lastScan = null
+  scanning = null
+}
+
 export function hardwareHandlers(deps) {
   return {
-    'hardware:scan': async () => scanHardware(deps),
+    'hardware:scan': async () => {
+      const specs = await scanHardware(deps)
+      lastScan = specs
+      return specs
+    },
   }
 }

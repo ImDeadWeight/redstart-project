@@ -13,6 +13,15 @@
 //     system prompt's line appears exactly when the tool is in the list
 //   - a missing pages folder is an error that says so
 //
+// Piece 2, this installation (installation-state.mjs), over fixture readers:
+//   - a short summary in every result; full sections only by the query's words
+//   - a secret planted in every field a reader hands over appears in no
+//     role's output
+//   - profiles and the network for administrators only; anyone else, and
+//     auth off, told they exist
+//   - a slow hardware scan or a failing reader costs its own part only
+//   - one hardware scan is shared by every reader
+//
 // Run:  node scripts/test-redstart-info.mjs
 // =============================================================================
 
@@ -224,6 +233,205 @@ await test('🔍 the system prompt tells the model to look Redstart up, exactly 
   assert(withTool.includes(LINE), 'the line is missing with the tool offered')
   assert(!without.includes(LINE), 'the line names a tool the request does not carry')
 })
+
+// ---------------------------------------------------------------------------
+// Piece 2: this installation
+// ---------------------------------------------------------------------------
+
+console.log('\n-- this installation (piece 2) --')
+
+const live = await import('../daemon/installation-state.mjs')
+const hw = await import('../daemon/ipc/hardware.mjs')
+
+const OWNER = { id: 'acct-owner', username: 'owner', tier: 'owner', roleIds: [] }
+const MEMBER = { id: 'acct-member', username: 'member', tier: 'member', roleIds: [] }
+const asWho = async (query, account) => textOf(await tool.callTool('redstart_info', { query }, {}, { account }))
+
+// Every field a reader hands over gets a secret, including the ones that are
+// shown (names): those carry it only in the part that must never be said
+// (a folder, a credential beside it).
+const S = (what) => `SEKRET-${what}`
+const MODELS_DIR = `/home/${S('user')}/Models`
+const fixtureHardware = {
+  cpu: { name: 'AMD Ryzen 7 5800X', cores: 8, threads: 16, architecture: 'x64', supportsAVX: true, serial: S('cpu-serial') },
+  gpu: {
+    name: 'NVIDIA GeForce RTX 3060', vram: 12288, vramFree: 11000, cudaAvailable: true, unifiedMemory: false, source: 'llama-server',
+    devices: [{ id: 'CUDA0', backend: 'CUDA', name: 'NVIDIA GeForce RTX 3060', totalMb: 12288, freeMb: 11000, uuid: S('gpu-uuid') }],
+  },
+  memory: { total: 32, available: 20 },
+  os: { platform: 'linux', arch: 'x64', hostname: S('hostname') },
+}
+const secretProfile = (model) => ({
+  name: 'Chat 8B', modelPath: `${MODELS_DIR}/${model}`, ctxSize: 16384, batchSize: 512, threads: 8, port: 19080,
+  host: '0.0.0.0', networkMode: true, kvCache: 'balanced', additionalArgs: `--api-key ${S('args')}`,
+  mmprojPath: `/opt/${S('mmproj')}/proj.gguf`, chatTemplateFile: `/opt/${S('template-dir')}/t.jinja`,
+  chatTemplate: S('inline-template'), apiKey: S('api-key'), token: S('token'), password: S('password'),
+})
+const fixtureSources = (over = {}) => ({
+  hardware: async () => fixtureHardware,
+  models: async () => ({
+    ok: true, dir: MODELS_DIR, files: [
+      { name: 'Qwen3-8B-Q4_K_M.gguf', path: `${MODELS_DIR}/Qwen3-8B-Q4_K_M.gguf`, size: 5.03 * 1024 ** 3, modified: 1, partial: false, embedding: false, extraShard: false, projector: false, mtpHead: false, architecture: 'qwen3', archWarning: null, visionProjector: null, sourceRepo: S('repo') },
+      { name: 'gemma-3-4b.gguf', path: `${MODELS_DIR}/gemma-3-4b.gguf`, size: 2.5 * 1024 ** 3, modified: 2, partial: false, embedding: false, extraShard: false, projector: false, mtpHead: false, architecture: 'gemma3', archWarning: null, visionProjector: 'mmproj-gemma.gguf', sourceRepo: null },
+      { name: 'big.gguf.part', path: `${MODELS_DIR}/big.gguf.part`, size: 1, modified: 3, partial: true, embedding: false, extraShard: false, projector: false, mtpHead: false, architecture: null },
+      { name: 'mmproj-gemma.gguf', path: `${MODELS_DIR}/mmproj-gemma.gguf`, size: 1, modified: 4, partial: false, embedding: false, extraShard: false, projector: true, mtpHead: false, architecture: 'clip' },
+    ],
+  }),
+  server: async () => ({ running: true, health: 'ok', config: { ...secretProfile('Qwen3-8B-Q4_K_M.gguf'), ctxSize: 8192 } }),
+  profiles: () => ({
+    profiles: {
+      'Chat 8B': secretProfile('Qwen3-8B-Q4_K_M.gguf'),
+      Elsewhere: { ...secretProfile('x.gguf'), modelPath: `/mnt/${S('other-dir')}/elsewhere.gguf`, additionalArgs: '' },
+    },
+    last: { profile: 'Chat 8B', config: { additionalArgs: S('last-args') } },
+    bootstrapToken: S('bootstrap'), accounts: [{ username: S('account'), password: S('account-password') }],
+  }),
+  network: () => ({
+    lan: {
+      settings: { mode: 'own', provider: 'duckdns', name: 'myhome.duckdns.org', hasToken: true, requireHttps: false, token: S('tls-token'), tokenEnc: S('tls-token-enc'), automatic: { hostname: 'x', credential: S('credential') } },
+      state: 'lan-https', lastError: S('last-error'),
+      caddy: { state: 'running', reason: S('caddy-reason'), lastAcmeError: S('acme-error'), lastCertificateAt: 1 },
+      serving: true, health: { detail: S('health') }, warnings: [S('warning')], address: { ip: S('address'), credential: S('address-credential') },
+      switching: null, lastSwitchFailure: S('switch-failure'), egress: [S('egress')],
+    },
+    discovery: { networkMode: true, gatewayPort: 19080 },
+  }),
+  modelsDir: () => MODELS_DIR,
+  trainedContext: (p) => (p.endsWith('Qwen3-8B-Q4_K_M.gguf') ? 40960 : null),
+  ...over,
+})
+
+await test('🔍 a question picks its sections by its words; "this server" picks them all', () => {
+  const eq = (q, want) => {
+    const got = [...live.sectionsFor(q)].sort().join(',')
+    assert(got === [...want].sort().join(','), `"${q}": got [${got}], expected [${want}]`)
+  }
+  eq('why is it so slow', ['hardware'])
+  eq('how much VRAM does my GPU have', ['hardware'])
+  eq('which models do I have downloaded', ['models'])
+  eq('what does my launch profile do', ['profiles'])
+  eq('how do I set up HTTPS with DuckDNS', ['network'])
+  eq('what does Memory saving do', [])
+  eq('tell me about this server', ['hardware', 'models', 'profiles', 'network'])
+})
+
+await test('without the daemon\'s readers there is no installation block (the docs half alone)', async () => {
+  live._setSources(null)
+  const t = await asWho('tell me about this server', OWNER)
+  assert(!t.includes('This installation'), 'an installation block with no readers')
+})
+
+live._setSources(fixtureSources())
+
+await test('🔍 every result carries a short summary: GPU, CPU and memory, the chat model and its state', async () => {
+  const t = await asWho('what does Memory saving do', MEMBER)
+  const block = t.split('\n\n')[1]
+  assert(block.startsWith('This installation:'), `the block is not second: ${block.slice(0, 60)}`)
+  for (const want of ['NVIDIA GeForce RTX 3060, 12 GB VRAM (CUDA)', '32 GB RAM', 'Qwen3-8B-Q4_K_M.gguf, ready, context 8192 tokens']) {
+    assert(block.includes(want), `summary lacks "${want}": ${block}`)
+  }
+  const words = block.split(/\s+/).length
+  assert(words <= 60, `the summary is ${words} words; the plan budgets about 50 tokens`)
+  assert(!t.includes('Models on disk') && !t.includes('Launch profiles (') && !t.includes('Network:'), 'full sections for a question not about them')
+  return `${words} words`
+})
+
+await test('🔍 secrets planted in every field appear in neither role\'s output, with every section asked for', async () => {
+  for (const [who, account] of [['owner', OWNER], ['member', MEMBER], ['auth off', null]]) {
+    const t = await asWho('tell me about this server', account)
+    const leak = /SEKRET-[\w-]+/.exec(t)
+    assert(!leak, `${who}: "${leak?.[0]}" is in the output`)
+  }
+})
+
+await test('🔍 an administrator sees profiles and the network; the profile is named fields only', async () => {
+  const t = await asWho('tell me about this server', OWNER)
+  for (const want of [
+    'Launch profiles (2):',
+    '"Chat 8B": model Qwen3-8B-Q4_K_M.gguf, context 16384, batch 512, 8 threads, memory saving Balanced, GPU layers automatic',
+    'extra llama-server arguments set (not shown)',
+    'with a vision projector', 'with a chat template override',
+    'elsewhere.gguf (outside the models folder)',
+    'last loaded from or saved to "Chat 8B"',
+    'Network:', 'through HTTPS (Caddy)', 'own name myhome.duckdns.org through DuckDNS', 'HTTPS serving: yes',
+    '1 warning on the launcher', 'discovery beacon on port 8765', 'ready, context 8192 tokens, shared on the network',
+  ]) assert(t.includes(want), `missing "${want}"`)
+  assert(!/Qwen3-8B-Q4_K_M\.gguf \(outside/.test(t), 'a model in the models folder is called outside it')
+})
+
+await test('🔍 anyone else, and auth off, get hardware and models but not profiles or the network, and are told why', async () => {
+  for (const [who, account] of [['member', MEMBER], ['auth off', null]]) {
+    const t = await asWho('tell me about this server', account)
+    assert(t.includes('Models on disk (2 chat models)'), `${who}: no models section`)
+    assert(t.includes('GPU CUDA0: NVIDIA GeForce RTX 3060, 12 GB total'), `${who}: no hardware section`)
+    for (const hidden of ['Launch profiles (', '"Chat 8B"', 'Network:', 'myhome.duckdns.org', 'shared on the network']) {
+      assert(!t.includes(hidden), `${who}: "${hidden}" is shown`)
+    }
+    assert(t.includes('shown to administrators only'), `${who}: not told the admin-only parts exist`)
+  }
+})
+
+await test('models on disk: chat models with size, architecture, trained context, vision; downloads and helpers counted apart', async () => {
+  const t = await asWho('which models do I have', MEMBER)
+  for (const want of [
+    '- Qwen3-8B-Q4_K_M.gguf: 5.0 GB, qwen3, trained context 40960 tokens',
+    '- gemma-3-4b.gguf: 2.5 GB, gemma3, can see images',
+    '1 unfinished download: big.gguf.part',
+    '1 helper file (vision projectors, draft heads)',
+  ]) assert(t.includes(want), `missing "${want}"`)
+})
+
+await test('a hardware scan nobody has run yet is waited on briefly, then reported as under way', async () => {
+  live._setSources(fixtureSources({ hardware: () => new Promise(() => {}) }))
+  const state = await live.gatherState({ sections: new Set(['hardware']), admin: false, hardwareWaitMs: 50 })
+  const text = live.formatInstallation(state, { sections: new Set(['hardware']), admin: false })
+  assert(text.includes('Hardware: being scanned now'), text)
+  assert(text.includes('Chat model: Qwen3-8B-Q4_K_M.gguf'), 'the rest of the summary is missing')
+})
+
+await test('a reader that fails costs its own part only; the tool still answers', async () => {
+  const boom = () => { throw new Error('nope') }
+  live._setSources(fixtureSources({ hardware: async () => { throw new Error('nope') }, server: boom, models: boom, profiles: boom, network: boom }))
+  const t = await asWho('tell me about this server', OWNER)
+  for (const want of ['Hardware: unknown', 'Chat model: unknown', 'the models folder could not be read', 'the profiles file could not be read', 'Network: its state could not be read']) {
+    assert(t.includes(want), `missing "${want}"`)
+  }
+  assert(/\[1\] /.test(t), 'the documentation passages are gone')
+})
+
+await test('the server\'s states read as words: stopped, still loading, paused for an image', async () => {
+  const say = async (server) => {
+    live._setSources(fixtureSources({ server: async () => server }))
+    return asWho('what does Memory saving do', MEMBER)
+  }
+  assert((await say({ running: false, health: null, config: null })).includes('Chat model: none running'), 'stopped')
+  assert((await say({ running: true, health: 'loading model', config: { modelPath: '/m/a.gguf', ctxSize: 4096 } })).includes('a.gguf, still loading'), 'loading')
+  assert((await say({ running: true, health: 'suspended', suspended: { since: 1 }, config: { modelPath: '/m/a.gguf' } })).includes('paused while an image is generated'), 'suspended')
+})
+
+await test('no matching passage, but an installation block: the model is told it may answer from that', async () => {
+  live._setSources(fixtureSources())
+  const text = tool.formatResult([], { query: 'zzz', header: 'H', titles: new Map(), installation: 'This installation:\n- GPU: x' })
+  assert(text.includes('If "This installation" above answers the question, answer from it'), text)
+  const bare = tool.formatResult([], { query: 'zzz', header: 'H', titles: new Map() })
+  assert(!bare.includes('This installation'), 'the docs-only wording mentions an installation block')
+})
+
+await test('one hardware scan is shared by every reader, and the launcher\'s scan refreshes it', async () => {
+  hw._resetHardwareCache()
+  let probes = 0
+  const deps = { platform: 'linux', arch: 'x64', resolveBinary: () => null, execFileAsync: async () => { probes++; return { stdout: '' } } }
+  const [a, b] = await Promise.all([hw.cachedHardwareScan(deps), hw.cachedHardwareScan(deps)])
+  assert(a && a === b, 'two readers got different scans')
+  const once = probes
+  await hw.cachedHardwareScan(deps)
+  assert(probes === once, 'a later reader scanned again')
+  const fresh = await hw.hardwareHandlers(deps)['hardware:scan']()
+  assert(hw.lastHardwareScan() === fresh, 'the launcher\'s scan did not replace the cached one')
+  hw._resetHardwareCache()
+})
+
+live._setSources(null)
 
 idx.closeAll()
 const failed = results.filter((r) => !r.pass)
