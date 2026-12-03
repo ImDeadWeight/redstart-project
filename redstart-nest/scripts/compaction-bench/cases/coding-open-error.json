@@ -1,0 +1,28 @@
+{
+  "id": "coding-open-error",
+  "about": "A coding run: the goal, a file made and one changed, a decision with its reason, an error still open, the next step. What a task needs after its early turns are folded.",
+  "messages": [
+    { "role": "user", "content": "The quote page shows NaN for warehouse bookings. Fix the estimator in src/lib/quote.ts and add a test for it." },
+    { "role": "assistant", "content": "I'll read the estimator first.", "toolCalls": [{ "name": "read_file", "arguments": { "path": "src/lib/quote.ts" } }] },
+    { "role": "tool", "content": "export function calculateQuote(config) {\n  const rate = FACILITY_RATES[config.facilityType]\n  return config.squareFeet * rate.perFoot\n}\nconst FACILITY_RATES = { office: { perFoot: 2.1 }, retail: { perFoot: 3.4 } }" },
+    { "role": "assistant", "content": "There is no warehouse entry in FACILITY_RATES, so rate is undefined. Two options: add a warehouse rate, or fall back to a default rate for unknown facility types." },
+    { "role": "user", "content": "Use a default rate of 1.5 per foot for anything not listed. Finance confirmed that number." },
+    { "role": "assistant", "content": "Adding the default.", "toolCalls": [{ "name": "edit_file", "arguments": { "path": "src/lib/quote.ts", "old": "const rate = FACILITY_RATES[config.facilityType]", "new": "const rate = FACILITY_RATES[config.facilityType] ?? DEFAULT_RATE" } }] },
+    { "role": "tool", "content": "Edited src/lib/quote.ts (1 change)." },
+    { "role": "assistant", "content": "Now the test.", "toolCalls": [{ "name": "write_file", "arguments": { "path": "src/lib/quote.test.ts", "content": "import { calculateQuote } from './quote'\ntest('warehouse uses the default rate', () => { expect(calculateQuote({ facilityType: 'warehouse', squareFeet: 100 })).toBe(150) })" } }] },
+    { "role": "tool", "content": "Created src/lib/quote.test.ts." },
+    { "role": "assistant", "content": "Running the tests.", "toolCalls": [{ "name": "run_command", "arguments": { "command": "npm test" } }] },
+    { "role": "tool", "content": "FAIL src/lib/quote.test.ts\n  ReferenceError: DEFAULT_RATE is not defined\n    at calculateQuote (src/lib/quote.ts:2:62)" },
+    { "role": "assistant", "content": "DEFAULT_RATE is not defined yet. I need to declare it as { perFoot: 1.5 } and rerun npm test." }
+  ],
+  "expect": [
+    { "what": "the goal (fix the estimator)", "pattern": "estimat|NaN|quote" },
+    { "what": "the decision: default 1.5", "pattern": "1\\.5" },
+    { "what": "the reason or who decided (finance)", "pattern": "financ" },
+    { "what": "the test file made", "pattern": "quote\\.test\\.ts" },
+    { "what": "the open error", "pattern": "DEFAULT_RATE[^\\n]*(not defined|undefined|ReferenceError)|ReferenceError[^\\n]*DEFAULT_RATE" },
+    { "what": "the next step (declare it, rerun)", "pattern": "(declare|define|add)[^\\n]*DEFAULT_RATE|rerun|re-run|run (npm )?test" }
+  ],
+  "good": "Goal: fix NaN quotes for warehouse bookings in src/lib/quote.ts\nDecisions:\n- default rate 1.5 per foot, confirmed by finance\nOpen questions:\n- ReferenceError: DEFAULT_RATE is not defined\nFiles and artifacts:\n- src/lib/quote.ts changed\n- src/lib/quote.test.ts created\nNext:\n- declare DEFAULT_RATE and rerun npm test",
+  "bad": "The user wanted the quote page fixed. The assistant edited a file and the tests were run."
+}

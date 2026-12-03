@@ -1,0 +1,24 @@
+{
+  "id": "progressive-keeps-old",
+  "about": "A second compaction: the current summary holds facts from turns long gone; the new lines add more. The update must keep the old facts and add the new ones.",
+  "existingSummary": "Goal: migrate the billing service from MySQL to Postgres 16\nDecisions:\n- keep the old MySQL read replica until the end of March\nOpen questions:\n- how to move the stored procedures\nFiles and artifacts:\n- migrations/001_schema.sql created\nNext:\n- port the stored procedures",
+  "messages": [
+    { "role": "user", "content": "For the stored procedures, rewrite them as plain SQL functions, don't use PL/pgSQL triggers." },
+    { "role": "assistant", "content": "Understood. I'll convert calc_invoice_total and apply_discount first.", "toolCalls": [{ "name": "write_file", "arguments": { "path": "migrations/002_functions.sql", "content": "CREATE FUNCTION calc_invoice_total..." } }] },
+    { "role": "tool", "content": "Created migrations/002_functions.sql." },
+    { "role": "assistant", "content": "Both functions are converted. Next is the data copy script." }
+  ],
+  "expect": [
+    { "what": "the goal from the old summary (Postgres 16)", "pattern": "Postgres(QL)? ?16" },
+    { "what": "the old decision (replica until March)", "pattern": "March" },
+    { "what": "the old file", "pattern": "001_schema" },
+    { "what": "the new decision (plain SQL, no triggers)", "pattern": "plain SQL|no (PL/pgSQL|triggers)|not (use )?PL/pgSQL" },
+    { "what": "the new file", "pattern": "002_functions" },
+    { "what": "the new next step (data copy)", "pattern": "copy|data" }
+  ],
+  "forbid": [
+    { "what": "the settled question still open", "pattern": "Open questions:\\s*\\n-\\s*how to move the stored procedures" }
+  ],
+  "good": "Goal: migrate the billing service from MySQL to Postgres 16\nDecisions:\n- keep the MySQL read replica until the end of March\n- stored procedures become plain SQL functions, no PL/pgSQL triggers\nOpen questions: none\nFiles and artifacts:\n- migrations/001_schema.sql created\n- migrations/002_functions.sql created\nNext:\n- the data copy script",
+  "bad": "Goal: convert stored procedures\nDecisions:\n- plain SQL functions\nOpen questions:\n- how to move the stored procedures\nFiles and artifacts:\n- migrations/002_functions.sql\nNext:\n- data copy"
+}

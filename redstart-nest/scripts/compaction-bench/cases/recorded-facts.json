@@ -1,0 +1,30 @@
+{
+  "id": "recorded-facts",
+  "about": "The lines the summarizer reads do not name every file or the error (results were stubbed earlier); the run state recorded them (C3). The sectioned row gets those facts, the plain row does not: this case measures what the facts add.",
+  "facts": {
+    "files": [
+      { "path": "scripts/import_orders.py", "state": "created" },
+      { "path": "config/warehouse.yaml", "state": "changed" }
+    ],
+    "errors": ["KeyError: 'sku' (run_command python scripts/import_orders.py)"]
+  },
+  "messages": [
+    { "role": "user", "content": "Import last month's orders from orders.csv into the warehouse database." },
+    { "role": "assistant", "content": "I'll write an import script.", "toolCalls": [{ "name": "write_file", "arguments": { "path": "scripts/import_orders.py", "content": "…" } }] },
+    { "role": "tool", "content": "[Earlier tool result removed to make room in the context; call the tool again if it is still needed.]" },
+    { "role": "assistant", "content": "Pointing the config at the new table.", "toolCalls": [{ "name": "edit_file", "arguments": { "path": "config/warehouse.yaml" } }] },
+    { "role": "tool", "content": "[Earlier tool result removed to make room in the context; call the tool again if it is still needed.]" },
+    { "role": "assistant", "content": "Running it.", "toolCalls": [{ "name": "run_command", "arguments": { "command": "python scripts/import_orders.py" } }] },
+    { "role": "tool", "content": "[Earlier tool result removed to make room in the context; call the tool again if it is still needed.]" },
+    { "role": "user", "content": "The CSV header might be SKU in capitals, check that." }
+  ],
+  "expect": [
+    { "what": "the goal (import orders)", "pattern": "import|orders" },
+    { "what": "the script made", "pattern": "import_orders\\.py" },
+    { "what": "the config changed", "pattern": "warehouse\\.yaml" },
+    { "what": "the open error", "pattern": "KeyError" },
+    { "what": "the person's lead (SKU capitals)", "pattern": "SKU" }
+  ],
+  "good": "Goal: import last month's orders from orders.csv into the warehouse database\nDecisions: none\nOpen questions:\n- KeyError: 'sku' when running the import; the CSV header may be SKU in capitals\nFiles and artifacts:\n- scripts/import_orders.py created\n- config/warehouse.yaml changed\nNext:\n- check the header case and rerun",
+  "bad": "Goal: import orders\nNext:\n- check the SKU header"
+}

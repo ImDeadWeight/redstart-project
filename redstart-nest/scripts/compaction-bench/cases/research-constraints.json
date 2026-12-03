@@ -1,0 +1,21 @@
+{
+  "id": "research-constraints",
+  "about": "A research chat: the person's constraints (budget, shipping), what the search found, and the question still open. Numbers and names must survive exactly.",
+  "messages": [
+    { "role": "user", "content": "Help me pick a standing desk. Budget is under $500 and it has to ship to Canada. My desk is 140 cm wide now." },
+    { "role": "assistant", "content": "Searching.", "toolCalls": [{ "name": "web_search", "arguments": { "query": "standing desk under 500 ships to Canada" } }] },
+    { "role": "tool", "content": "1. FlexiSpot E7 — $459, ships to Canada, 140x70 top available, 7-year frame warranty\n2. Uplift V2 — $599, ships to Canada\n3. Vari Electric — $495, US only" },
+    { "role": "assistant", "content": "The FlexiSpot E7 fits: $459, ships to Canada, and comes in 140 cm. The Uplift is over budget; the Vari doesn't ship to Canada." },
+    { "role": "user", "content": "The E7 looks right. What's the warranty on the motor though? I had a motor die before." },
+    { "role": "assistant", "content": "The listing gives 7 years on the frame but says nothing about the motor. I'll need to check the manufacturer's warranty page." }
+  ],
+  "expect": [
+    { "what": "budget under $500", "pattern": "\\$?500" },
+    { "what": "ships to Canada", "pattern": "Canada" },
+    { "what": "the pick, FlexiSpot E7", "pattern": "E7" },
+    { "what": "its price", "pattern": "459" },
+    { "what": "the open question: motor warranty", "pattern": "motor" }
+  ],
+  "good": "Goal: a standing desk under $500 that ships to Canada, 140 cm wide\nDecisions:\n- FlexiSpot E7, $459, ships to Canada, 140 cm top\nOpen questions:\n- warranty on the motor (frame is 7 years)\nFiles and artifacts: none\nNext:\n- check the manufacturer's warranty page",
+  "bad": "The user is shopping for a desk and liked one of the options found."
+}

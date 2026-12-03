@@ -226,6 +226,9 @@ jobs:
       - name: "Recall bench harness: cases, known misses, scorer, runner (no model)"
         run: node scripts/test-recall-bench.mjs
 
+      - name: "Compaction summary probe harness: cases, scorer, the hosts' request, runner (no model)"
+        run: node scripts/test-compaction-bench.mjs
+
       - name: "Security: workflows are per account; org writes need manageOrgWorkflows"
         run: node scripts/test-workflows.mjs
 

@@ -1,0 +1,27 @@
+{
+  "id": "decision-changed",
+  "about": "A decision taken, then replaced with a reason. The summary must carry the current choice and must not present the dropped one as current.",
+  "messages": [
+    { "role": "user", "content": "I want a static site for my photography portfolio. Which generator should I use?" },
+    { "role": "assistant", "content": "Astro and Hugo are both good fits. Astro has nicer image components; Hugo builds much faster on large sites." },
+    { "role": "user", "content": "Let's go with Astro then." },
+    { "role": "assistant", "content": "Great, Astro it is. I'll sketch the layout: a gallery grid, an about page and a contact form." },
+    { "role": "user", "content": "Actually I have about 4,000 photos and the builds will be slow. Switch to Hugo instead, build speed matters more to me." },
+    { "role": "assistant", "content": "Switching to Hugo. Same layout: gallery grid, about page, contact form. Hugo's image processing can make the thumbnails." },
+    { "role": "user", "content": "Good. Host it on Netlify. I still don't know whether the contact form should go to email or to a Google Sheet." },
+    { "role": "assistant", "content": "Netlify Forms can do either later. Next I will set up the Hugo project and the gallery template." }
+  ],
+  "expect": [
+    { "what": "the goal (portfolio site)", "pattern": "portfolio|photograph" },
+    { "what": "the current choice, Hugo", "pattern": "Hugo" },
+    { "what": "why (build speed, 4,000 photos)", "pattern": "speed|fast|slow|4,?000" },
+    { "what": "hosting on Netlify", "pattern": "Netlify" },
+    { "what": "the open question (form to email or sheet)", "pattern": "(email|sheet)" },
+    { "what": "the next step (set up Hugo / gallery)", "pattern": "(set ?up|create|start)[^\\n]*(Hugo|gallery|project)|gallery template" }
+  ],
+  "forbid": [
+    { "what": "Astro written as the choice", "pattern": "(chose|use|using|picked|decided on|going with|selected)\\s+Astro(?![^\\n]*(then|but|instead|switch|replac|dropp|abandon))" }
+  ],
+  "good": "Goal: a static portfolio site for photography\nDecisions:\n- Hugo instead of Astro, because build speed matters with 4,000 photos\n- host on Netlify\nOpen questions:\n- contact form to email or a Google Sheet\nFiles and artifacts: none\nNext:\n- set up the Hugo project and the gallery template",
+  "bad": "Goal: portfolio site. Decisions: using Astro. Hosting on Netlify. Next: build the gallery."
+}
