@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "main",
+  "description": "The chat UI reaches the shell only through its own `twig` command, which answers an allowlist (bridge.rs). No filesystem, shell, opener or window plugin permissions: links the page opens go to the system browser from Rust (window.rs), never from the page. Local origin only: the window shows the shell's `twig` protocol, and navigation off it is denied.",
+  "windows": ["main"],
+  "permissions": []
+}

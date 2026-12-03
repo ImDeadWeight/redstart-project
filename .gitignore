@@ -114,5 +114,15 @@ redstart-twig/desktop/shell/gen/
 redstart-twig/desktop/shell/bundle/
 redstart-twig/desktop/licenses/
 
+# Twig for Android. gen/android IS tracked: it is the Android project Tauri
+# generated (manifest, Gradle files, launcher icons), edited by hand from here
+# on. Its build outputs are ignored by its own .gitignore. `npm run icons`
+# writes every platform's icons into shell/icons; Android only needs icon.png
+# there (its launcher icons are under gen/android).
+redstart-twig/android/shell/target/
+redstart-twig/android/shell/gen/schemas/
+redstart-twig/android/shell/icons/*
+!redstart-twig/android/shell/icons/icon.png
+
 # GitHub profile pictures rendered from redstart.svg (local only)
 redstart-nest/assets/avatar/

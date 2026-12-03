@@ -733,3 +733,33 @@ jobs:
 
       - name: Unit tests (protocol containment, allowlist, origin, pid wait)
         run: cargo test --locked
+
+  twig-android-shell:
+    # Twig for Android's shell, compiled for the host: the protocol's rules,
+    # the bridge allowlist in both directions, window containment. Windows,
+    # not Linux, so Tauri's desktop runtime needs no GTK packages; the APK
+    # itself (NDK, Gradle) is built by the release workflow, not here.
+    name: Twig Android shell (Rust, host)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: redstart-twig/android/shell
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            redstart-twig/android/shell/target
+          key: twig-android-shell-${{ runner.os }}-${{ hashFiles('redstart-twig/android/shell/Cargo.lock') }}
+
+      # generate_context!() embeds frontendDist (the chat-ui build) at compile
+      # time. The unit tests never serve it, so a stand-in page will do.
+      - name: Stand-in chat-ui bundle
+        shell: bash
+        run: mkdir -p ../../../chat-ui/dist && echo '<!doctype html>' > ../../../chat-ui/dist/index.html
+
+      - name: Unit tests (protocol rules, bridge allowlist, containment)
+        run: cargo test --locked
