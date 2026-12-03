@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { mascotSrc } from '$lib/utils/twig';
+	import { mascotSrc, type LocalNetworkState } from '$lib/utils/twig';
 	// Shares the login page's shell (see LoginForm.svelte) so the pre-chat states
 	// — loading, connection error — look like one continuous screen. The chat is
 	// never revealed behind this; the layout gates on it.
@@ -21,6 +21,11 @@
 		showRetry?: boolean;
 		/** Retry the server connection. */
 		onRetry?: () => void;
+		/**
+		 * Twig for Android: the local network permission is not granted, so no
+		 * connection can work. Shown instead of everything else.
+		 */
+		localNetwork?: { state: LocalNetworkState; onAllow: () => void };
 		/** Open server settings (native shells, so the user can point at a server). */
 		onOpenSettings?: () => void;
 	}
@@ -29,6 +34,7 @@
 		error = null,
 		retrying = false,
 		showRetry = false,
+		localNetwork,
 		onRetry,
 		onOpenSettings
 	}: Props = $props();
@@ -57,12 +63,35 @@
 
 		<div class="flex flex-col items-center gap-1">
 			<h1 class="text-xl font-bold tracking-tight text-white">Redstart</h1>
-			{#if !error}
+			{#if !error && !localNetwork}
 				<p class="text-sm text-zinc-400">{subtitle}</p>
 			{/if}
 		</div>
 
-		{#if error || showRetry}
+		{#if localNetwork}
+			<div class="flex w-full flex-col items-center gap-4">
+				<div class="w-full rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-center">
+					<p class="text-sm font-medium text-zinc-200">Allow local network access</p>
+					<p class="mt-1 text-xs text-zinc-400">
+						Redstart Twig needs Android's permission to reach devices on your network, to find
+						Redstart Nest and talk to it.
+					</p>
+					{#if localNetwork.state === 'denied'}
+						<p class="mt-2 text-xs text-zinc-400">
+							Android won't ask again. Open Settings and allow local network access for
+							Redstart Twig, then come back.
+						</p>
+					{/if}
+				</div>
+				<button
+					type="button"
+					onclick={localNetwork.onAllow}
+					class="w-full rounded bg-orange-500 py-2 text-sm font-semibold text-white transition-colors hover:bg-orange-400"
+				>
+					{localNetwork.state === 'denied' ? 'Open settings' : 'Allow'}
+				</button>
+			</div>
+		{:else if error || showRetry}
 			<div class="flex w-full flex-col items-center gap-4">
 				{#if error}
 					<div class="w-full rounded border border-red-500/30 bg-red-500/10 px-3 py-2 text-center">

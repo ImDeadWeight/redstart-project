@@ -31,7 +31,14 @@
 	import * as Tooltip from '$lib/components/ui/tooltip';
 	import { isRouterMode, serverStore } from '$lib/stores/server.svelte';
 	import { config, settingsStore } from '$lib/stores/settings.svelte';
-	import { isArtifactWindow, twigShellApi, twigWindowApi } from '$lib/utils/twig';
+	import {
+		ensureLocalNetwork,
+		isArtifactWindow,
+		twigNetworkApi,
+		twigShellApi,
+		twigWindowApi,
+		type LocalNetworkState
+	} from '$lib/utils/twig';
 	import { trackVisualViewport } from '$lib/utils/visual-viewport';
 	import { installTitleTooltips } from '$lib/utils/title-tooltips';
 	import TwigTitleBar from '$lib/components/app/misc/TwigTitleBar.svelte';
@@ -232,6 +239,12 @@
 	let retrying = $state(false);
 	/** The retry window elapsed without a connection — the user takes over. */
 	let retriesExhausted = $state(false);
+	/**
+	 * Twig for Android: Android 17's local network permission. Not granted,
+	 * nothing on the LAN answers (Nest's https name included), so the loading
+	 * screen asks for it instead of "looking for your server" forever.
+	 */
+	let localNetworkState = $state<LocalNetworkState>('granted');
 
 	const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -246,6 +259,9 @@
 
 	/** One connect attempt: discover if needed, then resolve auth and props. */
 	async function attemptConnect(): Promise<boolean> {
+		localNetworkState = await ensureLocalNetwork();
+		if (localNetworkState !== 'granted') return false;
+
 		const onNativePlatform = isCapacitorAndroid() || isElectronLog();
 
 		if (onNativePlatform && !getServerBaseUrl()) {
@@ -338,6 +354,30 @@
 	async function retryConnect() {
 		if (retrying) return; // already trying; a second loop would double the traffic
 		await connectWithRetries();
+	}
+
+	/**
+	 * The loading screen's "Allow" button. Android shows its dialog again after
+	 * a first denial; after "don't ask again" only Settings can change it, so
+	 * the button opens this app's page there and the check runs again when the
+	 * person comes back.
+	 */
+	async function allowLocalNetwork() {
+		const net = twigNetworkApi();
+		if (!net) return;
+		if (localNetworkState === 'denied') {
+			const onReturn = () => {
+				if (document.visibilityState !== 'visible') return;
+				document.removeEventListener('visibilitychange', onReturn);
+				if (!retrying) void connectWithRetries();
+			};
+			document.addEventListener('visibilitychange', onReturn);
+			await net.openSettings?.().catch(() => {});
+			return;
+		}
+		const answer = await net.requestPermission?.().catch(() => null);
+		if (answer) localNetworkState = answer.state;
+		if (localNetworkState === 'granted' && !retrying) void connectWithRetries();
 	}
 
 	// Let the user reach server setup from the loading screen when disconnected.
@@ -578,6 +618,9 @@
 			showRetry={retriesExhausted || !!serverStore.error}
 			onRetry={retryConnect}
 			onOpenSettings={onNative ? openServerSettings : undefined}
+			localNetwork={localNetworkState === 'granted'
+				? undefined
+				: { state: localNetworkState, onAllow: allowLocalNetwork }}
 		/>
 	{:else if isArtifactWindow}
 		<!-- A Twig artifact popout: the title bar above, the artifact's page,

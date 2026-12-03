@@ -173,7 +173,32 @@ export interface TwigArtifactsApi {
 export const isArtifactWindow: boolean =
 	typeof location !== 'undefined' && /[?&]window=1(&|$)/.test(location.hash);
 
+/**
+ * Android 17's local network permission (Twig for Android only). Without it
+ * nothing on the LAN answers the app, Nest's https name included, since it
+ * resolves to a LAN address. States are Android's as Tauri reports them:
+ * 'prompt' is never asked, 'prompt-with-rationale' denied once (may ask
+ * again), 'denied' is "don't ask again" (only Settings can change it).
+ */
+export type LocalNetworkState = 'granted' | 'prompt' | 'prompt-with-rationale' | 'denied';
+
+/**
+ * The shell's discovery interface (desktop: twigd's network.mjs; Android: the
+ * shell's network.rs). The permission methods exist on Android only.
+ */
+export interface TwigNetworkApi {
+	getLocalNetworkInfo: () => Promise<{ ip: string; subnet: string; gateway: string }>;
+	scanForServers: (options: {
+		subnet: string;
+		timeout?: number;
+	}) => Promise<{ servers: Array<{ url: string; ip: string; port: number; secure?: boolean }> }>;
+	permission?: () => Promise<{ state: LocalNetworkState }>;
+	requestPermission?: () => Promise<{ state: LocalNetworkState }>;
+	openSettings?: () => Promise<void>;
+}
+
 interface TwigApi {
+	network?: TwigNetworkApi;
 	artifacts?: TwigArtifactsApi;
 	fs?: TwigFsApi;
 	mcp?: TwigMcpApi;
@@ -205,6 +230,30 @@ export function twigArtifactsApi(): TwigArtifactsApi | null {
  */
 export function mascotSrc(): string {
 	return twigApi() ? '/redstart-twig.svg' : '/redstart.svg';
+}
+
+/** The shell's discovery interface, or null outside Twig. */
+export function twigNetworkApi(): TwigNetworkApi | null {
+	return twigApi()?.network ?? null;
+}
+
+/**
+ * The local network permission before connecting: asks Android's dialog only
+ * if it has never been answered, so the connect loop's retries never re-ask.
+ * 'granted' anywhere the permission does not exist (desktop, browser, Android
+ * below 17), and if the shell cannot say: the connection attempt then fails
+ * or succeeds on its own, as it always has.
+ */
+export async function ensureLocalNetwork(): Promise<LocalNetworkState> {
+	const net = twigNetworkApi();
+	if (!net?.permission) return 'granted';
+	try {
+		let { state } = await net.permission();
+		if (state === 'prompt' && net.requestPermission) ({ state } = await net.requestPermission());
+		return state;
+	} catch {
+		return 'granted';
+	}
 }
 
 /** Twig's updater, or null outside the Tauri Twig shell. */
