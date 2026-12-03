@@ -317,6 +317,64 @@ await test('the gateway composes it from the store, only with the capability on'
   assert(!off[0].content.includes('decision-log'), 'index with the capability off')
 })
 
+// ---------------------------------------------------------------------------
+// The routes (N7)
+// ---------------------------------------------------------------------------
+
+const { Readable } = await import('node:stream')
+const caps = await import('../daemon/tools-storage.mjs')
+const { handleNotebookRoute, isNotebookRoute } = await import('../daemon/gateway/notebook-routes.mjs')
+caps.setCapabilityConfig('documents', { outputDir: docs })
+const STRANGER = { id: 'stranger-9', username: 'stranger' }
+
+async function route(method, urlPath, account, body) {
+  const req = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : [])
+  req.method = method; req.headers = {}
+  const res = { status: 0, body: '', writeHead(s) { this.status = s; return this }, end(b) { this.body = b ?? '' } }
+  const handled = await handleNotebookRoute(req, res, urlPath, account, { config: cfg })
+  return { handled, status: res.status, json: res.body ? JSON.parse(res.body) : null }
+}
+const base = `/projects/${owned.id}/notebook`
+
+await test('routes: which paths are the notebook\'s', () => {
+  assert(isNotebookRoute(base) && isNotebookRoute(`${base}/status`) && isNotebookRoute(`${base}/status/history`) && isNotebookRoute(`${base}/status/history/0000000001000-user`) && isNotebookRoute(`${base}/status/restore`), 'a notebook path missed')
+  assert(!isNotebookRoute(`/projects/${owned.id}`) && !isNotebookRoute(`${base}/Bad Name`) && !isNotebookRoute(`${base}/../x`), 'a foreign path matched')
+})
+
+await test('routes: list, read, a person\'s write (theirs, no mark), delete and restore', async () => {
+  const list = await route('GET', base, OWNER)
+  assert(list.status === 200 && list.json.enabled === true && list.json.canWrite === true && list.json.pages.some((p) => p.name === 'decision-log'), JSON.stringify(list.json))
+  const put = await route('PUT', `${base}/status`, OWNER, { text: '# Status\nBeta on 2026-12-10.' })
+  assert(put.status === 201 && put.json.page.by === 'user' && !put.json.page.unconfirmed, JSON.stringify(put.json))
+  // A person taking over an assistant's page clears its mark.
+  const over = await route('PUT', `${base}/decision-log`, OWNER, { text: '# Decisions\nChose Hugo over Astro.' })
+  assert(over.status === 200 && over.json.page.by === 'user' && typeof over.json.previous === 'string', JSON.stringify(over.json))
+  const hist = await route('GET', `${base}/decision-log/history`, OWNER)
+  assert(hist.status === 200 && hist.json.versions[0].by === 'assistant', JSON.stringify(hist.json))
+  const one = await route('GET', `${base}/decision-log/history/${hist.json.versions[0].id}`, OWNER)
+  assert(one.status === 200 && /Kept Tailwind/.test(one.json.text), JSON.stringify(one.json))
+  const del = await route('DELETE', `${base}/status`, OWNER)
+  assert(del.status === 200 && (await route('GET', `${base}/status`, OWNER)).status === 404, 'not deleted')
+  const back = await route('POST', `${base}/status/restore`, OWNER, { version: del.json.previous })
+  assert(back.status === 200 && /Beta on/.test(back.json.page.text), JSON.stringify(back.json))
+  assert((await route('POST', `${base}/status/restore`, OWNER, { version: 'nope' })).status === 404, 'a bad version restored')
+  assert((await route('PUT', `${base}/status`, OWNER, { nope: 1 })).status === 400, 'no text')
+})
+
+await test('routes: a viewer reads but every write is 403; a stranger gets 404', async () => {
+  assert((await route('GET', base, VIEWER)).json.canWrite === false, 'viewer canWrite')
+  assert((await route('GET', `${base}/status`, VIEWER)).status === 200, 'viewer cannot read')
+  assert((await route('GET', `${base}/status/history`, VIEWER)).status === 200, 'viewer cannot see history')
+  for (const [method, p, body] of [['PUT', '/status', { text: 'x' }], ['DELETE', '/status'], ['POST', '/status/restore', { version: 'x' }]]) {
+    assert((await route(method, `${base}${p}`, VIEWER, body)).status === 403, `viewer ${method} ${p}`)
+  }
+  for (const p of ['', '/status', '/status/history']) {
+    assert((await route('GET', `${base}${p}`, STRANGER)).status === 404, `stranger GET ${p}`)
+  }
+  assert((await route('DELETE', `${base}/status`, STRANGER)).status === 404, 'stranger DELETE')
+  assert(nb.readPage(docs, owned, 'status'), 'a refused write changed the page')
+})
+
 const failed = results.filter((r) => !r.pass)
 console.log(`\n${results.length - failed.length}/${results.length} passed`)
 try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
