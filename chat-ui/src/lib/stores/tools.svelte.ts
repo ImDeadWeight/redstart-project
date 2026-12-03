@@ -140,6 +140,19 @@ class ToolsStore {
 		return isDestructiveClass(this.getToolClass(toolName));
 	}
 
+	/**
+	 * True when a tool asks on every call and may never be "always allowed":
+	 * a destructive one, or one Nest gives the 'always' approval rule without
+	 * being destructive (propose_launch_profile: every save of a launch profile
+	 * is its own decision). A grant for one would be refused by Nest anyway,
+	 * and a local one would skip the card and leave Nest's approval unanswered.
+	 */
+	asksEveryCall(toolName: string): boolean {
+		return (
+			this.isDestructiveTool(toolName) || mcpStore.getNestToolApproval(toolName).rule === 'always'
+		);
+	}
+
 	private persistDisabledTools(): void {
 		try {
 			localStorage.setItem(

@@ -66,6 +66,7 @@ export {
 	APPROVAL_ID_META_KEY,
 	APPROVAL_RULE_META_KEY,
 	APPROVAL_ENFORCED_META_KEY,
+	APPROVAL_PREVIEW_META_KEY,
 	approvalRequired,
 	callToolTarget
 } from '../../../shared/agent-core/approval.mjs';
