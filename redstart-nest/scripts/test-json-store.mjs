@@ -55,6 +55,17 @@ test('a written file reads back identically', () => {
   return 'exact'
 })
 
+test('🔍 a file that exists but cannot be read throws instead of reading as empty', () => {
+  // A directory stands in for any non-ENOENT read failure (EBUSY, EPERM,
+  // EMFILE): the caller's next write would put the fallback over real data.
+  const p = filePath('unreadable.json')
+  fs.mkdirSync(p)
+  let threw = null
+  try { readJsonOr(p, { accounts: [] }) } catch (err) { threw = err }
+  assert(threw, 'returned the fallback for a file that exists')
+  return threw.code
+})
+
 test('a missing file returns the fallback — the normal first-run case', () => {
   const got = readJsonOr(filePath('never-written.json'), { accounts: [] })
   assert(Array.isArray(got.accounts) && got.accounts.length === 0, 'fallback not returned')

@@ -21,6 +21,7 @@
 // =============================================================================
 
 import { forwardModified } from './upstream.mjs'
+import { readBodyText, sendBodyTooLarge, MAX_COMPLETION_BODY_BYTES } from './http-json.mjs'
 
 /** Is this the completions route? */
 export function isCompletionRoute(req) {
@@ -112,8 +113,8 @@ export function retrievalReportHeaders(wire) {
  *   date-only session block rather than failing.
  */
 export async function handleCompletionRoute(req, res, { internalPort, account, surface, effectiveConfig, accountId, prepareCompletion }) {
-  let rawBody = ''
-  for await (const chunk of req) rawBody += chunk
+  const rawBody = await readBodyText(req, MAX_COMPLETION_BODY_BYTES)
+  if (rawBody === null) return sendBodyTooLarge(res)
 
   let parsed
   try { parsed = JSON.parse(rawBody) } catch {

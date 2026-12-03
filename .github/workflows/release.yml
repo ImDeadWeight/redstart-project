@@ -18,7 +18,10 @@ name: Release
 #      "Re-run all jobs" (which bumps again and skips a number).
 #   2. build — four jobs, each checked out AT THE TAG, so every installer is
 #      built from exactly the tree the tag names.
-#   3. release — one GitHub prerelease carrying all of them.
+#   2b. docker — the server image for Linux, cpu and cuda, from the same tag,
+#      pushed to ghcr.io/imdeadweight/redstart-nest with an attestation.
+#   3. release — one GitHub prerelease carrying all of them (it waits for the
+#      images too, so a release never names an image that failed to push).
 #
 # The bump commit is pushed with GITHUB_TOKEN, and pushes made with that token
 # do not trigger workflows — so it cannot re-trigger CI or this workflow.
@@ -368,15 +371,109 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  # The server as a Docker image, for Linux (deploy/docker/). Built from the
+  # same tag as the installers, both variants, pushed to GHCR with a build
+  # provenance attestation (`gh attestation verify oci://<image> --repo ...`).
+  # Tags: <version>-<variant> (fixed) and <variant> (moves to the newest
+  # release; what the compose files use). The image runs the same pinned
+  # llama.cpp as the installers: test-packaging checks the Dockerfile's
+  # LLAMA_TAG against this file's.
+  #
+  # First publish only: GHCR creates the package PRIVATE. Make it public once
+  # (the package's settings on GitHub), or `docker pull` needs a login.
+  docker:
+    name: Docker image (${{ matrix.variant }})
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [cpu, cuda]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.version.outputs.version }}
+
+      # The cuda image is ~3 GB and its build stage holds two node_modules
+      # trees; a hosted runner starts with ~14 GB free.
+      - name: Free disk space
+        if: matrix.variant == 'cuda'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+
+      - name: Image name and tags
+        id: meta
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          # GHCR names must be lowercase; the owner is ImDeadWeight.
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/redstart-nest"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "tags=$image:$VERSION-$VARIANT,$image:$VARIANT" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v6
+        env:
+          # Don't attach a build-record artifact to the run; nothing reads it.
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          build-args: VARIANT=${{ matrix.variant }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+            org.opencontainers.image.title=Redstart Nest (${{ matrix.variant }})
+            org.opencontainers.image.licenses=AGPL-3.0-only
+
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ steps.meta.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      # The image must at least start its own binaries on a runner with no GPU.
+      - name: Smoke-check the image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}:${{ needs.version.outputs.version }}-${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint node "$IMAGE" --version
+          docker run --rm --entrypoint /opt/redstart/bin/caddy "$IMAGE" version
+          if [ "${{ matrix.variant }}" = cpu ]; then
+            docker run --rm --entrypoint /opt/redstart/bin/llama-server "$IMAGE" --version
+          fi
+
   release:
     name: Publish GitHub release
-    needs: [version, build]
+    needs: [version, build, docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      # Only the app builds' artifacts. The docker job also leaves *.dockerbuild
+      # build records in the run, which download-artifact cannot extract, and
+      # they are not release assets anyway.
       - uses: actions/download-artifact@v4
         with:
+          pattern: "{nest,twig}-*"
           path: dist
           merge-multiple: true
 
@@ -447,6 +544,10 @@ jobs:
 
           > macOS builds are new and have not yet been verified on real
           > hardware — see [Known limitations](https://github.com/ImDeadWeight/redstart-project/blob/main/docs/roadmap.md#known-limitations).
+
+          **Linux (Docker)** — the server as an image: `ghcr.io/imdeadweight/redstart-nest:cuda`
+          (NVIDIA GPU) or `:cpu`, also tagged with this version. Compose files and
+          setup steps are in [deploy/docker](https://github.com/ImDeadWeight/redstart-project/tree/main/deploy/docker).
           EOF
           } > notes.md
 

@@ -34,9 +34,11 @@
 // shared-bucket behaviour above. The control plane is never proxied (D6), so
 // it stays socket-keyed.
 //
-// No cleanup timer: entries are pruned on the next call for the same key, and
-// the whole map is dropped when a window's worth of keys goes quiet. The set of
-// addresses that can reach a loopback-or-LAN listener is small and bounded.
+// No cleanup timer: an address's entry is replaced the next time that same
+// address is seen after its window has reset, and cleared on a successful
+// login. Entries for addresses that never return stay until restart, which is
+// acceptable because the set of addresses that can reach a loopback-or-LAN
+// listener is small and bounded.
 // =============================================================================
 
 /**

@@ -229,10 +229,21 @@ export function scopeKey(account, projectId = null) {
   return `#project:${projectId}`
 }
 
-/** Newest first. Every record carries a kind (old ones read as `fact`). */
+/**
+ * Newest first, by createdAt, and by save order when two share a millisecond.
+ * The stored list is in save order (saveMemory appends), so reversing it
+ * before a stable sort puts the later save first on a tie. Without that, ties
+ * came out OLDEST first: a review saving three memories at once, or a fast
+ * machine, swapped which memories the prompt block pinned.
+ */
+export function newestFirst(list) {
+  return [...list].reverse().sort((a, b) => b.createdAt - a.createdAt)
+}
+
+/** Newest first (see newestFirst). Every record carries a kind (old ones read as `fact`). */
 export function listMemories(account, { projectId = null } = {}) {
   const list = readShared().accounts[scopeKey(account, projectId)] || []
-  return [...list].sort((a, b) => b.createdAt - a.createdAt).map(withKind)
+  return newestFirst(list).map(withKind)
 }
 
 export function getMemory(account, id, { projectId = null } = {}) {

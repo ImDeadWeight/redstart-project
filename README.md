@@ -304,7 +304,7 @@ See [Security → What actually leaves the machine](docs/security.md#what-actual
 
 **Redstart Nest (server)**
 
-- Windows 10/11 (the currently supported server platform).
+- Windows 10/11 (the desktop app), or Linux x86-64 with Docker ([Linux (Docker)](#linux-docker)).
 - A GPU with at least 6 GB VRAM. NVIDIA is recommended; llama.cpp supports CUDA and Vulkan.
 - A GGUF model file.
 - For image generation, a supported image model. FLUX.1 schnell Q4_K and its shared files require approximately 10 GB of storage and peak near 11 GB of VRAM while generating, with the chat model paused.
@@ -338,6 +338,21 @@ The setup code is a recovery credential intended for someone with physical acces
 **Closing the window does not stop the server.** Nest continues running in the tray so the model remains available to other devices. Reopening the window reconnects to the running daemon. To stop the server, use **Shut down** in the launcher or **Quit Redstart** in the tray menu.
 
 **Remote administration is off by default.** The Network & access page has a separate setting for exposing the admin interface. This is separate from enabling chat access because allowing people to use the model and allowing them to control the server are different decisions.
+
+### Linux (Docker)
+
+Nest also runs as a container image on any x86-64 Linux host with Docker: `ghcr.io/imdeadweight/redstart-nest:cuda` for an NVIDIA GPU (with the NVIDIA Container Toolkit), or `:cpu` without one.
+
+```bash
+mkdir redstart && cd redstart
+curl -fLO https://raw.githubusercontent.com/ImDeadWeight/redstart-project/main/deploy/docker/compose.yml
+docker compose up -d
+docker compose logs nest    # shows the setup code, once
+```
+
+The admin page listens on the server itself only; reach it with `ssh -L 19083:127.0.0.1:19083 you@your-server` and open http://localhost:19083. HTTPS, ports, firewall, models you already have, backups and updates are covered in [deploy/docker/README.md](deploy/docker/README.md).
+
+The compose files use host networking (Linux only), so Nest sees the host's real LAN address for its HTTPS name and for Twig discovery. Nest's bundled Caddy needs ports 443 and 80 free on the host.
 
 ### Redstart Twig (Windows)
 
@@ -442,8 +457,9 @@ Redstart is still alpha software. Some important limitations are:
 
 - **Twig for Android is out of date and not working.** Use the browser chat interface instead.
 - **Unsigned installers.** Windows installers can trigger SmartScreen warnings. macOS builds are not notarized.
-- **Windows is the only supported server platform.** On a Mac, Nest installs, updates, runs models and makes images, but testing is not complete ([Mac testing so far](#mac-testing-so-far)). Linux deployment artifacts have not been tested on real hardware.
-- **Deployment artifacts are an early draft.** The systemd, Windows service and Caddy deployment configurations have been written and reviewed, but not fully executed in production environments.
+- **Linux runs as a Docker image, and it is new.** It has been run under WSL2 with an RTX 3060 (chat, tools, artifacts, HTTPS from a phone) and on a CPU-only Ubuntu Server VM, not yet on a wide range of hosts. It is x86-64 only. Image generation on a GPU in the container is unverified: the Linux image runtime uses Vulkan, which WSL2 cannot provide. Running Nest on Linux *without* Docker works from a source checkout, but image generation there needs Ubuntu 26.04 or newer for now.
+- **On a Mac, testing is not complete.** Nest installs, updates, runs models and makes images ([Mac testing so far](#mac-testing-so-far)).
+- **The service artifacts are an early draft.** The systemd unit, Windows service procedure and standalone Caddy configuration in `deploy/` have been written and reviewed, but not run as services on real hardware.
 - **HTTPS is optional and relatively new.** Without it, LAN traffic, including passwords, is plain HTTP. HTTPS has not yet been validated across a wide range of home networks.
 - **External MCP servers requiring API keys or OAuth have limitations.** Saved API keys are currently used for Nest's connection test, and OAuth is not supported in the chat integration.
 - **mDNS / `redstart.local` has been retired.** Use the IP address or QR code instead. Twig's beacon discovery does not depend on `.local` resolution.

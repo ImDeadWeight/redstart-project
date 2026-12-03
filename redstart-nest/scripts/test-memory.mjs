@@ -69,6 +69,17 @@ await test('save, list and isolation through the store', () => {
   assert(store.listMemories(ALICE)[0].text === 'Uses Postgres 16', 'alice\'s memory changed')
 })
 
+await test('newest first holds when saves share a millisecond: the later save comes first', () => {
+  // A fast machine (CI's Linux runner) or one review saving several at once
+  // gives equal createdAt; a stable sort then kept them OLDEST first.
+  const TIE = { id: 'tie-1', username: 'tie' }
+  const now = 1_700_000_000_000
+  for (const t of ['First saved', 'Second saved', 'Third saved']) store.saveMemory(TIE, t, { now })
+  store.saveMemory(TIE, 'Older one', { now: now - 1 })
+  const order = store.listMemories(TIE).map((m) => m.text)
+  assert(JSON.stringify(order) === JSON.stringify(['Third saved', 'Second saved', 'First saved', 'Older one']), `order: ${order.join(', ')}`)
+})
+
 await test('an account with no id is refused, never bucketed with auth-off', () => {
   let threw = false
   try { store.memoryKey({ username: 'x' }) } catch { threw = true }

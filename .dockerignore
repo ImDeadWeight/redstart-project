@@ -1,0 +1,28 @@
+# Build context for deploy/docker/Dockerfile (built from the repo root).
+# The image needs chat-ui/, redstart-nest/, shared/ and the licence files;
+# everything else is excluded so the context stays small and nothing local
+# (a dev daemon's state, a staged binary, secrets in a checkout) leaks in.
+
+.git
+**/node_modules
+**/.svelte-kit
+
+# Local state and staged binaries: the image fetches its own, pinned.
+**/.redstart-daemon
+deps
+redstart-nest/deps
+redstart-nest/llama-cpp
+redstart-nest/llama-cpp-turboquant
+redstart-nest/release
+redstart-nest/dist
+redstart-nest/shell/target
+redstart-nest/shell/bundle
+chat-ui/dist
+chat-ui/android
+
+# Not part of the server image.
+redstart-twig
+infra
+docs
+tooling
+*.log

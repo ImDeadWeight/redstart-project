@@ -4,6 +4,11 @@ Everything here is for **level 3**: Redstart running as a service on a box
 nobody is logged into, starting at boot and surviving logout. A Windows desktop
 install needs none of it.
 
+> **On Linux, start with Docker:** [`docker/README.md`](docker/README.md). The
+> image is the supported, tested way to run Nest on Linux; the systemd unit
+> below is for running it without Docker, from a source checkout, and has not
+> been run as a service on real hardware yet.
+
 | File | What it is |
 |---|---|
 | `redstart-nest.service` | systemd unit — Linux |

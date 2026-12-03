@@ -64,27 +64,39 @@ function isRecord(record) {
 
 function load() {
   if (cache) return cache
-  cache = new Map()
+  const loaded = new Map()
   const p = getPath()
-  if (!fs.existsSync(p)) return cache
+  if (!fs.existsSync(p)) return (cache = loaded)
 
   // readJsonOr, like accounts.json: a torn file reading as "no sessions" is
   // survivable (everyone logs in again) but the .corrupt copy it leaves behind
   // is what makes the incident explicable rather than mysterious.
+  //
+  // The Map becomes the cache only after the read succeeds. readJsonOr throws
+  // on a transient read failure; had the cache been assigned first, it would
+  // stay empty and the next flush would write "no sessions" over the file.
   const data = readJsonOr(p, defaults())
   const now = Date.now()
   for (const record of Array.isArray(data?.sessions) ? data.sessions : []) {
     // Expired records are dropped at load rather than carried and filtered
     // forever — this is the only moment the whole set is in hand.
     if (!isRecord(record) || record.expiresAt <= now) continue
-    cache.set(record.tokenHash, { ...record, persisted: record.expiresAt })
+    loaded.set(record.tokenHash, { ...record, persisted: record.expiresAt })
   }
-  return cache
+  return (cache = loaded)
 }
 
 function flush() {
+  const now = Date.now()
   const sessions = []
-  for (const record of load().values()) {
+  const all = load()
+  for (const [tokenHash, record] of all) {
+    // Expired records are dropped here too, not only at load and on lookup:
+    // a session that expired and was never presented again (a one-off login)
+    // would otherwise sit in the Map, show in listSessions(), and be rewritten
+    // on every flush for the daemon's lifetime. Deleting the current entry
+    // while iterating a Map is safe.
+    if (record.expiresAt <= now) { all.delete(tokenHash); continue }
     const { persisted, ...stored } = record
     sessions.push(stored)
     record.persisted = record.expiresAt
@@ -150,7 +162,10 @@ export function deleteForAccount(accountId) {
 
 /** Every live session, for the accounts panel and for tests. Never the hashes. */
 export function listSessions() {
-  return [...load().values()].map(({ tokenHash, persisted, ...safe }) => safe)
+  const now = Date.now()
+  return [...load().values()]
+    .filter(record => record.expiresAt > now)
+    .map(({ tokenHash, persisted, ...safe }) => safe)
 }
 
 /**
