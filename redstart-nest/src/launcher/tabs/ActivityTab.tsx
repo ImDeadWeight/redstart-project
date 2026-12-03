@@ -33,6 +33,7 @@ const EVENT_LABEL: Record<PolicyRecord['event'], string> = {
   'approval.refused': 'Approval refused',
   'grant.added': 'Always allow on',
   'grant.revoked': 'Always allow off',
+  'launch_profile.saved': 'Launch profile saved',
 }
 
 const EVENT_TONE: Record<PolicyRecord['event'], string> = {
@@ -40,6 +41,7 @@ const EVENT_TONE: Record<PolicyRecord['event'], string> = {
   'approval.refused': 'text-red-400',
   'grant.added': 'text-green-400',
   'grant.revoked': 'text-zinc-400',
+  'launch_profile.saved': 'text-sky-400',
 }
 
 function when(t: string): string {

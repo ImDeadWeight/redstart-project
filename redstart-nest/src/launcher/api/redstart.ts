@@ -359,7 +359,7 @@ export type RedstartAPI = {
  */
 export type PolicyRecord = {
   t: string
-  event: 'approval.denied' | 'approval.refused' | 'grant.added' | 'grant.revoked'
+  event: 'approval.denied' | 'approval.refused' | 'grant.added' | 'grant.revoked' | 'launch_profile.saved'
   account?: string
   tool?: string
   decision?: string

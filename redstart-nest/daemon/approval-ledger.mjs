@@ -53,10 +53,43 @@ export function argsDigest(args) {
   return crypto.createHash('sha256').update(canonicalJson(args ?? {})).digest('hex')
 }
 
-/** What a card may show: the tool and its arguments, cut short. */
+/**
+ * Tools whose card shows something computed from the arguments rather than
+ * the arguments themselves (propose_launch_profile shows the profile Nest
+ * will save, redstart-info plan U7). The approval still binds to the
+ * arguments; the summarizer must be deterministic in them, so the card and
+ * the call agree.
+ *
+ *   summarize(args)   sync; the card's text, or null for the default
+ *   prepare(account)  async, optional; run by the preview route
+ *                     (gateway/approval-routes.mjs) before summarize: false
+ *                     refuses the preview (not this account's to see)
+ *
+ * @type {Map<string, { summarize: (args: unknown) => string | null, prepare?: (account: object | null) => Promise<boolean> }>}
+ */
+const summarizers = new Map()
+
+/** Register a tool's card summarizer (at its module's import). */
+export function setApprovalSummarizer(tool, entry) {
+  summarizers.set(tool, entry)
+}
+
+/** A tool's summarizer, or null. */
+export function getApprovalSummarizer(tool) {
+  return summarizers.get(tool) ?? null
+}
+
+const cut = (text) => (text.length > MAX_SUMMARY_CHARS ? `${text.slice(0, MAX_SUMMARY_CHARS - 1)}…` : text)
+
+/** What a card may show: the tool's own summary if it has one, else the tool and its arguments, cut short. */
 export function approvalSummary(tool, args) {
-  const text = `${tool} ${canonicalJson(args ?? {})}`
-  return text.length > MAX_SUMMARY_CHARS ? `${text.slice(0, MAX_SUMMARY_CHARS - 1)}…` : text
+  const own = summarizers.get(tool)
+  if (own) {
+    let text = null
+    try { text = own.summarize(args) } catch { text = null }
+    if (typeof text === 'string' && text) return cut(text)
+  }
+  return cut(`${tool} ${canonicalJson(args ?? {})}`)
 }
 
 /**

@@ -48,6 +48,7 @@ export const TOOL_CATEGORIES = Object.freeze([
   'artifacts',   // pages, prototypes and mockups the user opens beside the chat
   'tasks',       // the tasks people give each other (assignment_*)
   'help',        // Redstart's own documentation (redstart_info)
+  'setup',       // configuring this Redstart server (propose_launch_profile)
   'other',       // an MCP or client tool that declared nothing
 ])
 
@@ -73,6 +74,7 @@ const S = {
   assignments: "the team's task list (My tasks, each project's tasks) on the Redstart server",
   notebook: "this chat's project notebook (pages of notes in the project's folder)",
   redstart: "Redstart's own documentation",
+  launchProfiles: "this server's launch profiles (the launcher's saved model settings)",
 }
 
 const FS_READ_TAGS = ['file', 'open file', 'config', 'settings', 'source code', 'text file', 'log']
@@ -160,6 +162,7 @@ export const BUILTIN_TOOL_METADATA = Object.freeze({
   search_tools: { category: 'discovery', store: S.tools, tags: ['find a tool', 'capability', 'can you'], useWhen: 'a needed tool is not in the list' },
   use_skill: { category: 'interaction', store: S.conversation, tags: ['skill', 'saved instructions', 'workflow', 'how we do it'], useWhen: 'a listed skill fits the task' },
   redstart_info: { category: 'help', store: S.redstart, tags: ['redstart', 'nest', 'twig', 'how do i', 'help', 'setup', 'https', 'connect', 'profile', 'troubleshoot'], useWhen: 'a question about Redstart itself or this server' },
+  propose_launch_profile: { category: 'setup', store: S.launchProfiles, tags: ['launch profile', 'profile', 'set up', 'setup', 'configure', 'context size', 'new model', 'save settings', 'fit'], useWhen: 'the user wants a launch profile made for a model on this server' },
   call_tool: { category: 'discovery', store: S.tools, tags: ['call by name', 'run a found tool'], useWhen: 'calling a found read-only tool without waiting a turn' },
 })
 

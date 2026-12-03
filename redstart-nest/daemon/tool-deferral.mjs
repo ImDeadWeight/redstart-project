@@ -27,7 +27,9 @@
 /** Built-in capabilities whose tools are catalog-only unless an admin says otherwise. */
 // assignments: tasks come up in a few chats, and a small model offered them in
 // every one was expected to file its own plan steps there (tasks plan Phase 2).
-export const DEFERRED_BY_DEFAULT = Object.freeze(['file_system', 'git', 'sqlite', 'postgres', 'vault', 'scholar', 'assignments'])
+// launch_profiles: one tool, for setting a server up; found when asked for
+// (redstart-info plan U9), never in every chat's list.
+export const DEFERRED_BY_DEFAULT = Object.freeze(['file_system', 'git', 'sqlite', 'postgres', 'vault', 'scholar', 'assignments', 'launch_profiles'])
 
 /**
  * The capability ids that are deferred, sorted.

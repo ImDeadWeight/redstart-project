@@ -58,9 +58,10 @@ import { initGpuLease, recoverGpuLease } from './gpu-lease.mjs'
 import { SD_PID_FILE } from './sd-job.mjs'
 import { initImageGenTool } from './image-gen-tool.mjs'
 import { suspendModel, resumeModel, launchServer, getServerStatus } from './ipc/server.mjs'
-import { cachedHardwareScan } from './ipc/hardware.mjs'
+import { cachedHardwareScan, lastHardwareScan } from './ipc/hardware.mjs'
 import { listLocalModels } from './ipc/models.mjs'
 import { initInstallationState } from './installation-state.mjs'
+import { initLaunchProfileTool } from './launch-profile-tool.mjs'
 import { startEmbedServer, stopEmbedServer, embedServerStatus, embedTexts } from './embed-server.mjs'
 import { configureVectorFill, scheduleFill, warmAllScopes } from './memory-vectors.mjs'
 import { embedModelPath, hasEmbedModel } from './embed-model.mjs'
@@ -482,6 +483,16 @@ function setupAdminApi() {
     profiles: readProfiles,
     network: () => ({ lan: lanStatus(), discovery: lastKnownDiscovery(readSettings()) }),
     modelsDir: resolveModelsDir,
+  })
+  // propose_launch_profile (redstart-info piece 4): reads the same, and
+  // writes profiles.json through the launcher's own writer. Hardware from the
+  // last scan only, so the card and the save compute from the same figures.
+  initLaunchProfileTool({
+    modelsDir: resolveModelsDir,
+    readProfiles,
+    writeProfiles,
+    lastHardware: lastHardwareScan,
+    scanHardware: () => cachedHardwareScan(deps),
   })
   initGpuLease({
     suspend: (opts) => suspendModel(deps, opts),

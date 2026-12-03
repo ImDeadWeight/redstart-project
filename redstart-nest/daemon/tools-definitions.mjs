@@ -176,6 +176,12 @@ export const BUILTIN_CAPABILITIES = [
     description: 'Lets the assistant read and change the tasks people give each other (My tasks, a project\'s tasks): list them, add them, for example the action items from a meeting\'s notes, and update them. It can do only what the person in the chat could, and asks before adding or changing anything',
   },
   {
+    id: 'launch_profiles',
+    name: 'Launch profiles',
+    kind: 'capability',
+    description: 'Lets the assistant save a new launch profile for a model on disk, with the context Nest computes will fit this machine. Administrators only, approved one save at a time; it never launches, changes or deletes a profile. On by default',
+  },
+  {
     id: 'scholar',
     name: 'Scholar',
     kind: 'capability',
@@ -223,6 +229,8 @@ export const BUILTIN_CAPABILITY_TOOL_NAMES = {
   artifacts: ['artifact_create', 'artifact_list', 'artifact_read', 'artifact_write', 'artifact_edit', 'artifact_rename', 'artifact_check'],
   // notebook-tool.mjs: the project notebook (agent-memory plan Phase 5).
   notebook: ['notebook_read', 'notebook_write', 'notebook_edit'],
+  // launch-profile-tool.mjs (redstart-info plan piece 4).
+  launch_profiles: ['propose_launch_profile'],
 }
 
 /**
@@ -407,6 +415,10 @@ export const TOOL_CLASSES = {
   // Nest and Nest's own index of them. Always offered, belongs to no
   // capability, writes nothing.
   redstart_info: 'read',
+  // Saves a NEW launch profile Nest computed (launch-profile-tool.mjs):
+  // never overwrites, deletes or launches one. A write; its approval rule is
+  // tightened to 'always' below (APPROVAL_OVERRIDES).
+  propose_launch_profile: 'write',
   // Reads a saved skill the caller owns or their org's (skills-tool.mjs). It
   // copies the skill's .py files into the conversation's own workspace,
   // where only run_python (its own class and gate) can run them.
@@ -544,8 +556,10 @@ export function classifyTool(name) {
 // a tool reclassified destructive becomes 'always' with no second edit, and a
 // plugin tool an admin promotes from destructive to write becomes 'prompt'.
 // APPROVAL_OVERRIDES is for the day a tool needs a rule its class does not
-// give (none yet). An override may only TIGHTEN, so a typo there cannot
-// loosen a destructive tool.
+// give. An override may only TIGHTEN, so a typo there cannot loosen a
+// destructive tool. propose_launch_profile is the first: a write by class, but
+// every save of a launch profile is its own decision (redstart-info plan U8),
+// so no standing grant may cover it.
 //
 // Who enforces: isApprovalEnforced() (D11). In Phase 2 that is every 'always'
 // tool, so the server refuses an unapproved delete from any client, chat-ui
@@ -559,7 +573,7 @@ export const APPROVAL_RULES = /** @type {const} */ (['none', 'prompt', 'always']
 const RULE_STRICTNESS = { none: 0, prompt: 1, always: 2 }
 
 /** @type {Record<string, 'prompt' | 'always'>} */
-export const APPROVAL_OVERRIDES = {}
+export const APPROVAL_OVERRIDES = { propose_launch_profile: 'always' }
 
 /** @type {Set<string>} */
 export const ENFORCED_TOOLS = new Set()

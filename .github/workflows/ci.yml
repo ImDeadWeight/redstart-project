@@ -277,6 +277,9 @@ jobs:
       - name: "Fit calculator: context and verdict from GGUF geometry, erring high"
         run: node scripts/test-fit-calc.mjs
 
+      - name: "Security: propose_launch_profile is admin-only, approved per save, never overwrites, numbers from Nest"
+        run: node scripts/test-launch-profile.mjs
+
       - name: "Documents: formats written verbatim, tables, the [FILE:] marker"
         run: node scripts/test-document-formats.mjs
 

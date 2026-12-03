@@ -224,6 +224,8 @@ export function ToolsTab({ config, toolsCatalog, caps, plugins, onOpenImages }: 
   const artifactsOn = config.tools?.artifactsEnabled !== false
   // And the project notebook (ProfileTools.notebookEnabled).
   const notebookOn = config.tools?.notebookEnabled !== false
+  // And saving launch profiles from chat (ProfileTools.launchProfilesEnabled).
+  const launchProfilesOn = config.tools?.launchProfilesEnabled !== false
   const restrictOn = config.tools?.whitelistEnabled !== false
   const toolsOn = !!config.tools?.enabled
   const docsDir = !!capabilityConfig?.documents.outputDir
@@ -609,6 +611,17 @@ export function ToolsTab({ config, toolsCatalog, caps, plugins, onOpenImages }: 
                 In a project chat the assistant keeps pages of notes for the project, such as a decision log, a status page or a glossary, as Markdown files in
                 the project&rsquo;s folder. Every change is kept and can be undone from the chat or the project page. The pages are notes, never instructions,
                 and only the project&rsquo;s editors&rsquo; chats can change them.
+              </p>
+            </ToolRow>
+
+            <ToolRow name="Launch profiles" short="The assistant saves a profile for a model, sized to fit this machine"
+              status={statusOf(launchProfilesOn, true)} on={launchProfilesOn}
+              onToggle={() => setToolsField('launchProfilesEnabled', !launchProfilesOn)}
+              open={openId === 'launch_profiles'} onOpen={() => openRow('launch_profiles')}>
+              <p className="text-[13px] leading-relaxed text-zinc-500">
+                Ask the assistant for a profile (&ldquo;make me a profile for long documents with this model&rdquo;) and it proposes one. Nest works out the
+                context that fits this machine&rsquo;s memory from the model file itself; the assistant never picks the numbers. Administrators only, and every
+                save shows the computed profile on its approval card first. It never launches, changes or deletes a profile: load it from the profile list.
               </p>
             </ToolRow>
 
