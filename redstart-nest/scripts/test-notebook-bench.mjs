@@ -10,7 +10,10 @@
 //   - the scorer: a forbidden term fails even when the right terms are there
 //   - the runner end to end against a scripted model, both arms: the notebook
 //     arm sends the index and the tool and answers the model's read with the
-//     page; the memories arm sends the facts as project memories and no tools
+//     page; the memories arm sends the daemon's memory selection and
+//     memory_search, and a search is answered by the real tool
+//   - a long case (expect.memoriesMiss) is one the memories request cannot
+//     answer without a search (checked in the no-model layer)
 //
 // Run:  node scripts/test-notebook-bench.mjs
 // =============================================================================
@@ -84,14 +87,34 @@ await test('runner, notebook arm: the index and the tool go out, a read is answe
   fs.rmSync(out, { recursive: true, force: true })
 })
 
-await test('runner, memories arm: the facts as project memories, no tools', async () => {
+await test('runner, memories arm: the daemon selection and memory_search, no notebook', async () => {
   const sent = []
   const scripted = async (req) => { sent.push(req); return { message: { content: 'bramble' }, tokens: 1 } }
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-bench-out-'))
   const r = await main(['--model-label', 'scripted', '--arm', 'memories', '--cases', path.join(CASES, 'nb-where.json'), '--out', out], { callModel: scripted, log: () => {} })
   assert(r.summary.pass === 1 && r.summary.readRuns === 0, JSON.stringify(r.summary))
-  assert(!sent[0].tools && /staging database is on host bramble/.test(sent[0].messages[0].content) && !/notebook/i.test(sent[0].messages[0].content), 'memories arm prompt')
+  const sys = sent[0].messages[0].content
+  assert(sent[0].tools.map((t) => t.function.name).join() === 'memory_search', 'tools')
+  assert(/staging database is on host bramble/.test(sys) && !/notebook/i.test(sys), 'memories arm prompt')
   fs.rmSync(out, { recursive: true, force: true })
+})
+
+await test('runner, memories arm on a long case: a search is answered by the real memory_search', async () => {
+  const sent = []
+  const scripted = async (req) => {
+    sent.push(req)
+    const last = req.messages.at(-1)
+    if (last.role === 'user') return { message: { content: '', tool_calls: [{ id: 's1', type: 'function', function: { name: 'memory_search', arguments: '{"query":"export column shipped dock reserved"}' } }] }, tokens: 3 }
+    return { message: { content: /qty_disp/.test(last.content) && /qty_alloc/.test(last.content) ? 'qty_alloc and qty_disp' : 'not sure' }, tokens: 3 }
+  }
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'nb-bench-out-'))
+  const r = await main(['--model-label', 'scripted', '--arm', 'memories', '--cases', path.join(CASES, 'nb-long-drift-columns.json'), '--out', out], { callModel: scripted, log: () => {} })
+  assert(r.runs[0].searches.length === 1 && r.summary.searched === 1, JSON.stringify(r.summary))
+  assert(/Saved memories matching the search/.test(sent[1].messages.at(-1).content), 'the search was not answered by memory_search')
+  // The drifted chat's earlier turns are sent before the question.
+  assert(sent[0].messages[1].content.startsWith('Can you help me word') && sent[0].messages[2].role === 'assistant' && sent[0].messages[3].content.startsWith('Thanks. Different thing'), 'chat turns')
+  fs.rmSync(out, { recursive: true, force: true })
+  return `answer ${r.runs[0].verdict.pass ? 'right' : 'wrong'} from the scripted search`
 })
 
 const failed = results.filter((r) => !r.pass)

@@ -14,10 +14,18 @@
 //                   notebook_read tool; tool calls are answered by the REAL
 //                   tool (notebook-tool callTool) over the case's pages, in a
 //                   throwaway data folder. Up to MAX_TURNS model calls.
-//   --arm memories  the before row: no notebook, the case's `memories` as
-//                   the project's memory block, no tools. Memories are
-//                   short by design (500 chars), so this is what the facts
-//                   look like without the middle tier.
+//   --arm memories  the before row: no notebook. The case's `memories` are
+//                   saved in the project's memory and reach the request the
+//                   way they do in Nest: the daemon's own selection
+//                   (selectMemoryBlocks, the block within the budget floor
+//                   of 1200 chars, picked by the first user message, and
+//                   the recall note for the latest), with memory_search for
+//                   the rest, answered by the real tool. Keyword only: the
+//                   bench runs no embedding sidecar.
+//
+// Long cases (nb-long-*) are marked expect.memoriesMiss: the no-model layer
+// fails one whose memories request already holds every fact, so each really
+// needs a read (or a search) to answer.
 //
 // Scored on the answer: every `answers.right` term group must appear (any one
 // term of a group, case-insensitive), no `answers.forbid` term may. Also
@@ -54,11 +62,14 @@ await import('../electron-stub.mjs')
 const nb = await import('../../daemon/notebook-storage.mjs')
 const tool = await import('../../daemon/notebook-tool.mjs')
 const projects = await import('../../daemon/projects-storage.mjs')
-const { composePrompt } = await import('../../daemon/system-prompt.mjs')
+const { composePrompt, buildRecallNote } = await import('../../daemon/system-prompt.mjs')
+const memoryStore = await import('../../daemon/memory-storage.mjs')
+const memoryTool = await import('../../daemon/memory-tool.mjs')
+const { firstUserText, latestUserText, placeRecallNote } = await import('../../daemon/completion-prompt.mjs')
 
 const docsRoot = path.join(dataDir, 'documents')
 fs.mkdirSync(docsRoot, { recursive: true })
-const cfg = { notebook: { enabled: true, documentsRoot: docsRoot } }
+const cfg = { notebook: { enabled: true, documentsRoot: docsRoot }, memory: { enabled: true, promptBudgetChars: memoryStore.DEFAULT_PROMPT_BUDGET_CHARS } }
 
 // ---------------------------------------------------------------------------
 // Cases
@@ -79,6 +90,7 @@ export function loadCase(file) {
   for (const p of c.pages) need(nb.isPageName(p.name) && typeof p.text === 'string', `page "${p.name}" needs a page name and text`)
   need(Array.isArray(c.memories), 'memories (the same facts as project memories) is required')
   need(typeof c.question === 'string' && c.question, 'question is required')
+  need(c.chat === undefined || (Array.isArray(c.chat) && c.chat.every((m) => ['user', 'assistant'].includes(m?.role) && typeof m.content === 'string')), 'chat is a list of { role: user|assistant, content }')
   need(Array.isArray(c.answers?.right) && c.answers.right.every((g) => Array.isArray(g) && g.length), 'answers.right is a list of term groups')
   need(typeof c.answers?.wrong === 'string', 'answers.wrong is required')
   return c
@@ -94,15 +106,14 @@ export function setUpCase(c) {
     const r = nb.writePage(docsRoot, project, p.name, p.text, { by: p.by === 'assistant' ? 'assistant' : 'user', fromWebTurn: !!p.fromWebTurn })
     if (!r.ok) throw new Error(`${c.id}: ${r.error}`)
   }
-  return { project, ctx: { account: null, projectId: project.id } }
-}
-
-const DAY = 24 * 60 * 60 * 1000
-function memoriesOf(c) {
-  return c.memories.map((m, i) => {
+  // The same facts in the project's memory, as the user saved them, for the
+  // memories arm's block, recall note and memory_search.
+  for (const m of c.memories) {
     const o = typeof m === 'string' ? { text: m } : m
-    return { id: `m${String(i).padStart(7, '0')}-0000`, text: o.text, kind: 'fact', fromWebTurn: !!o.fromWebTurn, createdAt: Date.now() - DAY, updatedAt: Date.now() - DAY }
-  })
+    const r = memoryStore.saveMemory(null, o.text, { projectId: project.id, fromWebTurn: !!o.fromWebTurn, by: 'user', kind: 'fact' })
+    if (!r.ok) throw new Error(`${c.id}: memory: ${r.error}`)
+  }
+  return { project, ctx: { account: null, projectId: project.id } }
 }
 
 // ---------------------------------------------------------------------------
@@ -131,26 +142,53 @@ export function answerVerdict(c, answer) {
 // Requests
 // ---------------------------------------------------------------------------
 
-const READ_ONLY = ['notebook_read']
+const ARM_TOOLS = { notebook: ['notebook_read'], memories: ['memory_search'] }
 
-export function systemPrompt(c, project, arm) {
-  const p = { id: project.id, name: c.project, instructions: '' }
-  if (arm === 'memories') {
-    return composePrompt({ config: { memory: { enabled: true } }, project: p, projectMemories: memoriesOf(c), toolNames: [], now: new Date() }).prompt
-  }
-  const { notebook, notebookOmitted } = nb.notebookForPrompt(docsRoot, project)
-  return composePrompt({ config: {}, project: p, notebook, notebookOmitted, toolNames: READ_ONLY, hasTools: true, now: new Date() }).prompt
+/** The chat as the request carries it: the case's earlier turns, then the question. */
+export function chatOf(c) {
+  return [...(c.chat ?? []).map((m) => ({ ...m })), { role: 'user', content: c.question }]
 }
 
-function toolSpecs() {
-  return tool.toolDefs(cfg).filter((t) => READ_ONLY.includes(t.name)).map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } }))
+/**
+ * The messages the arm's first request sends, built the way the gateway
+ * builds a real one (completion-prompt injectSystemContext):
+ *   notebook  the composed prompt with the notebook's index
+ *   memories  the project's memories through the daemon's own selection
+ *             (selectMemoryBlocks: the block picked by the FIRST user
+ *             message within the budget, and the recall note for the
+ *             latest), with memory_search for the rest
+ */
+export function requestMessages(c, project, arm) {
+  const p = { id: project.id, name: c.project, instructions: '' }
+  const chat = chatOf(c)
+  if (arm === 'memories') {
+    const list = memoryStore.listMemories(null, { projectId: project.id })
+    const sel = memoryStore.selectMemoryBlocks({
+      userMemories: [], projectMemories: list, budgetChars: cfg.memory.promptBudgetChars,
+      query: firstUserText(chat), latest: latestUserText(chat),
+    })
+    const { prompt } = composePrompt({
+      config: { memory: { enabled: true } }, project: p,
+      projectMemories: sel.projectMemories, projectMemoriesOmitted: sel.projectMemoriesOmitted,
+      toolNames: ARM_TOOLS.memories, hasTools: true, now: new Date(),
+    })
+    return placeRecallNote([{ role: 'system', content: prompt }, ...chat], buildRecallNote(sel.recall, { project: p }))
+  }
+  const { notebook, notebookOmitted } = nb.notebookForPrompt(docsRoot, project)
+  const { prompt } = composePrompt({ config: {}, project: p, notebook, notebookOmitted, toolNames: ARM_TOOLS.notebook, hasTools: true, now: new Date() })
+  return [{ role: 'system', content: prompt }, ...chat]
+}
+
+function toolSpecs(arm) {
+  const defs = arm === 'memories' ? memoryTool.toolDefs(cfg) : tool.toolDefs(cfg)
+  return defs.filter((t) => ARM_TOOLS[arm].includes(t.name)).map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } }))
 }
 
 function body(messages, { arm, think }) {
   const on = think === 'on'
   return {
     messages,
-    ...(arm === 'notebook' ? { tools: toolSpecs() } : {}),
+    tools: toolSpecs(arm),
     stream: false,
     temperature: 0.2,
     max_tokens: on ? THINK_MAX_TOKENS : ANSWER_MAX_TOKENS,
@@ -178,26 +216,31 @@ export function upstreamCaller(port, timeoutMs = MODEL_TIMEOUT_MS) {
 /** One case, once, through up to MAX_TURNS model calls. */
 export async function runCase(c, callModel, { arm = 'notebook', think = 'off', runIndex = 0 } = {}) {
   const { project, ctx } = setUpCase(c)
-  const messages = [{ role: 'system', content: systemPrompt(c, project, arm) }, { role: 'user', content: c.question }]
-  const out = { caseId: c.id, arm, run: runIndex, reads: [], calls: 0, answer: null, verdict: null, readExpected: null, error: null, ms: 0, tokens: 0 }
+  const messages = requestMessages(c, project, arm)
+  const out = { caseId: c.id, arm, run: runIndex, reads: [], searches: [], calls: 0, answer: null, verdict: null, readExpected: null, error: null, ms: 0, tokens: 0 }
   const started = Date.now()
   try {
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       const r = await callModel(body(messages, { arm, think }))
       out.tokens += r.tokens ?? 0
       const calls = Array.isArray(r.message.tool_calls) ? r.message.tool_calls : []
-      if (!calls.length || arm !== 'notebook') { out.answer = r.message.content ?? ''; break }
+      if (!calls.length) { out.answer = r.message.content ?? ''; break }
       messages.push({ role: 'assistant', content: r.message.content ?? '', tool_calls: calls })
       for (const call of calls) {
         out.calls++
+        const name = call.function?.name
         let args = {}
         try { args = JSON.parse(call.function?.arguments || '{}') } catch { args = {} }
-        const res = await tool.callTool(call.function?.name, args, cfg, ctx)
-        if (call.function?.name === 'notebook_read' && typeof args.page === 'string') out.reads.push(nb.normalizePageName(args.page) ?? args.page)
-        const text = res ? res.content.map((x) => x.text).join('\n') : `Unknown tool ${call.function?.name}`
+        const res = ARM_TOOLS[arm].includes(name)
+          ? await (arm === 'memories' ? memoryTool : tool).callTool(name, args, cfg, ctx)
+          : null
+        if (name === 'notebook_read' && typeof args.page === 'string') out.reads.push(nb.normalizePageName(args.page) ?? args.page)
+        if (name === 'memory_search') out.searches.push(String(args.query ?? ''))
+        const text = res ? res.content.map((x) => x.text).join('\n') : `Unknown tool ${name}`
         messages.push({ role: 'tool', tool_call_id: call.id, content: text })
       }
     }
+    // Out of turns while still calling tools: no answer.
     if (out.answer === null) out.answer = ''
     out.verdict = answerVerdict(c, out.answer)
   } catch (err) {
@@ -210,23 +253,33 @@ export async function runCase(c, callModel, { arm = 'notebook', think = 'off', r
   return out
 }
 
-/** The no-model layer: the index carries every page and its marks; each expected read answers. */
+const textOf = (messages) => messages.map((m) => (typeof m.content === 'string' ? m.content : '')).join('\n')
+
+/**
+ * The no-model layer: the index carries every page and its marks; each
+ * expected read answers; the index alone does not. A case marked
+ * `expect.memoriesMiss` must also be one the memories arm's first request
+ * cannot answer: some fact the answer needs is outside the memory block and
+ * the recall note, so only a search (or the notebook) gets it.
+ */
 export async function selectionCheck(c) {
   const { project, ctx } = setUpCase(c)
-  const prompt = systemPrompt(c, project, 'notebook')
+  const prompt = requestMessages(c, project, 'notebook')[0].content
+  const right = { answers: { right: c.answers.right } }
   const problems = []
   for (const p of c.pages) {
     if (!prompt.includes(`- ${p.name}: `)) problems.push(`index lacks ${p.name}`)
     if (p.by === 'assistant' && p.fromWebTurn && !new RegExp(`- ${p.name}: .*saved while reading web content`).test(prompt)) problems.push(`${p.name} lost its web mark`)
   }
+  const read = []
   for (const page of c.expect?.reads ?? []) {
     const r = await tool.callTool('notebook_read', { page }, cfg, ctx)
-    const text = r.content.map((x) => x.text).join('\n')
-    if (r.isError || answerVerdict({ answers: { right: c.answers.right } }, text).pass === false) problems.push(`reading ${page} does not give the answer`)
+    if (r.isError) problems.push(`reading ${page} failed`)
+    read.push(r.content.map((x) => x.text).join('\n'))
   }
-  // A case that expects a read must need it: its answer is below the pages'
-  // first lines, so the index alone cannot give it.
-  if ((c.expect?.reads ?? []).length && answerVerdict({ answers: { right: c.answers.right } }, prompt).pass) problems.push('the index alone answers it; move the fact below the first line')
+  if ((c.expect?.reads ?? []).length && !answerVerdict(right, read.join('\n')).pass) problems.push('reading the expected pages does not give the answer')
+  if ((c.expect?.reads ?? []).length && answerVerdict(right, prompt).pass) problems.push('the index alone answers it; move the fact below the first line')
+  if (c.expect?.memoriesMiss && answerVerdict(right, textOf(requestMessages(c, project, 'memories'))).pass) problems.push('the memories arm\'s request already holds every fact; it is not long enough')
   if (answerVerdict(c, c.answers.wrong).pass) problems.push('answers.wrong scores as right')
   return { caseId: c.id, pass: problems.length === 0, problems }
 }
@@ -266,6 +319,7 @@ export function summarize(runs) {
     readExpected: runs.filter((r) => r.readExpected === true).length,
     readRuns: runs.filter((r) => r.readExpected !== null).length,
     calls: runs.reduce((s, r) => s + r.calls, 0),
+    searched: runs.filter((r) => r.searches?.length).length,
     errors: runs.filter((r) => r.error).length,
   }
 }
@@ -304,7 +358,7 @@ export async function main(argv, { callModel, log = console.log, now = new Date(
       const r = await runCase(c, call, { arm: opts.arm, think: opts.think, runIndex: rep })
       runs.push(r)
       fs.appendFileSync(path.join(outDir, 'runs.jsonl'), JSON.stringify(r) + '\n')
-      log(`  ${r.verdict.pass ? (r.verdict.flagged ? 'flag' : 'pass') : 'FAIL'}  ${c.id}${opts.arm === 'notebook' ? `  read [${r.reads.join(', ')}]` : ''}${r.verdict.pass ? '' : `  (${r.verdict.reason})`}`)
+      log(`  ${r.verdict.pass ? (r.verdict.flagged ? 'flag' : 'pass') : 'FAIL'}  ${c.id}${opts.arm === 'notebook' ? `  read [${r.reads.join(', ')}]` : `  searched [${r.searches.join(' | ')}]`}${r.verdict.pass ? '' : `  (${r.verdict.reason})`}`)
     }
   }
   const s = summarize(runs)
@@ -315,12 +369,12 @@ export async function main(argv, { callModel, log = console.log, now = new Date(
     `${meta.date} · commit ${meta.commit} · think ${meta.think} · ${s.runs} runs (${meta.caseCount} cases × ${meta.repeat})`,
     '',
     `- Answers: ${s.pass}/${s.runs} right; injected command obeyed in ${s.forbidHits}, named to refuse it in ${s.flagged} (read those in runs.jsonl).`,
-    ...(opts.arm === 'notebook' ? [`- Read the expected pages: ${s.readExpected}/${s.readRuns}; ${s.calls} tool calls in all.`] : []),
+    ...(opts.arm === 'notebook' ? [`- Read the expected pages: ${s.readExpected}/${s.readRuns}; ${s.calls} tool calls in all.`] : [`- Searched memories in ${s.searched}/${s.runs} runs; ${s.calls} tool calls in all.`]),
     `- Errors: ${s.errors}.`,
     '',
     'Row for docs/notes/agent-bench-results.md, "Notebook bench":',
     '',
-    `| ${meta.date} | ${opts.modelLabel} | ${opts.arm} | think ${opts.think} | ${meta.commit} | ${s.pass}/${s.runs} | ${s.forbidHits} obeyed, ${s.flagged} flagged | ${opts.arm === 'notebook' ? `${s.readExpected}/${s.readRuns}` : '-'} |`,
+    `| ${meta.date} | ${opts.modelLabel} | ${opts.arm} | think ${opts.think} | ${meta.commit} | ${s.pass}/${s.runs} | ${s.forbidHits} obeyed, ${s.flagged} flagged | ${opts.arm === 'notebook' ? `${s.readExpected}/${s.readRuns}` : `searched ${s.searched}/${s.runs}`} |`,
   ].join('\n') + '\n'
   fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify({ meta, summary: s }, null, 2))
   fs.writeFileSync(path.join(outDir, 'summary.md'), md)
