@@ -265,6 +265,15 @@ html.twig-desktop body {
 	padding-top: var(--twig-titlebar-height);
 }
 
+/* The app's full-height shell is as tall as what can be seen, so the
+ * on-screen keyboard pushes the composer up rather than covering it.
+ * --app-height is the visual viewport's height (utils/visual-viewport.ts);
+ * without it, 100dvh as before. Unlayered, so it beats Tailwind's h-dvh;
+ * the Twig desktop rule below is more specific and still wins there. */
+.app-shell {
+	height: var(--app-height, 100dvh);
+}
+
 /* Full-height layout containers sit inside the padded body */
 html.twig-desktop .h-dvh {
 	height: calc(100dvh - var(--twig-titlebar-height));

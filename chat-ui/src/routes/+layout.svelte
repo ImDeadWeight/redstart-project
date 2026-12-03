@@ -32,6 +32,7 @@
 	import { isRouterMode, serverStore } from '$lib/stores/server.svelte';
 	import { config, settingsStore } from '$lib/stores/settings.svelte';
 	import { isArtifactWindow, twigShellApi, twigWindowApi } from '$lib/utils/twig';
+	import { trackVisualViewport } from '$lib/utils/visual-viewport';
 	import { installTitleTooltips } from '$lib/utils/title-tooltips';
 	import TwigTitleBar from '$lib/components/app/misc/TwigTitleBar.svelte';
 	import NotEncryptedBanner from '$lib/components/app/misc/NotEncryptedBanner.svelte';
@@ -347,6 +348,10 @@
 	// Every `title` tooltip in the app's own style, not the system theme's.
 	onMount(() => installTitleTooltips());
 
+	// The app shell follows the visible viewport, so the on-screen keyboard
+	// pushes the composer up instead of covering it (.app-shell in app.css).
+	onMount(() => trackVisualViewport());
+
 	onMount(() => {
 		// Route every authenticated request's 401 through the auth store so a
 		// dead session drops back to the login gate. Registered here at runtime
@@ -577,12 +582,12 @@
 	{:else if isArtifactWindow}
 		<!-- A Twig artifact popout: the title bar above, the artifact's page,
 		     and nothing of the app around it. -->
-		<div class="flex h-dvh w-full flex-col overflow-hidden">
+		<div class="app-shell flex h-dvh w-full flex-col overflow-hidden">
 			{@render children?.()}
 		</div>
 	{:else}
 		<Sidebar.Provider bind:open={sidebarOpen}>
-			<div class="flex h-dvh w-full">
+			<div class="app-shell flex h-dvh w-full">
 				<Sidebar.Root variant="floating" class="h-full"
 					><SidebarNavigation bind:this={chatSidebar} /></Sidebar.Root
 				>
