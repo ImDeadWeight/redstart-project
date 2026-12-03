@@ -70,6 +70,7 @@ const S = {
   tools: "this server's tool catalog",
   artifacts: "the user's artifacts (pages, prototypes, mockups) on the Redstart server",
   assignments: "the team's task list (My tasks, each project's tasks) on the Redstart server",
+  notebook: "this chat's project notebook (pages of notes in the project's folder)",
 }
 
 const FS_READ_TAGS = ['file', 'open file', 'config', 'settings', 'source code', 'text file', 'log']
@@ -145,6 +146,11 @@ export const BUILTIN_TOOL_METADATA = Object.freeze({
   artifact_edit: { category: 'artifacts', store: S.artifacts, tags: ['change the page', 'make it', 'tweak', 'fix the layout'], useWhen: 'changing part of an artifact' },
   artifact_rename: { category: 'artifacts', store: S.artifacts, tags: ['rename', 'retitle'], useWhen: 'renaming an artifact' },
   artifact_check: { category: 'artifacts', store: S.artifacts, tags: ['test the page', 'does it work', 'errors'], useWhen: 'checking an artifact works before saying it is done' },
+  // the project notebook (agent-memory plan Phase 5): 'memory', since it is
+  // what the assistant keeps for a project between chats
+  notebook_read: { category: 'memory', store: S.notebook, tags: ['decision log', 'what did we decide', 'status', 'glossary', 'project notes'], useWhen: 'the project notebook may hold a decision, the status or a term' },
+  notebook_write: { category: 'memory', store: S.notebook, tags: ['note the decision', 'update the status', 'project notes', 'write it down'], useWhen: 'recording a project decision, its status or a glossary entry as a page' },
+  notebook_edit: { category: 'memory', store: S.notebook, tags: ['update the notes', 'add to the log', 'change the status'], useWhen: 'changing part of a notebook page' },
 
   // interaction and discovery
   ask_user: { category: 'interaction', store: S.conversation, tags: ['question', 'clarify', 'choose', 'preference'], useWhen: 'the answer would change what you produce' },

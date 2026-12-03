@@ -316,6 +316,9 @@ export type ProfileTools = {
   // plan D15) on/off for this profile. On by default, so the same `!== false`
   // reading as webAccessEnabled: absent means on.
   artifactsEnabled?: boolean
+  // The project notebook (agent-memory plan Phase 5) on/off for this
+  // profile. On by default, read as `!== false` like artifactsEnabled.
+  notebookEnabled?: boolean
   // General web search engine for web_search's "web" source. Absent = 'none':
   // off is the default (chat-tooling plan D1). The engine's connection (SearXNG
   // URL, Brave key) is global, in CapabilityConfig.web_search.

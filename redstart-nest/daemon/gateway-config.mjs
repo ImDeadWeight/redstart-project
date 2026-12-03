@@ -266,6 +266,13 @@ export function buildGatewayConfig(llamaConfig) {
     assignments: {
       enabled: toolIdSet.has('assignments'),
     },
+    // The project notebook (agent-memory plan Phase 5): on by default, like
+    // artifacts (absent notebookEnabled means on), and only with a Documents
+    // folder, since its pages are files in each project's folder.
+    notebook: {
+      enabled: toolSettings.notebookEnabled !== false && !!capabilities.documents.outputDir,
+      documentsRoot: capabilities.documents.outputDir,
+    },
     memory: {
       enabled: toolIdSet.has('memory'),
       promptBudgetChars: capabilities.memory.promptBudgetChars,
