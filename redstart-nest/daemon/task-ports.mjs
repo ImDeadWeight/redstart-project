@@ -420,13 +420,17 @@ async function compact(pass, stored, current, ready, t, overheadTokens = 0) {
       stored: current.contextSummary,
       tokenize: (text) => pass.seams.tokenize(ready.port, text),
       summarize: (request) => summarize(pass, request, ready, t),
+      format: pass.generation.structuredSummary === false ? 'plain' : 'sections',
     })
     if (result.compacted) pass.trimmed = true
     if (result.folded === 0) return result.messages
     if (result.contextSummary) {
       conversations.updateConversation(t.storeAccountId, t.conversationId, { contextSummary: result.contextSummary })
     }
-    store.appendEvent(pass.task.id, { type: 'compacted', folded: result.folded, summarized: !!result.contextSummary })
+    store.appendEvent(pass.task.id, {
+      type: 'compacted', folded: result.folded, summarized: !!result.contextSummary,
+      ...(result.structured === null ? {} : { structured: result.structured }),
+    })
     return result.messages
   } catch {
     return stored

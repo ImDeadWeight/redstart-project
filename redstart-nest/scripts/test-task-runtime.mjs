@@ -712,7 +712,8 @@ await test('a long history is folded into a stored summary, as chat-ui does; the
     fetchCompletion: async (_port, body) => {
       if (body.stream === false) {
         summaries++
-        assert(/Progressively summarize/.test(body.messages[0].content), 'the summary prompt')
+        // The sectioned prompt since agent-memory Phase 4 (D20); it was the plain one.
+        assert(/in exactly these sections/.test(body.messages[0].content), 'the summary prompt')
         return new Response(JSON.stringify({ choices: [{ message: { content: 'They discussed the plan.' } }] }))
       }
       w.bodies.push(body)
@@ -735,6 +736,57 @@ await test('a long history is folded into a stored summary, as chat-ui does; the
   const stored = convs.getConversation(SCOPE, conv).contextSummary
   eq(stored.text, 'They discussed the plan.', 'stored on the conversation')
   assert(store.readEvents(t.id).some((e) => e.type === 'compacted' && e.summarized), 'logged')
+})
+
+/** A conversation of twenty long turns, for the summarizer tests below. */
+function longConversation() {
+  const conv = newConversation()
+  let parent = convs.appendMessage(SCOPE, conv, { id: 'root-c', parent: null, type: 'root', role: 'system', content: '' }).id
+  for (let i = 0; i < 20; i++) {
+    parent = convs.appendMessage(SCOPE, conv, { id: `h${i}`, parent, type: 'text', role: i % 2 ? 'assistant' : 'user', content: `turn ${i} ${'x'.repeat(400)}` }).id
+  }
+  return conv
+}
+
+/** A world whose summarizer answers `answer`, recording each summary request. */
+function summarizingWorld(answer, requests) {
+  const w = fakeWorld([say('ok')], {
+    effectiveConfigFor: async () => ({ ctxSize: 4096 }),
+    tokenize: async (_port, content) => content.length,
+    fetchCompletion: async (_port, body) => {
+      if (body.stream === false) {
+        requests.push(body)
+        return new Response(JSON.stringify({ choices: [{ message: { content: answer } }] }))
+      }
+      w.bodies.push(body)
+      return sse(say('ok'))
+    },
+  })
+  return w
+}
+
+await test('the summary comes back in sections: stored in canonical order, the event says structured (Phase 4, D20)', async () => {
+  const requests = []
+  summarizingWorld('Here is the summary.\n**Goal:** ship the report\n## Next steps\n- send it to Sam\nDecisions:\n- PDF, not Word', requests)
+  const conv = longConversation()
+  const t = start(conv, 'and now?')
+  await waitFor(() => ended(t.id), 'end')
+  eq(requests.length, 1, 'one summary call')
+  eq(requests[0].max_tokens, 400, 'the cap at this budget: the floor')
+  eq(convs.getConversation(SCOPE, conv).contextSummary.text,
+    'Goal: ship the report\nDecisions:\n- PDF, not Word\nOpen questions: none\nFiles and artifacts: none\nNext:\n- send it to Sam', 'normalised')
+  assert(store.readEvents(t.id).some((e) => e.type === 'compacted' && e.structured === true), 'logged as structured')
+})
+
+await test("generation.structuredSummary false: the plain prompt, stored as written (the bench's before row)", async () => {
+  const requests = []
+  summarizingWorld('They discussed the plan.', requests)
+  const conv = longConversation()
+  const t = start(conv, 'and now?', { generation: { structuredSummary: false } })
+  await waitFor(() => ended(t.id), 'end')
+  assert(/Progressively summarize/.test(requests[0]?.messages[0].content), 'the plain prompt')
+  eq(convs.getConversation(SCOPE, conv).contextSummary.text, 'They discussed the plan.', 'as written')
+  assert(store.readEvents(t.id).some((e) => e.type === 'compacted' && e.structured === false), 'logged as not structured')
 })
 
 await test('the system prompt and the tools count against the budget: a history that fits alone, but not beside them, is compacted (2026-11-18)', async () => {

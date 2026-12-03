@@ -48,6 +48,7 @@ export function runtimeGeneration(opts) {
     max_tokens: maxReplyTokens(opts),
     ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
     ...(opts.runState === 'off' ? { runState: false } : {}),
+    ...(opts.summary === 'plain' ? { structuredSummary: false } : {}),
   }
 }
 

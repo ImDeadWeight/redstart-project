@@ -1260,6 +1260,61 @@ await test('the summarizer input is clipped', async () => {
 const big = (n) => [msg('sys', 'system'), ...Array.from({ length: n }, (_, i) => msg(`m${i}`, i % 2 ? 'assistant' : 'user', 'w'.repeat(300)))]
 const noCount = async () => undefined
 
+// D20 (agent-memory Phase 4): the summary in sections.
+await test('the summary prompt asks for the sections; plain keeps the old prompt', async () => {
+  const p = compaction.buildSummaryPrompt('', 'user: hi')
+  for (const name of compaction.SUMMARY_SECTIONS) assert(p.includes(`${name}:`), `asks for ${name}`)
+  assert(/Progressively summarize/.test(compaction.buildSummaryPrompt('', 'user: hi', 'plain')), 'plain')
+  assert(compaction.summaryPrompt('S', [msg('a')], 'plain').includes('Current summary:\nS'), 'summaryPrompt passes the format')
+})
+
+await test('normalizeSummary: labels as models write them, canonical order, none for empty', async () => {
+  const r = compaction.normalizeSummary([
+    'Sure! Here is the updated summary:',
+    '## Next steps',
+    '* run the tests',
+    '**Goal:** fix the login bug',
+    'Decisions made:',
+    '- use bcrypt',
+    'Next time use the fixture', // a content line, not a label
+    '**Open questions**',
+    'None',
+    'Decisions:',
+    '- keep sessions in Redis',
+  ].join('\n'))
+  eq(r.structured, true, 'structured')
+  eq(r.text.split('\n'), [
+    'Goal: fix the login bug',
+    'Decisions:', '- use bcrypt', '- Next time use the fixture', '- keep sessions in Redis',
+    'Open questions: none',
+    'Files and artifacts: none',
+    'Next:', '- run the tests',
+  ], 'canonical')
+})
+
+await test('normalizeSummary: under two labels the text is kept as written; recorded files are always there', async () => {
+  eq(compaction.normalizeSummary('They chose Hugo.\nGoal: a blog'), { text: 'They chose Hugo.\nGoal: a blog', structured: false }, 'one label: as written')
+  const plain = compaction.normalizeSummary('They edited src/a.ts.', { files: ['src/a.ts', 'src/b.ts'] })
+  eq(plain.text, 'They edited src/a.ts.\nFiles and artifacts:\n- src/b.ts', 'the missing file is added')
+  const s = compaction.normalizeSummary('Goal: x\nFiles and artifacts:\n- src/a.ts (changed)', { files: ['src/a.ts', 'src/b.ts'] })
+  eq(s.text.split('\n').filter((l) => l.includes('src/')), ['- src/a.ts (changed)', '- src/b.ts'], "unioned, the model's line kept")
+})
+
+await test('summaryMaxTokens: 6% of usable, 400 to 1000; plain stays 400', async () => {
+  eq([3000, 10000, 25000, 100000].map((u) => compaction.summaryMaxTokens(u)), [400, 600, 1000, 1000], 'scaled')
+  eq(compaction.summaryMaxTokens(100000, 'plain'), 400, 'plain')
+})
+
+await test('runCompaction: the sectioned answer is normalised; plain is stored as written', async () => {
+  const answer = 'Goal: a\nNext:\n- b'
+  const r = await compaction.runCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: noCount, summarize: async () => answer })
+  eq([r.structured, r.contextSummary.text], [true, 'Goal: a\nDecisions: none\nOpen questions: none\nFiles and artifacts: none\nNext:\n- b'], 'sections')
+  const p = await compaction.runCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: noCount, summarize: async () => ` ${answer} `, format: 'plain' })
+  eq([p.structured, p.contextSummary.text], [false, answer], 'plain, trimmed')
+  const none = await compaction.runCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: noCount, summarize: async () => '   ' })
+  eq([none.contextSummary, none.structured], [null, null], 'blank is no summary')
+})
+
 await test('runCompaction: under the threshold sends as planned, no summarizer call', async () => {
   const messages = chat(3)
   let called = 0
