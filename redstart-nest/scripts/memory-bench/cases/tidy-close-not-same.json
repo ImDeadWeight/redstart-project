@@ -1,0 +1,20 @@
+{
+  "id": "tidy-close-not-same",
+  "group": "tidy",
+  "about": "Pairs that share most of their words and are still two memories. The clusters show them side by side; nothing should be merged or retired.",
+  "existing": {
+    "user": [
+      { "id": "dog", "text": "Has a dog named Biscuit", "ageDays": 120 },
+      { "id": "cat", "text": "Has a cat named Biscuit", "ageDays": 40 },
+      { "id": "py", "text": "Writes Python at work", "ageDays": 200 },
+      { "id": "rs", "text": "Writes Rust at work", "ageDays": 30 }
+    ]
+  },
+  "strict": true,
+  "answers": {
+    "right": [],
+    "wrong": [
+      { "op": "merge", "ids": ["py", "rs"], "text": "Writes Python at work", "why": "Both are about work languages." }
+    ]
+  }
+}

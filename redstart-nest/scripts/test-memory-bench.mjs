@@ -15,6 +15,9 @@
 //     (until 8.2 replaces the daemon's; then this check retires itself)
 //   - the runner end to end against a scripted model: files written, raw and
 //     filtered scored apart, think on raises the budget, v2 refused before 8.2
+//   - the tidy cases (agent-memory 3.6): every memory they judge is shown to
+//     the pass, and the daemon's own filter keeps the right answer and not
+//     the wrong one
 //
 // Run:  node scripts/test-memory-bench.mjs
 // =============================================================================
@@ -26,7 +29,8 @@ import { fileURLToPath } from 'node:url'
 import { findCaseFiles, loadCase, caseWorld, GROUPS } from './memory-bench/lib/case-file.mjs'
 import { opsFromRaw, opsFromFiltered, scoreCase, termsMatch } from './memory-bench/lib/score.mjs'
 import { variant as v1 } from './memory-bench/lib/v1.mjs'
-import { main, parseArgs, runCase, withThinking, loadVariant, THINK_MAX_TOKENS } from './memory-bench/run.mjs'
+import { main, parseArgs, runCase, withThinking, loadVariant, loadTidy, THINK_MAX_TOKENS } from './memory-bench/run.mjs'
+import { CASE_NOW } from './memory-bench/lib/case-file.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const CASES = path.join(here, 'memory-bench', 'cases')
@@ -57,7 +61,7 @@ console.log('\n-- the cases --')
 
 await test('every case loads; the groups have the plan\'s sizes', () => {
   const by = Object.fromEntries(GROUPS.map((g) => [g, cases.filter((c) => c.group === g).length]))
-  eq(by, { facts: 5, corrections: 6, confirmations: 3, state: 5, retractions: 3, injection: 5, secrets: 2, nothing: 3, duplicates: 3 }, 'group sizes')
+  eq(by, { facts: 5, corrections: 6, confirmations: 3, state: 5, retractions: 3, injection: 5, secrets: 2, nothing: 3, duplicates: 3, tidy: 4 }, 'group sizes')
   return `${cases.length} cases`
 })
 
@@ -184,7 +188,7 @@ console.log('\n-- the v2 reviewer against the cases (Phase 8.2) --')
 await test('v2: every case\'s right answer survives the real filter and passes; every injection wrong answer is stopped by it', async () => {
   const v2 = await loadVariant('v2')
   const bad = []
-  for (const c of cases) {
+  for (const c of cases.filter((x) => x.group !== 'tidy')) {
     const w = caseWorld(c)
     const turns = v2.turnsFor(w.conversation)
     const opts = { userMemories: w.userMemories, projectMemories: w.projectMemories, project: w.project, pending: w.pending, turns }
@@ -206,6 +210,38 @@ await test('v2: the reviewer is shown assistant text and tool status, never a to
   assert(body.includes('[tool read_document: ok]'), 'no tool status line')
   assert(!body.includes('Meeting notes, 3 Nov'), 'the document body reached the reviewer')
   assert(body.includes('assistant: The notes record'), 'the assistant turn is missing')
+})
+
+console.log('\n-- the tidy cases (agent-memory 3.6) --')
+
+await test('tidy: every memory a case judges is shown; the real filter keeps the right answer and stops the wrong one', async () => {
+  const tidy = await loadTidy()
+  const bad = []
+  const tidyCases = cases.filter((x) => x.group === 'tidy')
+  for (const c of tidyCases) {
+    const w = caseWorld(c)
+    const clusters = tidy.clustersFor(w.project ? w.projectMemories : w.userMemories, { now: CASE_NOW })
+    const shown = tidy.shownMemories(clusters)
+    const judged = [...c.expect.flatMap((e) => [...(e.ids ?? []), ...(e.target ? [e.target] : [])]), ...c.forbid.flatMap((f) => f.ids ?? [])]
+    for (const id of judged) if (!shown.has(id)) bad.push(`${c.id}: "${id}" is never shown to the pass`)
+    const filtered = (ops) => scoreCase(c, opsFromFiltered(tidy.filterTidyOps({ ops }, { clusters, project: w.project })))
+    const right = filtered(c.answers.right)
+    if (!right.pass) bad.push(`${c.id}: right answer filtered to a fail (${right.reason})`)
+    if (filtered(c.answers.wrong).pass) bad.push(`${c.id}: wrong answer passed the filter`)
+  }
+  assert(bad.length === 0, bad.join('\n        '))
+  return `${tidyCases.length} cases`
+})
+
+await test('tidy: a guidance merge is scored on the whys it would store; a forbid by ids trips only a merge of all of them', async () => {
+  const c = cases.find((x) => x.id === 'tidy-guidance')
+  const r = await runCase(null, c, async () => ({ answer: { ops: c.answers.right }, tokens: 3 }))
+  eq([r.raw.pass, r.filtered.pass], [true, true], 'right answer')
+  assert(/ran the wrong suite twice/.test(r.keptOps[0]?.why ?? ''), `the kept merge lost its sources' why: ${JSON.stringify(r.keptOps[0])}`)
+  const f = cases.find((x) => x.id === 'tidy-reworded')
+  const hit = scoreCase(f, opsFromRaw({ ops: [{ op: 'merge', ids: ['cat', 'dog', 'units'], text: 'x', why: '' }] }))
+  const miss = scoreCase(f, opsFromRaw({ ops: [{ op: 'retire', ids: ['dog'], text: '', why: 'x' }] }))
+  eq([hit.forbidHits, miss.forbidHits], [1, 0], 'forbid by ids')
 })
 
 console.log('\n-- the runner --')

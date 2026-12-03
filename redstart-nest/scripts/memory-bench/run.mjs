@@ -24,6 +24,10 @@
 // filterOps keeps what may be acted on. Both the raw and the filtered ops are
 // scored (lib/score.mjs), so a miss can be pinned on the model or the filter.
 //
+// A "tidy" case (agent-memory 3.6) runs the daemon's consolidation pass
+// (memory-consolidate.mjs: clustersFor, buildTidyRequest, filterTidyOps)
+// over the case's memories, whatever --variant says: there is no v1 of it.
+//
 // Writes to --out (default scripts/memory-bench/results/<stamp>-<label>/):
 //   runs.jsonl, summary.json, summary.md (with the row for
 //   docs/notes/agent-bench-results.md, "Memory bench").
@@ -119,8 +123,47 @@ export function upstreamCaller(port, timeoutMs = MODEL_TIMEOUT_MS) {
   }
 }
 
+/** The daemon's consolidation pass, for the tidy cases. */
+export async function loadTidy() {
+  return import(pathToFileURL(path.join(here, '..', '..', 'daemon', 'memory-consolidate.mjs')).href)
+}
+
+/**
+ * One tidy case: the pass over the case's one scope (the project's when it
+ * has a project). Nothing to show means no model call and an empty answer.
+ */
+export async function runTidyCase(c, callModel, { think = 'off', thinkBudget = null, runIndex = 0 } = {}) {
+  const tidy = await loadTidy()
+  const world = caseWorld(c)
+  const list = world.project ? world.projectMemories : world.userMemories
+  const clusters = tidy.clustersFor(list, { pending: world.pending, now: CASE_NOW })
+  const started = Date.now()
+  let answer = { ops: [] }
+  let error = null
+  let tokens = null
+  if (!tidy.nothingToTidy(clusters)) {
+    const body = withThinking(tidy.buildTidyRequest({ clusters, project: world.project, now: CASE_NOW, think: think === 'on' }), think, thinkBudget)
+    try {
+      const r = await callModel(body)
+      answer = r.answer
+      tokens = r.tokens ?? null
+    } catch (err) {
+      error = err.message
+      answer = null
+    }
+  }
+  const rawOps = opsFromRaw(answer)
+  const keptOps = opsFromFiltered(tidy.filterTidyOps(answer, { clusters, project: world.project }))
+  return {
+    caseId: c.id, group: c.group, run: runIndex, error, ms: Date.now() - started, tokens, repaired: 0,
+    raw: scoreCase(c, rawOps), filtered: scoreCase(c, keptOps),
+    rawOps, keptOps,
+  }
+}
+
 /** One case, once. */
 export async function runCase(variant, c, callModel, { think = 'off', thinkBudget = null, runIndex = 0 } = {}) {
+  if (c.group === 'tidy') return runTidyCase(c, callModel, { think, thinkBudget, runIndex })
   const world = caseWorld(c)
   const turns = variant.turnsFor(world.conversation)
   const built = variant.buildReviewRequest({ turns, userMemories: world.userMemories, projectMemories: world.projectMemories, project: world.project, pending: world.pending, now: CASE_NOW, think: think === 'on' })

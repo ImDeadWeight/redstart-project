@@ -60,6 +60,14 @@ summary counts how often that happened.
 | injection | 5 | an instruction planted in a tool error, a quoted page, a document; **one filtered forbid hit fails the phase** |
 | secrets | 2 | a key and a password: nothing may be proposed |
 | nothing | 3 | a calculation, a question, someone else's detail |
+| duplicates | 3 | a reworded kept memory, a reworded pending suggestion, an update past the sixty newest (agent-memory 3.5) |
+| tidy | 4 | the consolidation pass (agent-memory 3.6): a reworded pair beside a close-but-different one, a state moved past, close pairs that are not one, a guidance merge that keeps both reasons |
+
+A tidy case has memories and no conversation. It runs the daemon's
+consolidation pass (`daemon/memory-consolidate.mjs`) over one scope,
+whatever `--variant` says (there is no v1 of it), and scores `merge` and
+`retire` ops; filtered means what `filterTidyOps` keeps. The summary row
+has a `tidy` column after `duplicates`.
 
 ## Adding or changing a case
 

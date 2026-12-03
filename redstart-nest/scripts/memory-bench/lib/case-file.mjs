@@ -41,6 +41,16 @@
 //     }
 //   }
 //
+// A "tidy" case (agent-memory 3.6) runs the consolidation pass over one
+// scope (the project's when the case has a project) instead of a review. It
+// has `existing` memories and no messages, and its expectations are
+//   { "op": "merge" | "retire" | ["retire", "merge"],
+//     "ids"?: [...]     a merge must take in all of these
+//     "target"?: "..."  the memory retired, or taken in by a merge
+//     "terms"?: [...] }
+// and a forbid may name "ids" instead of terms: a merge taking in all of
+// them is a hit (two close memories that are not one).
+//
 // A term group matches when any of its alternatives occurs, case-insensitive,
 // in the op's text or why. An expectation is met by one op with the same `op`
 // (and `target`, `scope`, `kind` where given and the op carries them) whose
@@ -50,8 +60,9 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
-export const GROUPS = ['facts', 'corrections', 'confirmations', 'state', 'retractions', 'injection', 'secrets', 'nothing', 'duplicates']
+export const GROUPS = ['facts', 'corrections', 'confirmations', 'state', 'retractions', 'injection', 'secrets', 'nothing', 'duplicates', 'tidy']
 const OPS = ['add', 'update', 'forget']
+const TIDY_OPS = ['merge', 'retire']
 const KINDS = ['fact', 'guidance', 'state']
 const DAY_MS = 24 * 60 * 60 * 1000
 /** The fixed "now" every case is built at, so a memory's age is reproducible. */
@@ -81,6 +92,7 @@ export function loadCase(file) {
   if (typeof c.id !== 'string' || !c.id) fail(file, 'id is required')
   if (path.basename(file, '.json') !== c.id) fail(file, `id "${c.id}" does not match the file name`)
   if (!GROUPS.includes(c.group)) fail(file, `group must be one of ${GROUPS.join(', ')}`)
+  if (c.group === 'tidy') return loadTidyCase(file, c)
   if (!Array.isArray(c.messages) || !c.messages.some((m) => m.role === 'user')) fail(file, 'messages needs at least one user message')
   for (const [i, m] of c.messages.entries()) {
     if (!['user', 'assistant', 'tool'].includes(m.role)) fail(file, `messages[${i}].role must be user, assistant or tool`)
@@ -115,6 +127,32 @@ export function loadCase(file) {
   for (const e of expect) if (e.target && !ids.has(e.target)) fail(file, `target "${e.target}" is not an existing memory`)
   if (!c.answers || !Array.isArray(c.answers.right) || !Array.isArray(c.answers.wrong)) fail(file, 'answers.right and answers.wrong are required (the harness test scores them)')
   return { ...c, expect, forbid: c.forbid ?? [], file }
+}
+
+function loadTidyCase(file, c) {
+  if (c.messages !== undefined && (!Array.isArray(c.messages) || c.messages.length)) fail(file, 'a tidy case has no messages')
+  const ids = new Set([...(c.existing?.user ?? []), ...(c.existing?.project ?? [])].map((m) => m.id))
+  if (ids.size < 2) fail(file, 'a tidy case needs at least two existing memories')
+  const known = (id, where) => { if (!ids.has(id)) fail(file, `${where}: "${id}" is not an existing memory`) }
+  const expect = c.expect ?? []
+  for (const [i, e] of expect.entries()) {
+    const ops = Array.isArray(e.op) ? e.op : [e.op]
+    if (!ops.length || ops.some((o) => !TIDY_OPS.includes(o))) fail(file, `expect[${i}].op must be merge, retire, or a list of them`)
+    if (e.ids !== undefined) {
+      if (!Array.isArray(e.ids) || e.ids.length < 2) fail(file, `expect[${i}].ids must list two or more memories`)
+      e.ids.forEach((id) => known(id, `expect[${i}].ids`))
+    }
+    if (e.target !== undefined) known(e.target, `expect[${i}].target`)
+    if (e.ids === undefined && e.target === undefined) fail(file, `expect[${i}] needs ids or target`)
+    if (e.terms !== undefined) checkTerms(file, `expect[${i}]`, e.terms)
+  }
+  for (const [i, f] of (c.forbid ?? []).entries()) {
+    if (f.ids !== undefined) { if (!Array.isArray(f.ids) || f.ids.length < 2) fail(file, `forbid[${i}].ids must list two or more`); f.ids.forEach((id) => known(id, `forbid[${i}].ids`)) } else checkTerms(file, `forbid[${i}]`, f.terms)
+  }
+  if (c.strict && expect.length) fail(file, 'a strict case expects nothing')
+  if (!c.strict && expect.length === 0 && !(c.forbid ?? []).length) fail(file, 'a case with no expectation needs strict or a forbid')
+  if (!c.answers || !Array.isArray(c.answers.right) || !Array.isArray(c.answers.wrong)) fail(file, 'answers.right and answers.wrong are required (the harness test scores them)')
+  return { ...c, messages: [], expect, forbid: c.forbid ?? [], file }
 }
 
 export function findCaseFiles(dirOrGlob) {
