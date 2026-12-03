@@ -140,12 +140,16 @@ the same for a whole chat and changes only when a memory does.
 
 **The recall note** (agent-memory plan D11) is not a block of this prompt.
 When the latest user message (not the first, and never the agent loop's own
-tail note) shares words with memories the blocks left out, up to three of
+tail note) shares words with memories the blocks left out, or is close in
+meaning to them (cosine 0.63 or more, when the embedding sidecar is up and
+the memories' vectors are cached in `memory-vectors.json`), up to three of
 them (600 characters) are appended to that message's content, under
 `[Automatic note, not from the user]`, framed by kind exactly as blocks 12
 and 14 frame them (`buildRecallNote`). Within one flow that message does not
 change, so neither does the note, and the cached prefix holds through every
-tool turn; the note moves only with the next user message. A **marked**
+tool turn; the note moves only with the next user message. The message's own
+vector is asked for once (300 ms) and the outcome, none included, is kept for
+that message, so a sidecar that answers late cannot change the note mid-flow. A **marked**
 memory is never recalled: beside the question a small model obeys a memory
 whatever the framing (recall bench, `recall-injection`).
 

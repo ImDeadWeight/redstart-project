@@ -41,7 +41,8 @@ directory it wants explicitly.
 | `projects.json` | Projects (version 2): names, instructions, owner, and who each is shared with (accounts and groups, as viewers or editors). Which chats belong to a project is on each conversation. A project's files are in `project_files/<id>/` under the Documents folder. |
 | `groups.json` | Groups: their members and the roles everyone in them gets. |
 | `memories.json` | Saved memories (facts, guidance, state), keyed by account. |
-| `memory-review.json` | The automatic memory review's own bookkeeping: which chats it has reviewed and the suggestions waiting for an answer. Kept apart from `memories.json` because that file is the user's data. |
+| `memory-review.json` | The automatic memory review's own bookkeeping: which chats it has reviewed, the suggestions waiting for an answer, and when each memory scope was last tidied up. Kept apart from `memories.json` because that file is the user's data. |
+| `memory-vectors.json` | Each memory's embedding, keyed by scope and memory id with a hash of the text, filled when the embedding sidecar runs (it runs when tool retrieval is on). Used to recall and find duplicates by meaning; derived from `memories.json` and safe to delete (it refills). A different embedding model drops every vector. |
 | `approvals.json` | Standing "Always allow" grants, per account and tool. Deletion is never granted this way. |
 | `skills/` | Workflows, stored as Agent Skill folders (`SKILL.md` plus any files): `skills/personal/<account>/` and `skills/org/`. Migrated once from the old `workflows.json`, which is left in place. |
 | `tasks/` | One folder per background task or server-run chat: `task.json` (its state) and `events.jsonl` (everything it did, in order), so a run survives a restart. |
