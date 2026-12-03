@@ -150,7 +150,9 @@ export async function runViaRuntime({ nest, task, opts, log, conversationId, too
     if (e.type === 'turn') log({ type: 'turn', turn: ++turns })
     else if (e.type === 'plan_nudge') log({ type: 'plan_nudge' })
     else if (e.type === 'tool_call' && e.callId) callsSoFar.push(e.callId)
-    else if (e.type === 'compacted') log({ type: 'compacted', folded: e.folded, summarized: !!e.summarized, callsBefore: [...callsSoFar] })
+    // `structured` (agent-memory Phase 4): whether a new summary kept its
+    // sections; absent when no summary was written on this fold.
+    else if (e.type === 'compacted') log({ type: 'compacted', folded: e.folded, summarized: !!e.summarized, ...(typeof e.structured === 'boolean' ? { structured: e.structured } : {}), callsBefore: [...callsSoFar] })
     else if (e.type === 'stuck') log({ type: 'stuck', detector: e.detector, level: e.level, evidence: e.evidence })
     else if (e.type === 'tool_result' && e.callId) errorsByCall.set(e.callId, !!e.isError)
     else if (e.type === 'status') {
