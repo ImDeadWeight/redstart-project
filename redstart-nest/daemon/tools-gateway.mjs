@@ -280,11 +280,14 @@ export async function prepareCompletion(parsed, { account, surface, effectiveCon
   // The latest message's vector for the recall note (agent-memory D12): one
   // short ask of the sidecar the first time a message is seen, remembered,
   // so every later turn of the flow gets the same note.
-  const recallQueryVector = effectiveConfig?.memory?.enabled
+  // Not named recallQueryVector: a const of the imported function's name
+  // shadows it, and the call threw "Cannot access before initialization" on
+  // every completion with memory on (2026-12-03, found by the agent bench).
+  const queryVector = effectiveConfig?.memory?.enabled
     ? await recallQueryVector(latestUserText(parsed.messages || []))
     : null
   parsed.messages = injectSystemContext([...(parsed.messages || [])], effectiveConfig, {
-    recallQueryVector,
+    recallQueryVector: queryVector,
     hasTools: requestHasTools,
     account,
     mode: requestedMode, project, selectedArtifact,

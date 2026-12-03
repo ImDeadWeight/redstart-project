@@ -495,6 +495,22 @@ await test('latestUserText: the latest message the person wrote, never the first
   eq(latestUserText([...chat.slice(0, 1), { role: 'user', content: planTailNote([{ text: 'read', status: 'pending' }]) }]), '', 'a first message followed by a tail is still the first')
 })
 
+await test('prepareCompletion with memory on: the whole gateway path runs and the note is placed (2026-12-03: it threw on every request)', async () => {
+  // injectSystemContext is tested on its own above and below; this goes
+  // through prepareCompletion, where a local const named like the imported
+  // recallQueryVector shadowed it and every completion with memory on was a 500.
+  const { prepareCompletion } = await import('../daemon/tools-gateway.mjs')
+  const ERIN = { id: 'erin-5', username: 'erin' }
+  memory.saveMemory(ERIN, 'Lives in Denver')
+  const opening = [{ role: 'user', content: 'Plan a walk for the dog.' }, { role: 'assistant', content: 'Sure.' }]
+  const { parsed } = await prepareCompletion(
+    { messages: [...opening, { role: 'user', content: 'Which city do I live in?' }], stream: false },
+    { account: ERIN, surface: null, effectiveConfig: { memory: { enabled: true, promptBudgetChars: 60 } }, timeZone: null },
+  )
+  assert(parsed.messages[0].role === 'system', 'the composed prompt')
+  assert(parsed.messages.at(-1).content.includes('Lives in Denver'), `no recall note: ${parsed.messages.at(-1).content}`)
+})
+
 await test('the recall note: after the latest user message, the same on every turn of a flow, never in the system prompt, never what the block shows', async () => {
   const { injectSystemContext } = await import('../daemon/tools-gateway.mjs')
   const { planTailNote } = await import('../../shared/agent-core/update-plan.mjs')
