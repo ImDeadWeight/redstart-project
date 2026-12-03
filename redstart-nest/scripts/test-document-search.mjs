@@ -73,6 +73,61 @@ await test('chunkText: windows overlap, cut on a boundary, and keep every word',
   assert(idx.chunkText('   \n\n  ').length === 0, 'blank text produced a chunk')
 })
 
+await test('chunkText: an overlapping window starts on a word, not inside one', () => {
+  // Long words, so a start 200 characters back almost always lands mid-word.
+  const words = Array.from({ length: 400 }, (_, i) => `encryption${i}`).join(' ')
+  const chunks = idx.chunkText(words, { size: 1200, overlap: 200 })
+  assert(chunks.length > 3, `${chunks.length} chunks`)
+  assert(chunks.every((c) => /^encryption\d+/.test(c)), `a window starts mid-word: ${chunks.map((c) => c.slice(0, 14)).join(' | ')}`)
+  const joined = new Set(chunks.join(' ').split(' '))
+  for (let i = 0; i < 400; i++) assert(joined.has(`encryption${i}`), `encryption${i} lost`)
+})
+
+await test('chunkMarkdown: one passage per section, led by the headings above it, never the page title alone', () => {
+  const md = '# Page\n\n## Setup\nInstall it.\n\n### On Windows\nRun the installer.\n\n## Use\nOpen it.\n```sh\n# not a heading\n```\n'
+  const c = idx.chunkMarkdown(md)
+  assert(c.length === 3, `${c.length} passages: ${JSON.stringify(c)}`)
+  assert(c[0] === '## Setup\nInstall it.', JSON.stringify(c[0]))
+  assert(c[1] === '## Setup\n### On Windows\nRun the installer.', JSON.stringify(c[1]))
+  assert(c[2].startsWith('## Use\nOpen it.') && c[2].includes('# not a heading'), 'a # line inside a fence was taken for a heading')
+  assert(!c.some((p) => p.startsWith('# Page')), 'the page title became a passage of its own')
+})
+
+await test('chunkMarkdown: a long section is windowed, each window keeping its heading; text without headings is one section', () => {
+  const body = Array.from({ length: 400 }, (_, i) => `word${i}`).join(' ')
+  const c = idx.chunkMarkdown(`## Long\n${body}`)
+  assert(c.length > 2 && c.every((p) => p.startsWith('## Long\n')), c.map((p) => p.slice(0, 20)).join(' | '))
+  const joined = new Set(c.join(' ').split(/\s+/))
+  for (let i = 0; i < 400; i++) assert(joined.has(`word${i}`), `word${i} lost`)
+  assert(idx.chunkMarkdown('plain text, no headings').length === 1, 'plain text')
+  assert(idx.chunkerFor('notes/a.MD') === idx.chunkMarkdown && idx.chunkerFor('a.txt') === idx.chunkText, 'chunkerFor')
+})
+
+await test('an index from before heading-aware chunking forgets its Markdown once, and re-indexes it', async () => {
+  const dir = fs.mkdtempSync(path.join(tmpDir, 'index-v1-'))
+  const root = fs.mkdtempSync(path.join(tmpDir, 'v1-docs-'))
+  fs.writeFileSync(path.join(root, 'a.md'), '## One\nalpha\n\n## Two\nbeta')
+  fs.writeFileSync(path.join(root, 'b.txt'), 'gamma')
+  await idx.syncScope({ dir, scope: 's', root, extract: readText })
+  idx.closeAll()
+  // Make it look like a v1 index: user_version 0, and a.md as the old chunker left it.
+  const initSqlJs = (await import('sql.js')).default
+  const SQL = await initSqlJs()
+  const file = path.join(dir, idx.INDEX_FILE)
+  const db = new SQL.Database(fs.readFileSync(file))
+  db.run("DELETE FROM chunks WHERE path = 'a.md'")
+  db.run("INSERT INTO chunks (scope, grant_id, path, ord, text, vector) VALUES ('s', NULL, 'a.md', 0, 'old window', NULL)")
+  db.run('PRAGMA user_version = 0')
+  fs.writeFileSync(file, Buffer.from(db.export()))
+  db.close()
+  const r = await idx.syncScope({ dir, scope: 's', root, extract: readText })
+  assert(r.indexed === 1, `re-indexed ${r.indexed} files; only a.md should be`)
+  const hits = await idx.searchScope({ dir, scope: 's', query: 'beta', limit: 5 })
+  assert(hits.length === 1 && hits[0].chunk.text === '## Two\nbeta', JSON.stringify(hits.map((h) => h.chunk.text)))
+  assert((await idx.searchScope({ dir, scope: 's', query: 'old window' })).length === 0, 'the old chunk survived')
+  idx.closeAll()
+})
+
 await test('BM25 ranks the exact term first; vectors lift a paraphrase; no vector → words only', () => {
   const chunks = [
     { text: 'Policy HR-2041: employees must give four weeks notice before resigning.', vector: Float32Array.from([1, 0, 0, 0, 0.05]) },
