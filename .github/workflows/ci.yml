@@ -274,6 +274,9 @@ jobs:
       - name: "redstart_info: Redstart's own pages, found by real questions; always offered"
         run: node scripts/test-redstart-info.mjs
 
+      - name: "Fit calculator: context and verdict from GGUF geometry, erring high"
+        run: node scripts/test-fit-calc.mjs
+
       - name: "Documents: formats written verbatim, tables, the [FILE:] marker"
         run: node scripts/test-document-formats.mjs
 
