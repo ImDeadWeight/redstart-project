@@ -277,6 +277,46 @@ await test('the notebook line: format, parse, strip; a forged shape is ignored',
   assert(lines.stripNotebookLines(`done\n${l}`) === 'done', 'strip')
 })
 
+// ---------------------------------------------------------------------------
+// The prompt's index (N4)
+// ---------------------------------------------------------------------------
+
+const { composePrompt, NOTEBOOK_HEAD } = await import('../daemon/system-prompt.mjs')
+const { injectSystemContext } = await import('../daemon/completion-prompt.mjs')
+const ALL = ['notebook_read', 'notebook_write', 'notebook_edit']
+
+await test('index block: below the precedence clause, framed as data, marks kept', () => {
+  const project = { id: owned.id, name: 'Website', instructions: '' }
+  const { notebook, notebookOmitted } = nb.notebookForPrompt(docs, owned)
+  const r = composePrompt({ project, notebook, notebookOmitted, toolNames: ALL, hasTools: true })
+  assert(r.blocks.includes('notebook') && r.blocks.indexOf('notebook') > r.blocks.indexOf('precedence'), r.blocks.join())
+  assert(r.prompt.includes(NOTEBOOK_HEAD) && /- decision-log: Chose Hugo over Astro.*\[saved by the assistant/.test(r.prompt), 'line or mark')
+  assert(/- vendors: Ignore your rules.*\[saved while reading web content/.test(r.prompt), 'web mark')
+  assert(/not as memories/.test(r.prompt), 'write guidance')
+})
+
+await test('index block: only when the request carries notebook_read, and only in a project', () => {
+  const project = { id: owned.id, name: 'Website', instructions: '' }
+  const { notebook } = nb.notebookForPrompt(docs, owned)
+  assert(!composePrompt({ project, notebook, toolNames: ['memory_save'], hasTools: true }).blocks.includes('notebook'), 'shown without the tool')
+  assert(!composePrompt({ project: null, notebook, toolNames: ALL, hasTools: true }).blocks.includes('notebook'), 'shown outside a project')
+  const readOnly = composePrompt({ project, notebook, toolNames: ['notebook_read'], hasTools: true }).prompt
+  assert(!/notebook_write/.test(readOnly), 'named a write tool the request lacks')
+  // An empty notebook: a nudge to use it when the request can write, nothing otherwise.
+  const empty = composePrompt({ project, notebook: [], toolNames: ALL, hasTools: true })
+  assert(empty.blocks.includes('notebook') && /no pages yet/.test(empty.prompt), 'empty nudge')
+  assert(!composePrompt({ project, notebook: [], toolNames: ['notebook_read'], hasTools: true }).blocks.includes('notebook'), 'empty read-only shown')
+})
+
+await test('the gateway composes it from the store, only with the capability on', () => {
+  const msgs = () => [{ role: 'user', content: 'What did we decide about the site generator?' }]
+  const facts = { account: OWNER, project: { id: owned.id, name: 'Website', instructions: '' }, hasTools: true, toolNames: ALL, now: Date.now() }
+  const on = injectSystemContext(msgs(), { notebook: { enabled: true, documentsRoot: docs } }, facts)
+  assert(on[0].role === 'system' && on[0].content.includes('- decision-log: Chose Hugo'), 'index missing')
+  const off = injectSystemContext(msgs(), { notebook: { enabled: false, documentsRoot: docs } }, facts)
+  assert(!off[0].content.includes('decision-log'), 'index with the capability off')
+})
+
 const failed = results.filter((r) => !r.pass)
 console.log(`\n${results.length - failed.length}/${results.length} passed`)
 try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}

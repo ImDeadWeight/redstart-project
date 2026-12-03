@@ -23,6 +23,7 @@ import { isLoopNote } from '../../shared/agent-core/loop-note.mjs'
 import { getPromptBlocks } from './prompt-storage.mjs'
 import { getProject } from './projects-storage.mjs'
 import { skillsForPrompt } from './skills-tool.mjs'
+import { notebookForPrompt } from './notebook-storage.mjs'
 import { getArtifact, isArtifactId } from './artifacts-storage.mjs'
 
 // The request's `redstart_project`, as a project this caller may read, or
@@ -102,6 +103,10 @@ function buildSystemContext(config, facts, mem) {
     // Names and descriptions only (master plan Phase 5); the composer shows
     // them only when the request carries use_skill.
     ...skillsForPrompt(facts.account ?? null),
+    // The project's notebook index (agent-memory N4). facts.project is
+    // already resolved against the caller; the composer shows it only when
+    // the request carries notebook_read.
+    ...(config?.notebook?.enabled && facts.project ? notebookForPrompt(config.notebook.documentsRoot, facts.project) : {}),
     ...facts,
   })
   return prompt
