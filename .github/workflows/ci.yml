@@ -757,5 +757,12 @@ jobs:
         shell: bash
         run: mkdir -p ../../../chat-ui/dist && echo '<!doctype html>' > ../../../chat-ui/dist/index.html
 
-      - name: Unit tests (protocol rules, bridge allowlist, containment)
+      - name: Unit tests (protocol rules, bridge allowlist, containment, downloads)
         run: cargo test --locked
+
+      # The APK's versionCode: its formula, and that tauri.conf.json matches
+      # package.json (the release bump writes it; a hand bump can forget).
+      - name: versionCode
+        shell: bash
+        working-directory: redstart-twig/android
+        run: node scripts/test-version-code.mjs && node scripts/version-code.mjs --check

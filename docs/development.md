@@ -239,6 +239,41 @@ Don't pass `--config shell/tauri.conf.json` to the Tauri CLI: it treats that as
 an override config, and the Gradle step's call back into the CLI then fails
 with "version must be a semver string". The CLI finds the config by itself.
 
+Two things the WebView does not do by itself, so the app does them:
+
+- **Back.** `MainActivity.kt` sends every Back to the page first
+  (`window.__redstartTwigBack`, `onTwigBack` in `chat-ui/src/lib/utils/twig.ts`):
+  it closes an open dialog or menu, then the sidebar, then goes back a screen.
+  Only with nothing left does the app go to the background.
+- **Downloads.** An `<a download>` click does nothing in Android's WebView. Every
+  chat-ui download goes through `saveFile()` (`chat-ui/src/lib/utils/save-file.ts`),
+  which on Android hands the bytes to the shell (`files:save`), and
+  `DownloadsPlugin.kt` writes them to the phone's Downloads. A new download in the
+  chat-ui must use `saveFile()` too, or it silently does nothing on the phone.
+
+**Versions.** The APK's `versionCode` is in `shell/tauri.conf.json`, computed from
+`package.json`'s version by `scripts/version-code.mjs` (Tauri's own drops the
+alpha number, so Android could not order two alphas). The release workflow runs
+it after bumping; after a hand bump, run `node scripts/version-code.mjs`. CI
+fails while the two disagree.
+
+**Release signing.** `npm run build` signs with the key named in
+`shell/gen/android/keystore.properties` (gitignored):
+
+```properties
+storeFile=C:/path/to/twig-release.jks
+password=...
+keyAlias=twig
+```
+
+Without that file the build is left unsigned (`app-universal-release-unsigned.apk`)
+and cannot be installed. The release workflow writes the file from the secrets
+`ANDROID_KEYSTORE_BASE64` (the `.jks`, base64), `ANDROID_KEYSTORE_PASSWORD`
+(store and key password, the same) and `ANDROID_KEY_ALIAS`. Android only accepts
+an update signed with the key that signed the installed app, so that keystore
+is generated once and backed up off the machine. Losing it means every phone
+has to uninstall (and lose its sign-in) to take the next version.
+
 ---
 
 ## Building from Source — llama-server binary
@@ -355,5 +390,7 @@ Things worth knowing:
 
 ### Redstart Twig Android
 
-`npm run build` in `redstart-twig/android` builds a release APK for arm64. See
-**Redstart Twig Android** above for the toolchain.
+`npm run build` in `redstart-twig/android` builds a signed release APK for
+arm64. See **Redstart Twig Android** above for the toolchain and the signing
+key. A release builds it in the workflow's `android` job and attaches it as
+`Redstart-Twig-Android-<version>-arm64.apk`.

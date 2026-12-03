@@ -14,11 +14,37 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// The release signing key, from gen/android/keystore.properties (gitignored):
+//   storeFile=<absolute path to the .jks>   password=...   keyAlias=...
+// The release workflow writes it from the ANDROID_KEYSTORE_* secrets. Without
+// it a release build is left unsigned and cannot be installed. Every update
+// must be signed with the same key, or Android refuses it as a different app.
+val keystoreProperties = Properties().apply {
+    val propFile = rootProject.file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+
 android {
     compileSdk = 37
     namespace = "com.redstart.twig"
+    signingConfigs {
+        if (keystoreProperties.containsKey("storeFile")) {
+            create("release") {
+                storeFile = file(keystoreProperties["storeFile"] as String)
+                storePassword = keystoreProperties["password"] as String
+                keyAlias = keystoreProperties["keyAlias"] as String
+                keyPassword = keystoreProperties["password"] as String
+            }
+        }
+    }
     defaultConfig {
-        manifestPlaceholders["usesCleartextTraffic"] = "false"
+        // Cleartext is allowed in release too: a Nest with TLS off (or behind a
+        // router that blocks the https name's DNS) is plain http://<LAN IP>,
+        // the fallback discovery lands on, as desktop Twig and a browser allow.
+        // An IP range cannot be allowlisted in a network security config.
+        manifestPlaceholders["usesCleartextTraffic"] = "true"
         applicationId = "com.redstart.twig"
         minSdk = 24
         targetSdk = 37
@@ -39,6 +65,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             optimization {
                enable = true
             }
