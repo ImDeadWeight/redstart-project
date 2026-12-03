@@ -13,6 +13,12 @@
 //   updates      the APK updater, later (plan Phase 5)
 // `platform` says which Twig this is, beside desktop's `shell.platform`.
 //
+// `network` is desktop's discovery interface plus Android 17's local network
+// permission: `permission()` and `requestPermission()` resolve { state }
+// ("granted", "prompt", "prompt-with-rationale", "denied"); `openSettings()`
+// opens this app's page in Android Settings. Discovery rejects with an error
+// starting "local-network-denied" while the permission is not granted.
+//
 // Every call goes through the shell's `twig` command, which answers only the
 // methods on its allowlist (bridge.rs, PAGE_METHODS). A test there checks that
 // every method this file calls is on it, and that it calls every one.
@@ -28,6 +34,9 @@
     network: {
       getLocalNetworkInfo: () => call('network:get-info'),
       scanForServers: (options) => call('network:scan', options),
+      permission: () => call('network:permission'),
+      requestPermission: () => call('network:request-permission'),
+      openSettings: () => call('network:open-settings'),
     },
   })
 })()

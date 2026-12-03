@@ -12,6 +12,7 @@
 //! shipped desktop shell is never touched by Android work. protocol.rs,
 //! window.rs and log.rs are kept in step with desktop's by hand.
 
+mod android;
 mod bridge;
 mod log;
 mod network;
@@ -25,6 +26,7 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(android::init())
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let path = request.uri().path().to_string();

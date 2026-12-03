@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17 (API 37): nothing on the LAN answers without it, Nest's
+         https name included. Asked for at the first scan (LocalNetworkPlugin). -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <application
         android:icon="@mipmap/ic_launcher"
