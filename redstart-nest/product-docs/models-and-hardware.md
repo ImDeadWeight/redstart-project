@@ -1,0 +1,72 @@
+---
+title: Models and hardware
+summary: Choosing and downloading a model, GGUF files, how model size relates to GPU memory and RAM, vision models, and the models folder.
+audience: admin
+---
+
+# Models and hardware
+
+An administrator does this, in the admin panel under **Model**.
+
+## What a model is here
+
+Nest runs models in **GGUF** format, the file format llama.cpp uses. A model file's size is roughly
+the memory it needs to run, plus room for the conversation (the context). Files with names like
+`Q4_K_M` or `Q8_0` are the same model compressed by different amounts: smaller files use less
+memory and lose a little quality.
+
+## Your models
+
+**Model → Your models** lists the GGUF files in the models folder. **Use** picks one; **Change**
+moves the models folder; **Use a file from another folder…** picks a GGUF anywhere else. Other files
+in the folder (incomplete downloads, extra parts of a split model, vision projectors, speed-up
+helpers, and the search model used by document and tool search) are listed separately and are not
+models on their own.
+
+## Finding a model
+
+**Find models on Hugging Face** browses models from trusted publishers. For each size it shows the
+file beside this computer's GPU memory and RAM, checks that this Nest's llama.cpp supports the model,
+and shows Hugging Face's security scan. Nest contacts Hugging Face only when you open this.
+
+## Hardware
+
+The Model page shows "This computer": the GPU and its memory, total memory, and free space on the
+models drive. **Check hardware** (or **Check again**) scans it. The GPU figure comes from
+`llama-server --list-devices`, the same number llama-server sizes the model against. On a Mac with
+Apple Silicon, the GPU shares the computer's memory, so it shows "up to N GB of M GB unified memory".
+
+## Will it fit?
+
+The Model page shows sizes as facts, not a verdict. A rough guide:
+
+- **Fits in GPU memory** (file size plus a few GB for context): fast.
+- **Bigger than GPU memory but fits in RAM**: runs, with part of the model on the CPU; slower.
+  Mixture-of-experts (MoE) models handle this better than dense models.
+- **Bigger than GPU memory and RAM together**: will not load.
+
+When the model starts, llama-server decides how much goes on the GPU by itself (its `--fit`
+behaviour), unless GPU layers are set in Advanced settings.
+
+## How it runs
+
+Two settings sit up front on the Model page:
+
+- **Memory for each conversation** (context size): how much text the model holds at once, from
+  4K to 128K tokens. Longer lets it read bigger documents and use more tools, and uses more GPU
+  memory. Tools work better with 16K or more.
+- **Memory saving** (KV cache): Off, Light, Balanced (recommended) or Maximum. Saving memory lets a
+  longer conversation fit, with little or no loss in quality.
+
+Changes apply the next time the model starts. The rest is under **Advanced settings** (see
+"Launch profiles").
+
+## Vision models
+
+A model that can read images comes with a projector file (`mmproj-*.gguf`). A model downloaded from
+the Hugging Face browser brings its projector with it, and Nest pairs them.
+
+## Image models
+
+Making pictures uses a separate image model and engine, set up under **Images**. While a picture is
+made, Nest pauses the chat model and brings it back afterwards.
