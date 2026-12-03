@@ -97,6 +97,21 @@ await test('reads the general.* keys of a GGUF header', async () => {
     [3, 'qwen3', 'Qwen3-4B-Instruct-2507', 'Qwen3-4B-Instruct-2507', '4B'], 'fields')
 })
 
+await test('reads the trained context (<arch>.context_length), and only the architecture\'s own', async () => {
+  eq(parseGgufGeneral(QWEN3_4B).contextLength, 262144, 'u32')
+  eq(parseGgufGeneral(QWEN36_MOE).contextLength, null, 'absent')
+  // A u64 value, after other <arch>.* keys, is still read.
+  const u64kv = (key, n) => Buffer.concat([gstr(key), u32(10), u64(n)])
+  const head = (count) => Buffer.concat([Buffer.from('GGUF', 'ascii'), u32(3), u64(0), u64(count)])
+  const strkv = (key, v) => Buffer.concat([gstr(key), u32(8), gstr(v)])
+  const u32kv = (key, n) => Buffer.concat([gstr(key), u32(4), u32(n)])
+  eq(parseGgufGeneral(Buffer.concat([head(3), strkv('general.architecture', 'llama'), u32kv('llama.block_count', 32), u64kv('llama.context_length', 131072)])).contextLength, 131072, 'u64 after another arch key')
+  // Another architecture's key is not this model's context.
+  eq(parseGgufGeneral(Buffer.concat([head(2), strkv('general.architecture', 'llama'), u32kv('qwen3.context_length', 4096)])).contextLength, null, 'foreign arch key')
+  // Stops at the first key outside general.* and <arch>.*: a later context_length is not read.
+  eq(parseGgufGeneral(Buffer.concat([head(3), strkv('general.architecture', 'llama'), strkv('tokenizer.ggml.model', 'gpt2'), u32kv('llama.context_length', 4096)])).contextLength, null, 'after the tokenizer')
+})
+
 await test('skips non-string values and arrays that come before the architecture', async () => {
   const meta = parseGgufGeneral(gguf([
     ['general.file_type', 'u32', 15],

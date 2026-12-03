@@ -1,12 +1,18 @@
 'use strict'
 
 // =============================================================================
-// Redstart Nest — MCP Provider: redstart_info (redstart-info plan, piece 1)
+// Redstart Nest — MCP Provider: redstart_info (redstart-info plan, pieces 1-2)
 // =============================================================================
 // The model's "environment information" tool: how Redstart works, from
-// Redstart's own pages. "How do I connect my phone", "what does Memory saving
-// do", "why can't Twig find the server" are questions a local model otherwise
-// answers from whatever it half-remembers about other products.
+// Redstart's own pages, and what this installation has, read live. "How do I
+// connect my phone", "what does Memory saving do", "why is it slow", "which
+// models do I have" are questions a local model otherwise answers from
+// whatever it half-remembers about other products.
+//
+// THIS INSTALLATION (piece 2) comes first in every result: a short summary
+// always, the full sections the question's words ask for, profiles and the
+// network for administrators only. installation-state.mjs owns all of it,
+// including what is never said.
 //
 // ALWAYS OFFERED (plan D1). It belongs to no capability, so tool deferral
 // never moves it to the catalog (tool-deferral.mjs defers by capability) and
@@ -41,6 +47,8 @@ import { embedTexts, embedServerStatus } from './embed-server.mjs'
 import { configDir } from './platform-paths.mjs'
 import { appVersion } from './build-info.mjs'
 import { logEvent } from './logger.mjs'
+import { hasAdminAccess } from './auth.mjs'
+import { gatherState, formatInstallation, sectionsFor } from './installation-state.mjs'
 
 export const TOOL_NAME = 'redstart_info'
 export const PRODUCT_SCOPE = '_product'
@@ -178,19 +186,24 @@ export function selectPassages(ranked, limit) {
  * Word the passages for the model. Pure; exported for the suite.
  *
  * @param {{ chunk: { path: string, text: string, grantId: string | null } }[]} hits
- * @param {{ query: string, header: string, titles: Map<string, string> }} opts
+ * @param {{ query: string, header: string, titles: Map<string, string>, installation?: string }} opts
+ *   installation: the "This installation" block; '' or absent when there is no live state
  */
-export function formatResult(hits, { query, header, titles }) {
+export function formatResult(hits, { query, header, titles, installation = '' }) {
   const lines = [header]
+  if (installation) lines.push(installation)
   if (!hits.length) {
-    lines.push(`Redstart's documentation has nothing that matches "${query}". Say that you could not find it in Redstart's documentation; do not describe a feature or a setting it does not mention. Searching again with other words may help.`)
+    lines.push(`Redstart's documentation has nothing that matches "${query}". ` +
+      (installation ? 'If "This installation" above answers the question, answer from it. Otherwise say' : 'Say') +
+      ' that you could not find it in Redstart\'s documentation; do not describe a feature or a setting it does not mention. Searching again with other words may help.')
     return lines.join('\n\n')
   }
   hits.forEach((h, i) => {
     const title = titles.get(`${h.chunk.grantId}:${h.chunk.path}`) ?? h.chunk.path
     lines.push(`[${i + 1}] ${title}\n${h.chunk.text}`)
   })
-  lines.push('These passages are from Redstart\'s own documentation. Answer from them, and name the page you used. Where they say "an administrator does this", say so: the person asking may not be one.')
+  lines.push((installation ? '"This installation" was read from this server just now; the numbered passages are from Redstart\'s own documentation. ' : 'These passages are from Redstart\'s own documentation. ') +
+    'Answer from them, and name the page you used. Where they say "an administrator does this", say so: the person asking may not be one.')
   return lines.join('\n\n')
 }
 
@@ -202,8 +215,8 @@ export function toolDefs(_cfg) {
   return [{
     name: TOOL_NAME,
     description:
-      'Look up how Redstart itself works: Nest, Twig, connecting devices, HTTPS, models and hardware, launch profiles, tools and MCP servers, where data is kept, troubleshooting. ' +
-      'Returns numbered passages from Redstart\'s documentation. Use it for any question about Redstart or this server instead of answering from memory. ' +
+      'Look up how Redstart itself works and what this server has: Nest, Twig, connecting devices, HTTPS, models and hardware, launch profiles, tools and MCP servers, where data is kept, troubleshooting. ' +
+      'Returns this server\'s live state (hardware, models, what is running) and numbered passages from Redstart\'s documentation. Use it for any question about Redstart or this server instead of answering from memory. ' +
       'Example: {"query": "connect my phone"}',
     inputSchema: {
       type: 'object',
@@ -216,7 +229,7 @@ export function toolDefs(_cfg) {
   }]
 }
 
-export async function callTool(name, args, _cfg, _ctx) {
+export async function callTool(name, args, _cfg, ctx) {
   if (name !== TOOL_NAME) return null
   const fail = (text) => ({ isError: true, content: [{ type: 'text', text }] })
   const query = typeof args?.query === 'string' ? args.query.trim() : ''
@@ -231,6 +244,13 @@ export async function callTool(name, args, _cfg, _ctx) {
   }
 
   const started = Date.now()
+  // Live state, read beside the search rather than after it: the hardware
+  // wait and the server's health probe overlap the index sync.
+  const sections = sectionsFor(query)
+  // Auth off is not an administrator: the data plane is then open to anyone
+  // who can reach it (workflow-routes.mjs makes the same call).
+  const admin = hasAdminAccess(ctx?.account ?? null)
+  const live = gatherState({ sections, admin }).catch(() => null)
   const embed = embedder()
   let pending = 0
   for (const s of present) {
@@ -250,6 +270,7 @@ export async function callTool(name, args, _cfg, _ctx) {
     query, queryVector, limit: limit * 3,
   })
   const hits = selectPassages(ranked, limit)
-  logEvent('redstart_info', 'searched', { durationMs: Date.now() - started, hits: hits.length, dropped: ranked.length - hits.length, pending, semantic: !!queryVector })
-  return { content: [{ type: 'text', text: formatResult(hits, { query, header: headerLine(), titles: titlesFor(present) }) }] }
+  const installation = formatInstallation(await live, { sections, admin })
+  logEvent('redstart_info', 'searched', { durationMs: Date.now() - started, hits: hits.length, dropped: ranked.length - hits.length, pending, semantic: !!queryVector, sections: [...sections].join(',') || undefined, admin })
+  return { content: [{ type: 'text', text: formatResult(hits, { query, header: headerLine(), titles: titlesFor(present), installation }) }] }
 }

@@ -680,7 +680,7 @@
     },
     {
       "name": "redstart_info",
-      "description": "Look up how Redstart itself works: Nest, Twig, connecting devices, HTTPS, models and hardware, launch profiles, tools and MCP servers, where data is kept, troubleshooting. Returns numbered passages from Redstart's documentation. Use it for any question about Redstart or this server instead of answering from memory. Example: {\"query\": \"connect my phone\"}",
+      "description": "Look up how Redstart itself works and what this server has: Nest, Twig, connecting devices, HTTPS, models and hardware, launch profiles, tools and MCP servers, where data is kept, troubleshooting. Returns this server's live state (hardware, models, what is running) and numbered passages from Redstart's documentation. Use it for any question about Redstart or this server instead of answering from memory. Example: {\"query\": \"connect my phone\"}",
       "inputSchema": {
         "type": "object",
         "properties": {
