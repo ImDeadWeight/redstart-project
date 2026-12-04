@@ -531,6 +531,32 @@ function inConversationWorkspace(docCfg, docPath, conversationId) {
   }
 }
 
+/**
+ * The "not found" result for read_document and view_image.
+ *
+ * A bare name in a conversation is most often a file the user attached. When
+ * that file is not on disk (chat-ui saved it nowhere, or the upload failed),
+ * its text or picture still went into the user's message. In the bench chat
+ * of 2026-12-03 the model had the PDF's text in front of it and still called
+ * read_document five times, because "Use list_documents" was the only way
+ * forward it was given. So for a bare name the error says where it looked and
+ * where the contents already are (unified-files plan, Phase 0).
+ */
+function notFound(docPath, conversationId) {
+  const bareName = !/[\\/]/.test(docPath)
+  const lines = [`File not found: ${docPath}.`]
+  if (bareName && conversationId && isWellFormedConversationId(conversationId)) {
+    lines.push(
+      `It is not in your documents folder or in this chat's files. If the user attached it to their message, ` +
+      `its contents were given to you in that message: answer from there, and do not try to open it again. ` +
+      'Otherwise use list_documents to see the files that exist.',
+    )
+  } else {
+    lines.push('Use list_documents to see available files.')
+  }
+  return { isError: true, content: [{ type: 'text', text: lines.join(' ') }] }
+}
+
 async function readDocument(docCfg, args, conversationId) {
   const { path: docPath, offset } = args || {}
   if (!docPath || typeof docPath !== 'string') {
@@ -546,9 +572,7 @@ async function readDocument(docCfg, args, conversationId) {
   // The documents folder wins: a path that exists there means what it always
   // meant.
   if (!isFile(filePath)) filePath = inConversationWorkspace(docCfg, docPath, conversationId)
-  if (!filePath) {
-    return { isError: true, content: [{ type: 'text', text: `File not found: ${docPath}. Use list_documents to see available files.` }] }
-  }
+  if (!filePath) return notFound(docPath, conversationId)
   if (fs.statSync(filePath).size > MAX_READ_FILE_BYTES) {
     return { isError: true, content: [{ type: 'text', text: `File is larger than the ${(MAX_READ_FILE_BYTES / 1048576).toFixed(0)} MB read limit` }] }
   }
@@ -593,9 +617,7 @@ async function viewImage(docCfg, args, conversationId) {
     return { isError: true, content: [{ type: 'text', text: 'Path is outside the configured documents folder' }] }
   }
   if (!isFile(filePath)) filePath = inConversationWorkspace(docCfg, imgPath, conversationId)
-  if (!filePath) {
-    return { isError: true, content: [{ type: 'text', text: `File not found: ${imgPath}. Use list_documents to see available files.` }] }
-  }
+  if (!filePath) return notFound(imgPath, conversationId)
   const info = inspectImageFile(filePath)
   if (!info.ok) return { isError: true, content: [{ type: 'text', text: `${imgPath}: ${info.reason}` }] }
 

@@ -224,6 +224,25 @@ await test('read_document opens a file attached to the caller\'s conversation by
   }
 })
 
+await test('a bare name missing in a conversation says its contents are already in the message (2026-12-03)', async () => {
+  // Bench chat 2026-12-03: an attached PDF never reached the disk, and the
+  // model called read_document on it five times with the text in front of it.
+  const inConv = { account: ALICE, conversationId: 'conv-alice-1' }
+  for (const tool of ['read_document', 'view_image']) {
+    const name = tool === 'view_image' ? 'phone-photo.png' : 'phone-attach-test.pdf'
+    const text = textOf(await documentsTool.callTool(tool, { path: name }, docsCfg, inConv))
+    assert(text.includes(`File not found: ${name}.`), `${tool}: ${text}`)
+    assert(/attached it to their message, its contents were given to you in that message/.test(text), `${tool} gave no attachment hint: ${text}`)
+    assert(/do not try to open it again/.test(text), `${tool}: ${text}`)
+  }
+  // A path with a folder, or no conversation: the plain message, no claim
+  // about attachments.
+  for (const [p, c] of [['reports/q3.pdf', inConv], ['phone-attach-test.pdf', ctx(ALICE)]]) {
+    const text = textOf(await documentsTool.callTool('read_document', { path: p }, docsCfg, c))
+    assert(text === `File not found: ${p}. Use list_documents to see available files.`, `"${p}": ${text}`)
+  }
+})
+
 await test('read_document reads code and unlisted text; never a key file or a binary (2026-11-18)', async () => {
   // Ornith: 103 "Unsupported file type .mjs" errors on a small Node project.
   const ws = path.join(resolveUserRoot(dirs.docs, ALICE, { create: true }), 'chats', 'conv-alice-3')

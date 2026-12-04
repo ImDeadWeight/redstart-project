@@ -38,7 +38,11 @@
 	import { modelsStore, modelOptions, selectedModelId } from '$lib/stores/models.svelte';
 	import { isFileTypeSupported, filterFilesByModalities, visionUnavailableText } from '$lib/utils';
 	import { parseFilesToMessageExtras, processFilesToChatUploaded } from '$lib/utils/browser-only';
-	import { workspaceAvailable, isWorkspaceOnlyFile } from '$lib/utils/workspace-upload';
+	import {
+		workspaceAvailable,
+		codeWorkspaceAvailable,
+		isWorkspaceOnlyFile
+	} from '$lib/utils/workspace-upload';
 	import { onMount } from 'svelte';
 	import ChatScreenGreeting from './ChatScreenGreeting.svelte';
 	import ChatScreenTaskBar from './ChatScreenTaskBar.svelte';
@@ -280,7 +284,8 @@
 	}
 
 	async function handleSendMessage(message: string, files?: ChatUploadedFile[]): Promise<boolean> {
-		// With run_python served, every attachment also goes to the
+		// With a tool that opens a chat's files served (run_python,
+		// read_document, view_image), every attachment also goes to the
 		// conversation's workspace (utils/workspace-upload.ts). Files only code
 		// can read (xlsx, parquet) go ONLY there: there is no text to extract.
 		const toWorkspace = workspaceAvailable()
@@ -320,7 +325,7 @@
 		for (const file of files) {
 			if (
 				isFileTypeSupported(file.name, file.type) ||
-				(workspaceAvailable() && isWorkspaceOnlyFile(file.name))
+				(codeWorkspaceAvailable() && isWorkspaceOnlyFile(file.name))
 			) {
 				generallySupported.push(file);
 			} else {
