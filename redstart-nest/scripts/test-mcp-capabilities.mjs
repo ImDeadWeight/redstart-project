@@ -1090,6 +1090,9 @@ async function main() {
       // Documents holds Models, Databases, Notes and Repos by default: the
       // second (upstream) gate must not widen to them.
       assert(fsProvider.childRootFor(tmpFsDir) === path.join(path.resolve(tmpFsDir), 'user_files'), 'child root is not <root>/user_files')
+      // Plus project_files/ since unified-files Phase 3, and nothing else.
+      const roots = fsProvider.childRootsFor(tmpFsDir)
+      assert(JSON.stringify(roots) === JSON.stringify([path.join(path.resolve(tmpFsDir), 'user_files'), path.join(path.resolve(tmpFsDir), 'project_files')]), `child roots: ${roots}`)
     })
 
     // A profile saved before webAccessEnabled existed has no such key, and must
@@ -1206,6 +1209,36 @@ async function main() {
       assert(marker, `no [FILE:] marker in result: ${text}`)
       assert(marker[1] === 'scripts/tidy.py', `expected a forward-slash path relative to the root, got ${marker[1]}`)
       assert(fs.existsSync(path.join(scopedFsDir, 'scripts', 'tidy.py')), 'script was not written')
+    })
+
+    // --- A project's files, through the real child (unified-files Phase 3).
+    // The child is started on project_files/ as well as user_files/, so a
+    // write the access check allowed reaches the project's folder, and its
+    // results speak in project/<name>/ paths, never absolute ones. ---
+
+    await test('🔍 write_file, create_directory and search_files work in project/<name>/, in the project\'s own folder', async () => {
+      const projects = await import('../daemon/projects-storage.mjs')
+      const made = projects.createProject(null, { name: 'Field Notes' })
+      assert(made.ok, `could not make a project: ${made.error}`)
+      const projDir = projects.projectFilesDir(tmpFsDir, made.project)
+      const mk = await client.call('tools/call', { name: 'create_directory', arguments: { path: 'project/field-notes/drafts' } })
+      assert(!mk.result?.isError, `create_directory: ${JSON.stringify(mk.result)}`)
+      const res = await client.call('tools/call', { name: 'write_file', arguments: { path: 'project/field-notes/drafts/day1.md', content: 'saw a heron' } })
+      const text = res.result?.content?.[0]?.text ?? ''
+      assert(!res.result?.isError, `write_file: ${text}`)
+      assert(/^\[FILE: project\/field-notes\/drafts\/day1\.md\]$/m.test(text), `marker: ${text}`)
+      assert(fs.readFileSync(path.join(projDir, 'drafts', 'day1.md'), 'utf8') === 'saw a heron', 'not in the project\'s folder')
+      assert(!fs.existsSync(path.join(scopedFsDir, 'project')), 'written into the account\'s own folder')
+      const found = await client.call('tools/call', { name: 'search_files', arguments: { path: 'project/field-notes', pattern: '**/day1*' } })
+      const hits = found.result?.content?.[0]?.text ?? ''
+      // Upstream joins the part below the root with the OS separator, here as
+      // for the account's own files; every tool takes either.
+      assert(hits.replace(/\\/g, '/').includes('project/field-notes/drafts/day1.md'), `search: ${hits}`)
+      for (const t of [text, hits]) assert(!t.includes(tmpFsDir) && !t.includes('project_files'), `leaked the layout: ${t}`)
+      const read = await client.call('tools/call', { name: 'read_file', arguments: { path: 'project/field-notes/drafts/day1.md' } })
+      assert(read.result?.content?.[0]?.text?.includes('saw a heron'), `read_file: ${JSON.stringify(read.result)}`)
+      const out = await client.call('tools/call', { name: 'write_file', arguments: { path: 'project/field-notes/../../user_files/_local/x.md', content: 'x' } })
+      assert(out.result?.isError === true && !fs.existsSync(path.join(scopedFsDir, 'x.md')), `escape: ${JSON.stringify(out.result)}`)
     })
 
     // --- Per-account scoping: the model addresses its own folder and is never

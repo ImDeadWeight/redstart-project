@@ -828,6 +828,128 @@ await test('a role granted none of it, or no shared folder at all, gets no share
   fs.rmSync(sharedRoot, { recursive: true, force: true })
 })
 
+// ---------------------------------------------------------------------------
+// Surface 5 — project files through the model's tools (unified-files Phase 3)
+// ---------------------------------------------------------------------------
+// A project's files sit outside every account's folder (project_files/<id>/),
+// and the model reaches them as project/<name>/ in read_file, list_files,
+// the File System writes, delete_file and /files/download. Who reaches which
+// is decided in one place (project-paths.mjs); pinned here per surface.
+
+console.log('\n-- surface 5: project/<name>/ in the model\'s file tools --')
+
+{
+  const projects = await import('../daemon/projects-storage.mjs')
+  const fsDelete = await import('../daemon/fs-delete-tool.mjs')
+  const fsProvider = await import('../daemon/filesystem-mcp-provider.mjs')
+  const { findById } = await import('../daemon/accounts-storage.mjs')
+
+  const carolMade = createAccount(owner.account, { username: 'carol', password: 'carol-password-1', role: 'user' })
+  assert(carolMade.ok, `could not create carol: ${carolMade.error}`)
+  const carolToken = login('carol', 'carol-password-1').token
+  const A = findById(owner.account.id)
+  const B = findById(created.account.id)
+  const C = findById(carolMade.account.id)
+
+  // Alice owns "Billing"; bob edits it, carol views it. Bob owns a second
+  // "Billing" that alice is not in, and shares it with carol: same slug.
+  const billing = projects.createProject(A, { name: 'Billing' }).project
+  projects.setMembers(A, billing.id, [
+    { type: 'account', id: B.id, role: 'editor' },
+    { type: 'account', id: C.id, role: 'viewer' },
+  ])
+  const bobsBilling = projects.createProject(B, { name: 'Billing' }, { now: Date.now() + 1000 }).project
+  projects.setMembers(B, bobsBilling.id, [{ type: 'account', id: C.id, role: 'viewer' }])
+  const dir = projects.ensureProjectFiles(dirs.docs, billing)
+  fs.mkdirSync(path.join(dir, 'specs'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'specs', 'plan.md'), 'project-plan-text')
+  fs.writeFileSync(path.join(projects.ensureProjectFiles(dirs.docs, bobsBilling), 'own.md'), 'bobs-billing-text')
+
+  const fsCfg = { fileSystem: { enabled: true, rootDir: dirs.docs } }
+  const call = (name, args, account) => documentsTool.callTool(name, args, docsCfg, ctx(account))
+
+  await test('members see their projects at the top of list_files, and read a project file by its project/ path', async () => {
+    const top = textOf(await call('list_files', {}, A))
+    assert(/project\/billing\/\s+\("Billing"\)/.test(top), `alice's top: ${top}`)
+    const carolTop = textOf(await call('list_files', {}, C))
+    assert(/project\/billing\/\s+\("Billing", view only\)/.test(carolTop), `carol's top: ${carolTop}`)
+    const listed = textOf(await call('list_files', { path: 'project/billing/specs' }, C))
+    assert(listed.includes('project/billing/specs/plan.md'), `listing: ${listed}`)
+    for (const who of [A, B, C]) {
+      const read = await call('read_file', { path: 'project/billing/specs/plan.md' }, who)
+      assert(!read.isError && textOf(read).includes('project-plan-text'), `${who.username}: ${textOf(read)}`)
+    }
+  })
+
+  await test('🔒 a project the caller is not in is not there: not listed, not read, not downloaded', async () => {
+    const aliceTop = textOf(await call('list_files', { path: 'project' }, A))
+    assert(!aliceTop.includes(bobsBilling.id.slice(0, 8)), `alice sees bob's project: ${aliceTop}`)
+    // Carol is in both; bob's is the newer, so it carries the id suffix.
+    const carolProjects = textOf(await call('list_files', { path: 'project' }, C))
+    const suffixed = `project/billing-${bobsBilling.id.slice(0, 8)}/`
+    assert(carolProjects.includes('project/billing/') && carolProjects.includes(suffixed), `carol's projects: ${carolProjects}`)
+    const r = await call('read_file', { path: `${suffixed}own.md` }, A)
+    assert(r.isError && /no project folder/.test(textOf(r)) && !textOf(r).includes('bobs-billing-text'), `alice read bob's project: ${textOf(r)}`)
+    assert(textOf(await call('read_file', { path: `${suffixed}own.md` }, C)).includes('bobs-billing-text'), 'carol cannot read the second project')
+    const dl = await download(aliceToken, `${suffixed}own.md`)
+    assert(dl.status === 404, `alice downloaded from bob's project: ${dl.status}`)
+    const ok = await download(carolToken, 'project/billing/specs/plan.md')
+    assert(ok.status === 200 && (await ok.text()) === 'project-plan-text', `carol's download: ${ok.status}`)
+  })
+
+  await test('🔒 a project/ path cannot leave the project\'s folder, in any tool or the download route', async () => {
+    const aliceRoot = path.relative(dirs.docs, aliceDownloadRoot).split(path.sep).join('/')
+    for (const p of ['project/billing/../../user_files', 'project/billing/../other', `project/billing/../../${aliceRoot}/private.md`]) {
+      const read = await call('read_file', { path: p }, B)
+      assert(read.isError && !textOf(read).includes('alice-download-secret'), `read_file ${p}: ${textOf(read)}`)
+      const list = await call('list_files', { path: p }, B)
+      assert(list.isError, `list_files ${p}: ${textOf(list)}`)
+      const del = await fsDelete.callTool('delete_file', { path: p }, fsCfg, ctx(B))
+      assert(del.isError, `delete_file ${p}: ${textOf(del)}`)
+    }
+    const dl = await download(bobToken, `project/billing/../../${aliceRoot}/private.md`)
+    assert(dl.status === 403 && !(await dl.text()).includes('alice-download-secret'), `download escape: ${dl.status}`)
+    assert(fs.existsSync(path.join(aliceDownloadRoot, 'private.md')), 'a delete escaped')
+  })
+
+  await test('🔒 a viewer changes nothing in a project: no write, edit, folder or delete reaches the disk', async () => {
+    for (const [name, args] of [
+      ['write_file', { path: 'project/billing/x.md', content: 'x' }],
+      ['edit_file', { path: 'project/billing/specs/plan.md', edits: [{ oldText: 'project', newText: 'p' }] }],
+      ['create_directory', { path: 'project/billing/new' }],
+    ]) {
+      // Refused before the upstream child is asked, so no child runs here.
+      const r = await fsProvider.callTool(name, args, fsCfg, ctx(C))
+      assert(r.isError && /view the files of the project "Billing" but not change them/.test(textOf(r)), `${name}: ${textOf(r)}`)
+    }
+    const del = await fsDelete.callTool('delete_file', { path: 'project/billing/specs/plan.md' }, fsCfg, ctx(C))
+    assert(del.isError && /not change them/.test(textOf(del)), `delete: ${textOf(del)}`)
+    assert(fs.readFileSync(path.join(dir, 'specs', 'plan.md'), 'utf8') === 'project-plan-text', 'the file changed')
+    assert(!fs.existsSync(path.join(dir, 'x.md')) && !fs.existsSync(path.join(dir, 'new')), 'a viewer wrote')
+  })
+
+  await test('an editor deletes in a project, recoverably, and never the project\'s folder itself', async () => {
+    for (const p of ['project/billing', 'project/billing/', 'project/billing/.', 'project']) {
+      const r = await fsDelete.callTool('delete_file', { path: p }, fsCfg, ctx(B))
+      assert(r.isError && fs.existsSync(dir), `deleting ${p}: ${textOf(r)}`)
+    }
+    fs.writeFileSync(path.join(dir, 'old.md'), 'old')
+    const r = await fsDelete.callTool('delete_file', { path: 'project/billing/old.md' }, fsCfg, ctx(B))
+    assert(!r.isError && textOf(r).includes('project/billing/old.md'), `delete: ${textOf(r)}`)
+    assert(!fs.existsSync(path.join(dir, 'old.md')), 'the file is still there')
+    assert(!fs.existsSync(path.join(resolveUserRoot(dirs.docs, B), 'old.md')), 'deleted in bob\'s own folder instead')
+  })
+
+  await test('a search in a project is a read: a viewer may, and a search of "project" itself is refused with the way in', async () => {
+    const r = await fsProvider.callTool('search_files', { path: 'project', pattern: 'x' }, fsCfg, ctx(C))
+    assert(r.isError && /Search inside one project/.test(textOf(r)), textOf(r))
+    // The viewer's search passes the access check and reaches the child,
+    // which is not running in this suite: the error is the child's, not ours.
+    const v = await fsProvider.callTool('search_files', { path: 'project/billing', pattern: 'plan' }, fsCfg, ctx(C))
+    assert(!/not change them|no project folder/.test(textOf(v)), `a viewer's search was refused: ${textOf(v)}`)
+  })
+}
+
 stopGateway()
 // Let the closed sockets finish unwinding before the process tears down. Node's
 // fetch keeps connections alive, and exiting mid-close aborts the process with a

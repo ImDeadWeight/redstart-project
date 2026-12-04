@@ -29,6 +29,8 @@ import { createStdioProcessManager } from '../../shared/mcp-stdio-process.mjs'
 import { resolveWithinRoot } from './path-scope.mjs'
 import { resolveUserRoot, USER_FILES_DIR } from './user-scope.mjs'
 import { isWellFormedConversationId, workspaceRelative } from './conversation-workspace.mjs'
+import { resolveProjectPath } from './project-paths.mjs'
+import { PROJECT_FILES_DIR } from './projects-storage.mjs'
 
 const SERVER_ID = 'filesystem'
 
@@ -209,6 +211,19 @@ export function childRootFor(rootDir) {
   return dir
 }
 
+/**
+ * Every folder the child may touch: every account's folder (childRootFor)
+ * and every project's (<root>/project_files, unified-files plan Phase 3), so
+ * an editor can write in project/<name>/. Still not Models, Databases, Notes
+ * or Repos. Which project a call reaches is decided before the child sees it
+ * (project-paths.mjs); this is only the second, upstream gate.
+ */
+export function childRootsFor(rootDir) {
+  const projects = path.join(path.resolve(rootDir), PROJECT_FILES_DIR)
+  fs.mkdirSync(projects, { recursive: true })
+  return [childRootFor(rootDir), projects]
+}
+
 async function spawnAndHandshake(rootDir) {
   if (starting) return
   starting = true
@@ -216,7 +231,7 @@ async function spawnAndHandshake(rootDir) {
     manager.stop(SERVER_ID)
     const res = manager.start(SERVER_ID, {
       command: process.execPath,
-      args: [FILESYSTEM_SERVER_ENTRY, childRootFor(rootDir)],
+      args: [FILESYSTEM_SERVER_ENTRY, ...childRootsFor(rootDir)],
       env: { ELECTRON_RUN_AS_NODE: '1' },
       shell: false, // real executable — no cmd.exe layer needed on win32
     })
@@ -355,7 +370,11 @@ export function toAbsolutePathArgs(userRoot, args) {
 // scheme, and by extension that other accounts' folders sit alongside — an
 // invitation to go looking. Replaced with paths relative to the caller's own
 // root, which is the only frame the model has any business reasoning in.
-export function pathsToRelative(result, userRoot) {
+//
+// `prefix` is what the root is replaced with: '' for the caller's own folder,
+// "project/<name>" for a project's (unified-files Phase 3), so a search in a
+// project answers in paths the model can pass straight back.
+export function pathsToRelative(result, userRoot, prefix = '') {
   if (!result || !Array.isArray(result.content)) return result
   // Match both separator conventions: the child reports native win32 paths,
   // while some fields come back POSIX-normalised.
@@ -363,7 +382,7 @@ export function pathsToRelative(result, userRoot) {
   const escaped = variants.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   const pattern = new RegExp(`(${escaped.join('|')})[\\\\/]?`, 'gi')
   const clean = (text) => {
-    const relative = text.replace(pattern, '') || '.'
+    const relative = text.replace(pattern, prefix ? `${prefix}/` : '') || '.'
     return result.isError ? relative.replace(OTHER_ABSOLUTE_PATH_RE, "'<a folder on the server>'") : relative
   }
   return {
@@ -390,12 +409,12 @@ const OTHER_ABSOLUTE_PATH_RE = /'(?:[A-Za-z]:[\\/]|\\\\|\/)[^'\n]*'/g
  *   child's root (every account's folder), which is what the boundary suites
  *   drive directly.
  */
-export async function callFilesystemTool(name, args, userRoot = currentRootDir && childRootFor(currentRootDir)) {
+export async function callFilesystemTool(name, args, userRoot = currentRootDir && childRootFor(currentRootDir), prefix = '') {
   if (!ready) throw new Error('filesystem MCP server is not ready')
   const blocked = containmentError(userRoot, args)
   if (blocked) return blocked
   const result = await request('tools/call', { name, arguments: toAbsolutePathArgs(userRoot, args) })
-  return pathsToRelative(result, userRoot)
+  return pathsToRelative(result, userRoot, prefix)
 }
 
 // ---------------------------------------------------------------------------
@@ -439,7 +458,7 @@ const FILE_PRODUCING_TOOLS = new Set(['write_file', 'edit_file'])
 
 // The marker must start its own line and carry the path RELATIVE to the served
 // root — see documents-tool.mjs for the other end of the same contract.
-function withDownloadMarker(result, rootDir, requestedPath) {
+function withDownloadMarker(result, rootDir, requestedPath, prefix = '') {
   if (result?.isError || typeof requestedPath !== 'string' || !Array.isArray(result?.content)) return result
   let relativePath
   try {
@@ -454,7 +473,7 @@ function withDownloadMarker(result, rootDir, requestedPath) {
   if (first?.type !== 'text') return result
   return {
     ...result,
-    content: [{ ...first, text: `[FILE: ${relativePath}]\n${first.text}` }, ...result.content.slice(1)],
+    content: [{ ...first, text: `[FILE: ${prefix ? `${prefix}/` : ''}${relativePath}]\n${first.text}` }, ...result.content.slice(1)],
   }
 }
 
@@ -563,6 +582,22 @@ export function withEmptyLookHint(name, result, cfg, ctx) {
   return { ...result, content: result.content.map((p) => (p === first ? { ...p, text: [p.text, hint].join('\n') } : p)) }
 }
 
+// The tools here that only read; the rest change files, so need an editor.
+const READ_ONLY_TOOLS = new Set(['search_files'])
+
+/**
+ * For a call whose `path` is under project/: `{ root, args, prefix }`, the
+ * project's folder and the call's arguments relative to it, or `{ error }`.
+ * null when the path is the caller's own.
+ */
+function projectFrame(name, args, rootDir, ctx) {
+  const proj = resolveProjectPath(rootDir, ctx?.account ?? null, args?.path, { write: !READ_ONLY_TOOLS.has(name), ctx: ctx ?? null })
+  if (!proj) return null
+  if (!proj.ok) return { error: proj.error }
+  if (proj.listing) return { error: 'Search inside one project: give a path such as "project/<name>". list_files {"path": "project"} shows them.' }
+  return { root: proj.root, args: { ...args, path: proj.rest || '.' }, prefix: proj.prefix }
+}
+
 // Provider interface: callTool(name, args, cfg, ctx). `ctx.account` is the
 // authenticated caller (null when auth is off).
 //
@@ -578,16 +613,27 @@ export async function callTool(name, args, cfg, ctx) {
   if (!fsCfg?.enabled || !fsCfg?.rootDir) {
     return { isError: true, content: [{ type: 'text', text: 'File system is not configured or enabled.' }] }
   }
-  let userRoot
-  try {
-    userRoot = resolveUserRoot(fsCfg.rootDir, ctx?.account, { create: true })
-  } catch (err) {
-    return { isError: true, content: [{ type: 'text', text: `Could not open your file storage: ${err.message}` }] }
+  // project/<name>/… is a project's folder (unified-files plan Phase 3).
+  // Every tool here takes one `path`; search_files only reads, the rest need
+  // an editor. The project's folder then stands in for the caller's own, so
+  // the same containment gate, path rewrite and marker apply to it.
+  const frame = projectFrame(name, args, fsCfg.rootDir, ctx)
+  if (frame?.error) return { isError: true, content: [{ type: 'text', text: frame.error }] }
+
+  let userRoot = frame?.root
+  if (!userRoot) {
+    try {
+      userRoot = resolveUserRoot(fsCfg.rootDir, ctx?.account, { create: true })
+    } catch (err) {
+      return { isError: true, content: [{ type: 'text', text: `Could not open your file storage: ${err.message}` }] }
+    }
   }
+  const callArgs = frame ? frame.args : (args ?? {})
+  const prefix = frame?.prefix ?? ''
 
   try {
-    const result = await callFilesystemTool(name, args ?? {}, userRoot)
-    if (FILE_PRODUCING_TOOLS.has(name)) return withAttachmentHint(withDownloadMarker(result, userRoot, args?.path), args, cfg, ctx)
+    const result = await callFilesystemTool(name, callArgs, userRoot, prefix)
+    if (FILE_PRODUCING_TOOLS.has(name)) return withAttachmentHint(withDownloadMarker(result, userRoot, callArgs?.path, prefix), args, cfg, ctx)
     return withEmptyLookHint(name, withAttachmentHint(result, args, cfg, ctx), cfg, ctx)
   } catch (err) {
     return withAttachmentHint({ isError: true, content: [{ type: 'text', text: `File system error: ${err.message}` }] }, args, cfg, ctx)

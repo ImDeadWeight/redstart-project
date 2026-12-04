@@ -37,6 +37,7 @@ import { inspectImageFile, IMAGE_EXTENSIONS } from './image-info.mjs'
 import { isWellFormedConversationId, workspaceRelative } from './conversation-workspace.mjs'
 import { TRASH_DIR_NAME } from './trash.mjs'
 import { modelHasVision } from './linked-images.mjs'
+import { resolveProjectPath, projectFolders, PROJECT_PATH_PREFIX } from './project-paths.mjs'
 import { getUpstreamPort } from './completion-activity.mjs'
 
 // Whether the model loaded on this server reads images. A seam so the suite
@@ -589,20 +590,44 @@ function notFound(docPath, conversationId) {
   return errorResult(lines.join(' '))
 }
 
-async function readFile(docCfg, args, conversationId) {
-  const { path: docPath, offset } = args || {}
-  if (!docPath || typeof docPath !== 'string') return errorResult('Missing required argument: path')
+const isDir = (p) => fs.existsSync(p) && fs.statSync(p).isDirectory()
+const folderResult = (p) => errorResult(`${p} is a folder. See what is in it with list_files {"path": ${JSON.stringify(p)}}.`)
 
+/**
+ * The file a read (read_file, view_image) opens: `{ filePath, relativePath }`
+ * with relativePath as the model and /files/download name it, or
+ * `{ error }`, a result to send back as it is.
+ *
+ * A path under project/ is a project's file (unified-files plan Phase 3),
+ * resolved through project-paths.mjs: only a project this caller reaches,
+ * never a bare-name fallback. Anything else is the caller's own files, with
+ * this chat's folder first for a bare name (resolveForRead).
+ */
+function locateForRead(docCfg, docPath, conversationId) {
+  const proj = resolveProjectPath(docCfg.documentsRoot, docCfg.account, docPath, { ctx: docCfg.ctx })
+  if (proj) {
+    if (!proj.ok) return { error: errorResult(proj.error) }
+    if (proj.listing || isDir(proj.abs)) return { error: folderResult(proj.listing ? PROJECT_PATH_PREFIX : docPath) }
+    if (!isFile(proj.abs)) return { error: errorResult(`File not found: ${docPath}. Use list_files {"path": ${JSON.stringify(proj.prefix)}} to see the project's files.`) }
+    return { filePath: proj.abs, relativePath: `${proj.prefix}/${path.relative(proj.root, proj.abs).split(path.sep).join('/')}` }
+  }
   let filePath
   try {
     filePath = resolveForRead(docCfg, docPath, conversationId)
   } catch {
-    return errorResult(OUTSIDE)
+    return { error: errorResult(OUTSIDE) }
   }
-  if (!filePath) {
-    if (isFolder(docCfg, docPath)) return errorResult(`${docPath} is a folder. See what is in it with list_files {"path": ${JSON.stringify(docPath)}}.`)
-    return notFound(docPath, conversationId)
-  }
+  if (!filePath) return { error: isFolder(docCfg, docPath) ? folderResult(docPath) : notFound(docPath, conversationId) }
+  return { filePath, relativePath: path.relative(docCfg.outputDir, filePath).split(path.sep).join('/') }
+}
+
+async function readFile(docCfg, args, conversationId) {
+  const { path: docPath, offset } = args || {}
+  if (!docPath || typeof docPath !== 'string') return errorResult('Missing required argument: path')
+
+  const found = locateForRead(docCfg, docPath, conversationId)
+  if (found.error) return found.error
+  const { filePath } = found
   if (fs.statSync(filePath).size > MAX_READ_FILE_BYTES) {
     return errorResult(`File is larger than the ${(MAX_READ_FILE_BYTES / 1048576).toFixed(0)} MB read limit`)
   }
@@ -638,17 +663,12 @@ export const VIEW_IMAGE_MAX_BYTES = 4 * 1024 * 1024
 async function viewImage(docCfg, args, conversationId) {
   const imgPath = args?.path
   if (!imgPath || typeof imgPath !== 'string') return errorResult('Missing required argument: path')
-  let filePath
-  try {
-    filePath = resolveForRead(docCfg, imgPath, conversationId)
-  } catch {
-    return errorResult(OUTSIDE)
-  }
-  if (!filePath) return notFound(imgPath, conversationId)
+  const found = locateForRead(docCfg, imgPath, conversationId)
+  if (found.error) return found.error
+  const { filePath, relativePath } = found
   const info = inspectImageFile(filePath)
   if (!info.ok) return { isError: true, content: [{ type: 'text', text: `${imgPath}: ${info.reason}` }] }
 
-  const relativePath = path.relative(docCfg.outputDir, filePath).split(path.sep).join('/')
   const size = info.width && info.height ? `${info.width}×${info.height} ` : ''
   const kb = Math.round(info.bytes / 1024)
   const lines = [`${relativePath}: ${size}${info.mimeType.slice(6).toUpperCase()}, ${kb} KB.`]
@@ -674,7 +694,7 @@ async function viewImage(docCfg, args, conversationId) {
  *
  * @returns {string[]}
  */
-function folderLines(root, dir, limit) {
+function folderLines(root, dir, limit, prefix = '') {
   const lines = []
   const entries = fs.readdirSync(dir, { withFileTypes: true })
     .filter((e) => e.name !== TRASH_DIR_NAME)
@@ -682,7 +702,7 @@ function folderLines(root, dir, limit) {
       const full = path.join(dir, e.name)
       let stat = null
       try { stat = fs.statSync(full) } catch { /* a dangling link: not listed */ }
-      return { name: e.name, rel: path.relative(root, full).split(path.sep).join('/'), stat }
+      return { name: e.name, rel: prefix + path.relative(root, full).split(path.sep).join('/'), stat }
     })
     .filter((e) => e.stat && (e.stat.isDirectory() || e.stat.isFile()))
     .sort((a, b) => (+b.stat.isDirectory() - +a.stat.isDirectory()) || a.name.localeCompare(b.name))
@@ -704,6 +724,20 @@ function listFiles(docCfg, args, conversationId) {
   const root = path.resolve(docCfg.outputDir)
   const asked = typeof args?.path === 'string' ? args.path.trim().replace(/^[\\/]+|[\\/]+$/g, '') : ''
   const atTop = asked === '' || asked === '.'
+
+  const proj = atTop ? null : resolveProjectPath(docCfg.documentsRoot, docCfg.account, asked, { ctx: docCfg.ctx })
+  if (proj) {
+    if (!proj.ok) return errorResult(proj.error)
+    if (proj.listing) {
+      const lines = projectLines(docCfg)
+      return { content: [{ type: 'text', text: lines.length ? `${PROJECTS_HEADING}:\n${lines.join('\n')}` : 'The user is in no projects, so there are no project files.' }] }
+    }
+    if (!fs.existsSync(proj.abs)) return errorResult(`Folder not found: ${asked}. Use list_files {"path": ${JSON.stringify(proj.prefix)}} to see the project's files.`)
+    if (!fs.statSync(proj.abs).isDirectory()) return errorResult(`${asked} is a file. Open it with read_file {"path": ${JSON.stringify(asked)}}.`)
+    const lines = folderLines(proj.root, proj.abs, MAX_LIST_ENTRIES, `${proj.prefix}/`)
+    const heading = `In ${asked}/ (files of the project ${JSON.stringify(String(proj.folder.project.name))}${proj.folder.writable ? '' : ', which the user can view but not change'})`
+    return { content: [{ type: 'text', text: lines.length ? `${heading}:\n${lines.join('\n')}` : `${heading}: empty.` }] }
+  }
 
   let dir
   try {
@@ -727,7 +761,31 @@ function listFiles(docCfg, args, conversationId) {
   const lines = folderLines(root, dir, MAX_LIST_ENTRIES)
   const heading = atTop ? 'Your files' : `In ${asked}/`
   sections.push(lines.length ? `${heading}:\n${lines.join('\n')}` : `${heading}: empty.`)
+  if (atTop) {
+    const projects = projectLines(docCfg)
+    if (projects.length) sections.push(`${PROJECTS_HEADING}:\n${projects.join('\n')}`)
+  }
   return { content: [{ type: 'text', text: sections.join('\n\n') }] }
+}
+
+const PROJECTS_HEADING = 'The user\'s projects (files every member shares)'
+
+/**
+ * One line per project this caller reaches, as list_files shows them at the
+ * top and under "project/": its folder path, its name, and what the caller
+ * may do there. The chat's own project first (project-paths.mjs).
+ */
+function projectLines(docCfg) {
+  let folders
+  try {
+    folders = projectFolders(docCfg.account, docCfg.ctx)
+  } catch {
+    return []
+  }
+  const lines = folders.slice(0, MAX_LIST_ENTRIES).map((f) =>
+    `${PROJECT_PATH_PREFIX}/${f.name}/  (${JSON.stringify(String(f.project.name))}${f.current ? ', this chat\'s project' : ''}${f.writable ? '' : ', view only'})`)
+  if (folders.length > lines.length) lines.push(`[Showing ${lines.length} of ${folders.length} projects]`)
+  return lines
 }
 
 // ---------------------------------------------------------------------------
@@ -764,7 +822,7 @@ export function toolDefs(cfg) {
       inputSchema: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'The file\'s path in your files, as list_files shows it (e.g. "brief.pdf" or "cases/intake-notes.docx"). A file attached to this chat can be given by its name alone.' },
+          path: { type: 'string', description: 'The file\'s path in your files, as list_files shows it (e.g. "brief.pdf" or "cases/intake-notes.docx"). A file attached to this chat can be given by its name alone. A project\'s shared file is under "project/<name>/".' },
           offset: { type: 'number', description: 'Character position to continue reading from (from a previous cut-off read)' },
         },
         required: ['path'],
@@ -776,11 +834,11 @@ export function toolDefs(cfg) {
       // different one (Ornith, 2026-11-18, listed here for a File System file
       // and gave up). There is one folder now (unified-files plan D1), and
       // one listing tool for it (Phase 2).
-      description: 'List a folder of your files on the Redstart server, one level at a time: folders end in "/", files show their size. With no path it lists the top of your files, after this chat\'s attached files. Pass a folder\'s path to look inside it.',
+      description: 'List a folder of your files on the Redstart server, one level at a time: folders end in "/", files show their size. With no path it lists the top of your files, after this chat\'s attached files, and then the user\'s projects, whose shared files are under "project/<name>/". Pass a folder\'s path to look inside it.',
       inputSchema: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Optional: the folder to list, as an earlier list_files showed it (e.g. "cases/"). Leave it out for the top.' },
+          path: { type: 'string', description: 'Optional: the folder to list, as an earlier list_files showed it (e.g. "cases/" or "project/billing/"). Leave it out for the top.' },
         },
       },
     },
@@ -836,6 +894,11 @@ export async function callTool(name, args, cfg, ctx) {
     docCfg = {
       ...configuredCfg,
       outputDir: resolveUserRoot(configuredCfg.outputDir, ctx?.account, { create: true }),
+      // For project/<name>/ paths (project-paths.mjs): the configured root
+      // that holds project_files/, and who is asking from which chat.
+      documentsRoot: configuredCfg.outputDir,
+      account: ctx?.account ?? null,
+      ctx: ctx ?? null,
     }
   } catch (err) {
     return { isError: true, content: [{ type: 'text', text: `Could not open your files: ${err.message}` }] }

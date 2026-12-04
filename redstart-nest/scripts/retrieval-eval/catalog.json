@@ -135,7 +135,7 @@
         "properties": {
           "path": {
             "type": "string",
-            "description": "The file's path in your files, as list_files shows it (e.g. \"brief.pdf\" or \"cases/intake-notes.docx\"). A file attached to this chat can be given by its name alone."
+            "description": "The file's path in your files, as list_files shows it (e.g. \"brief.pdf\" or \"cases/intake-notes.docx\"). A file attached to this chat can be given by its name alone. A project's shared file is under \"project/<name>/\"."
           },
           "offset": {
             "type": "number",
@@ -149,13 +149,13 @@
     },
     {
       "name": "list_files",
-      "description": "List a folder of your files on the Redstart server, one level at a time: folders end in \"/\", files show their size. With no path it lists the top of your files, after this chat's attached files. Pass a folder's path to look inside it.",
+      "description": "List a folder of your files on the Redstart server, one level at a time: folders end in \"/\", files show their size. With no path it lists the top of your files, after this chat's attached files, and then the user's projects, whose shared files are under \"project/<name>/\". Pass a folder's path to look inside it.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string",
-            "description": "Optional: the folder to list, as an earlier list_files showed it (e.g. \"cases/\"). Leave it out for the top."
+            "description": "Optional: the folder to list, as an earlier list_files showed it (e.g. \"cases/\" or \"project/billing/\"). Leave it out for the top."
           }
         }
       }
