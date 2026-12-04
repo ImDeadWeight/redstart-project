@@ -1,0 +1,38 @@
+[package]
+name = "redstart-twig-android"
+version = "0.1.0"
+description = "Redstart Twig for Android: the chat UI's origin and the phone's half of discovery"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+# Tauri's mobile entry point lives in a library the Android project loads.
+[lib]
+name = "redstart_twig_android"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
+[dependencies]
+# devtools: a debug build is inspectable over adb (chrome://inspect); a
+# release build is not (Tauri only enables WebView debugging in debug).
+tauri = { version = "2.12", features = ["devtools"] }
+# Links the page opens in a new window go to the system browser (window.rs).
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+percent-encoding = "2"
+# The updater (update.rs): Tauri's .sig is base64 of a minisign signature,
+# checked with the same crate tauri-plugin-updater uses on desktop.
+base64 = "0.22"
+minisign-verify = "0.3"
+
+# getifaddrs, for the phone's Wi-Fi address (network.rs).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

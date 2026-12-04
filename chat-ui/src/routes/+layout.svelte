@@ -7,15 +7,12 @@
 	import { untrack } from 'svelte';
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
-	import { toast } from 'svelte-sonner';
 
 	import RedstartLoadingScreen from '$lib/components/app/RedstartLoadingScreen.svelte';
 	import { LoginForm } from '$lib/components/app';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { setUnauthorizedHandler } from '$lib/utils';
-	import { App as CapApp } from '@capacitor/app';
-	import { NetworkDiscovery, type NetworkDiscoveryPlugin } from '$lib/plugins/network-discovery';
-	import { isCapacitorAndroid, isElectronLog, getServerBaseUrl } from '$lib/utils/server-url';
+	import { getServerBaseUrl } from '$lib/utils/server-url';
 	import { SETTINGS_KEYS } from '$lib/constants/settings-keys';
 
 	import {
@@ -31,7 +28,17 @@
 	import * as Tooltip from '$lib/components/ui/tooltip';
 	import { isRouterMode, serverStore } from '$lib/stores/server.svelte';
 	import { config, settingsStore } from '$lib/stores/settings.svelte';
-	import { isArtifactWindow, twigShellApi, twigWindowApi } from '$lib/utils/twig';
+	import {
+		ensureLocalNetwork,
+		inTwig,
+		isArtifactWindow,
+		onTwigBack,
+		twigPlatform,
+		twigNetworkApi,
+		twigShellApi,
+		twigWindowApi,
+		type LocalNetworkState
+	} from '$lib/utils/twig';
 	import { trackVisualViewport } from '$lib/utils/visual-viewport';
 	import { installTitleTooltips } from '$lib/utils/title-tooltips';
 	import TwigTitleBar from '$lib/components/app/misc/TwigTitleBar.svelte';
@@ -77,10 +84,10 @@
 	const pwa = usePwa();
 	const { needRefresh, updateServiceWorker } = pwa;
 
-	// Native shells (Twig Windows, Android) talk to a *remote* server, so a
-	// reachable connection is not guaranteed the way it is for the web-ui served
-	// directly by Redstart Nest. Used to gate the chat and to offer server setup.
-	const onNative = isCapacitorAndroid() || isElectronLog();
+	// Twig (desktop or Android) talks to a *remote* server, so a reachable
+	// connection is not guaranteed the way it is for the web-ui served directly
+	// by Redstart Nest. Used to gate the chat and to offer server setup.
+	const onNative = inTwig();
 
 	function updateFavicon() {
 		const dark = theme.isSystemDark;
@@ -180,28 +187,6 @@
 		}
 	}
 
-	// handleDeepLink processes redstart://connect?url=http://... URIs that come in
-	// when the user scans a QR code from Redstart Nest. I handle it in the layout
-	// (rather than a dedicated route) because the connection state needs to be
-	// set up before any child route renders, and the layout is always mounted.
-	// The redstart:// scheme is registered in AndroidManifest.xml so the OS knows
-	// to open Redstart Twig when the camera sees one of these codes.
-	function handleDeepLink(url: string) {
-		try {
-			const parsed = new URL(url);
-			if (parsed.protocol === 'redstart:' && parsed.hostname === 'connect') {
-				const serverUrl = parsed.searchParams.get('url');
-				if (serverUrl) {
-					settingsStore.updateConfig(SETTINGS_KEYS.SERVER_URL, serverUrl);
-					void serverStore.fetch();
-					toast.success('Connected to Redstart Nest!', { duration: 3000 });
-				}
-			}
-		} catch {
-			/* invalid URL */
-		}
-	}
-
 	function raceTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 		return Promise.race([
 			promise,
@@ -227,11 +212,28 @@
 
 	const RETRY_INTERVAL_MS = 10_000;
 	const RETRY_WINDOW_MS = 120_000;
+	// One attempt's limit. Without it a request that never answers held the
+	// first attempt, and with it the plain "nesting" spinner, for minutes: on
+	// mobile data, Nest's name points at a home-network address that nothing
+	// answers (seen on Android, 2026-12-03). After this the screen says it is
+	// retrying, and later offers Retry.
+	const ATTEMPT_TIMEOUT_MS = 8_000;
+
+	/** attemptConnect, bounded: a hung request counts as a failed attempt. */
+	function boundedAttempt(): Promise<boolean> {
+		return raceTimeout(attemptConnect(), ATTEMPT_TIMEOUT_MS).catch(() => false);
+	}
 
 	/** Retrying in the background; drives the loading screen's "retrying" text. */
 	let retrying = $state(false);
 	/** The retry window elapsed without a connection — the user takes over. */
 	let retriesExhausted = $state(false);
+	/**
+	 * Twig for Android: Android 17's local network permission. Not granted,
+	 * nothing on the LAN answers (Nest's https name included), so the loading
+	 * screen asks for it instead of "looking for your server" forever.
+	 */
+	let localNetworkState = $state<LocalNetworkState>('granted');
 
 	const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -246,19 +248,17 @@
 
 	/** One connect attempt: discover if needed, then resolve auth and props. */
 	async function attemptConnect(): Promise<boolean> {
-		const onNativePlatform = isCapacitorAndroid() || isElectronLog();
+		localNetworkState = await ensureLocalNetwork();
+		if (localNetworkState !== 'granted') return false;
 
-		if (onNativePlatform && !getServerBaseUrl()) {
+		const onNativePlatform = inTwig();
+		const discovery = twigNetworkApi();
+
+		if (onNativePlatform && !getServerBaseUrl() && discovery) {
 			loadingPhase = 'scanning';
 			try {
-				// Both Android (Capacitor) and Redstart Twig Windows expose the same
-				// NetworkDiscoveryPlugin interface — Capacitor via its native plugin,
-				// Windows via an IPC bridge in the Electron preload.
-				const discovery: NetworkDiscoveryPlugin = isCapacitorAndroid()
-					? NetworkDiscovery
-					: (window as unknown as { redstartTwigAPI: { network: NetworkDiscoveryPlugin } })
-							.redstartTwigAPI.network;
-
+				// Twig's shell finds Nest by its beacon: twigd's network.mjs on
+				// desktop, the shell's network.rs on Android. Same interface.
 				const info = await raceTimeout(discovery.getLocalNetworkInfo(), 5000);
 				const result = await raceTimeout(
 					discovery.scanForServers({ subnet: info.subnet, timeout: 400 }),
@@ -290,7 +290,7 @@
 	/** Attempt, then keep attempting on an interval until the window elapses. */
 	async function connectWithRetries() {
 		retriesExhausted = false;
-		if (await attemptConnect()) {
+		if (await boundedAttempt()) {
 			retrying = false;
 			return;
 		}
@@ -302,7 +302,7 @@
 			// A URL entered in Settings, or a QR deep link, resolves this from
 			// elsewhere — stop rather than fighting whatever the user just did.
 			if (isConnected()) break;
-			if (await attemptConnect()) break;
+			if (await boundedAttempt()) break;
 		}
 
 		retrying = false;
@@ -310,20 +310,9 @@
 	}
 
 	async function initApp() {
-		// If the app was opened via QR deep link, apply it before anything else.
-		// This sets SERVER_URL so the scan below is skipped.
-		if (isCapacitorAndroid()) {
-			try {
-				const launchUrl = await CapApp.getLaunchUrl();
-				if (launchUrl?.url) handleDeepLink(launchUrl.url);
-			} catch {
-				/* ignore */
-			}
-		}
-
 		// One attempt before revealing the UI, so an already-running server
 		// connects instantly with no flash of a "retrying" message.
-		await attemptConnect();
+		await boundedAttempt();
 		appReady = true;
 
 		// Not connected yet: keep trying in the background while the loading
@@ -338,6 +327,30 @@
 	async function retryConnect() {
 		if (retrying) return; // already trying; a second loop would double the traffic
 		await connectWithRetries();
+	}
+
+	/**
+	 * The loading screen's "Allow" button. Android shows its dialog again after
+	 * a first denial; after "don't ask again" only Settings can change it, so
+	 * the button opens this app's page there and the check runs again when the
+	 * person comes back.
+	 */
+	async function allowLocalNetwork() {
+		const net = twigNetworkApi();
+		if (!net) return;
+		if (localNetworkState === 'denied') {
+			const onReturn = () => {
+				if (document.visibilityState !== 'visible') return;
+				document.removeEventListener('visibilitychange', onReturn);
+				if (!retrying) void connectWithRetries();
+			};
+			document.addEventListener('visibilitychange', onReturn);
+			await net.openSettings?.().catch(() => {});
+			return;
+		}
+		const answer = await net.requestPermission?.().catch(() => null);
+		if (answer) localNetworkState = answer.state;
+		if (localNetworkState === 'granted' && !retrying) void connectWithRetries();
 	}
 
 	// Let the user reach server setup from the loading screen when disconnected.
@@ -369,11 +382,6 @@
 		// server-props load, because local servers exist without a Nest.
 		// The main window's job: a popout only shows an artifact.
 		if (!isArtifactWindow) void mcpStore.syncLocalServersFromTwig();
-
-		// Handle QR deep links while the app is already running
-		if (isCapacitorAndroid()) {
-			CapApp.addListener('appUrlOpen', (data) => handleDeepLink(data.url));
-		}
 	});
 
 	$effect(() => {
@@ -400,6 +408,32 @@
 	$effect(() => {
 		if (inTwigShell) document.documentElement.classList.add('twig-desktop');
 		if (isArtifactWindow) document.documentElement.classList.add('artifact-window');
+	});
+
+	// Twig for Android: the sidebar button floats over the top-left of every
+	// page at phone width, and a page's own header starts right under it
+	// (Artifacts' title was half hidden). Those pages get a band at the top as
+	// tall as the button and its offset (1rem + 2.5rem), so headers start
+	// below it. Settings hides the button there, so it gets no band.
+	const twigAndroid = twigPlatform() === 'android';
+	let sidebarTriggerShown = $derived(
+		!(alwaysShowSidebarOnDesktop && isDesktop) && !(panelNav.isSettingsRoute && !isDesktop)
+	);
+	let triggerBand = $derived(twigAndroid && !isDesktop && sidebarTriggerShown);
+	// One value for the band, --twig-top-band, so what draws over the page
+	// (the artifact viewer's full-screen sheet) starts below the button too.
+	$effect(() => {
+		document.documentElement.style.setProperty('--twig-top-band', triggerBand ? '3.5rem' : '0px');
+	});
+
+	// Twig for Android: the phone's Back closes what is open, then goes back a
+	// screen, and only then leaves the app (onTwigBack, MainActivity.kt).
+	$effect(() => {
+		if (twigPlatform() !== 'android') return;
+		return onTwigBack({
+			open: () => !isDesktop && sidebarOpen,
+			close: () => (sidebarOpen = false)
+		});
 	});
 
 	// Sync settings when server props are loaded
@@ -578,6 +612,9 @@
 			showRetry={retriesExhausted || !!serverStore.error}
 			onRetry={retryConnect}
 			onOpenSettings={onNative ? openServerSettings : undefined}
+			localNetwork={localNetworkState === 'granted'
+				? undefined
+				: { state: localNetworkState, onAllow: allowLocalNetwork }}
 		/>
 	{:else if isArtifactWindow}
 		<!-- A Twig artifact popout: the title bar above, the artifact's page,
@@ -592,11 +629,15 @@
 					><SidebarNavigation bind:this={chatSidebar} /></Sidebar.Root
 				>
 
-				{#if !(alwaysShowSidebarOnDesktop && isDesktop) && !(panelNav.isSettingsRoute && !isDesktop)}
+				{#if sidebarTriggerShown}
 					{#if mounted}
 						<div in:fade={{ duration: 200 }}>
+							<!-- z-900 keeps it over a page it overlaps. With Android's
+							     band nothing reaches it, so it drops to z-40, under
+							     dialogs and sheets (z-50): New task's full-screen
+							     form had it sitting on its title. -->
 							<Sidebar.Trigger
-								class="transition-left absolute left-0 z-900 duration-200 ease-linear {sidebarOpen
+								class="transition-left absolute left-0 {triggerBand ? 'z-40' : 'z-900'} duration-200 ease-linear {sidebarOpen
 									? 'left-[calc(var(--sidebar-width)+0.75rem)] max-md:hidden'
 									: 'left-0!'}"
 								style="translate: 1rem 1rem;"
@@ -618,7 +659,7 @@
 					/>
 				{/if}
 
-				<Sidebar.Inset class="flex flex-1 flex-col overflow-hidden">
+				<Sidebar.Inset class="flex flex-1 flex-col overflow-hidden pt-[var(--twig-top-band,0px)]">
 					{@render children?.()}
 				</Sidebar.Inset>
 			</div>

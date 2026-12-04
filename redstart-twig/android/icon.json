@@ -1,0 +1,5 @@
+{
+  "default": "../desktop/build/icon.png",
+  "bg_color": "#060606",
+  "android_fg_scale": 80
+}

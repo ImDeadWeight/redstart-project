@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { autoResizeTextarea } from '$lib/utils';
 	import { onMount } from 'svelte';
+	import { composerMayFocus } from '$lib/utils/twig';
 
 	interface Props {
 		class?: string;
@@ -27,7 +28,9 @@
 	onMount(() => {
 		if (textareaElement) {
 			autoResizeTextarea(textareaElement);
-			textareaElement.focus();
+			// ChatScreenForm decides about a New chat; this one never opens
+			// the phone's keyboard by itself.
+			if (composerMayFocus()) textareaElement.focus();
 		}
 	});
 

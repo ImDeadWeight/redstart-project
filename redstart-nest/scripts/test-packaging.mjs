@@ -24,6 +24,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO = path.join(__dirname, '..', '..')
@@ -478,6 +479,71 @@ test('🔍 redstart_info\'s pages ship in the installers and the image, where th
   const pages = fs.readdirSync(path.join(NEST, 'product-docs')).filter((f) => f.endsWith('.md'))
   assert(pages.length >= 8, `expected the product pages in redstart-nest/product-docs, found ${pages.length}`)
   return `${pages.length} pages + configuration.md`
+})
+
+// ---------------------------------------------------------------------------
+// Twig for Android (twig-android plan, Phase 4)
+// ---------------------------------------------------------------------------
+
+const ANDROID = path.join(REPO, 'redstart-twig', 'android')
+const androidJob = (RELEASE_YML.match(/\n  android:\n[\s\S]*?(?=\n  [a-z][a-z-]*:\n)/) || [])[0] || ''
+
+test('🔍 Twig for Android: the same app and version as desktop Twig, with a versionCode that orders alphas', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ANDROID, 'package.json'), 'utf8'))
+  const desktop = JSON.parse(fs.readFileSync(path.join(TWIG, 'package.json'), 'utf8'))
+  assert(pkg.version === desktop.version, `Android is ${pkg.version}, desktop Twig ${desktop.version}: the release bump refuses to run`)
+  const conf = JSON.parse(fs.readFileSync(path.join(ANDROID, 'shell', 'tauri.conf.json'), 'utf8'))
+  assert(conf.identifier === 'com.redstart.twig' && conf.version === '../package.json', 'tauri.conf.json identity changed')
+  // Run, not imported: a test may read another app's files, not import its code.
+  const out = execFileSync(process.execPath, [path.join(ANDROID, 'scripts', 'version-code.mjs'), '--check'], { encoding: 'utf8' })
+  return out.trim()
+})
+
+test('🔍 the release bump moves the Android version and its versionCode with the others', () => {
+  const bump = (RELEASE_YML.match(/- name: Compute and apply the next -alpha\.N[\s\S]*?(?=\n      - name:)/) || [])[0] || ''
+  assert(bump.includes('npm version "$next" --no-git-tag-version --prefix redstart-twig/android'), 'the bump does not move redstart-twig/android/package.json')
+  assert(bump.indexOf('scripts/version-code.mjs') > bump.indexOf('--prefix redstart-twig/android'), 'version-code.mjs must run after the Android version moves')
+  assert(/\[ "\$nest" != "\$android" \]/.test(bump), 'the bump must refuse to run when Android is out of step')
+})
+
+test('🔍 a release builds a signed arm64 APK from the tag, and the key never stays on the runner', () => {
+  assert(androidJob, 'release.yml has no android job')
+  assert(/ref: refs\/tags\/\$\{\{ needs\.version\.outputs\.version \}\}/.test(androidJob), 'the APK must be built from the release tag')
+  for (const s of ['ANDROID_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS']) {
+    assert(androidJob.includes(`secrets.${s}`), `the android job does not read ${s}`)
+  }
+  assert(/if \[ -z "\$KEYSTORE_BASE64" \]/.test(androidJob), 'a missing key must fail the job, not ship an unsigned APK')
+  assert(/apk\/universal\/release\/app-universal-release\.apk/.test(androidJob) && /apksigner" verify/.test(androidJob),
+    'the job must take the signed APK (not *-unsigned.apk) and verify its signature')
+  assert(/if: always\(\)\n\s+run: rm -f "\$RUNNER_TEMP\/twig-release\.jks" [^\n]*keystore\.properties/.test(androidJob), 'the key must be removed even when the build fails')
+  assert(/name: twig-Android/.test(androidJob), 'the artifact must match the release job\'s {nest,twig}-* pattern')
+  assert(/\n  release:\n[\s\S]*?needs: \[[^\]]*\bandroid\b/.test(RELEASE_YML), 'the release must wait for the APK')
+  const pkg = JSON.parse(fs.readFileSync(path.join(ANDROID, 'package.json'), 'utf8'))
+  assert(/tauri android build --apk --target aarch64/.test(pkg.scripts.build) && !pkg.scripts.build.includes('--debug'), 'npm run build must build the release APK for arm64')
+})
+
+test('🔍 the release signing config is read from a gitignored file, and cleartext stays allowed for TLS-off Nests', () => {
+  const gen = path.join(ANDROID, 'shell', 'gen', 'android')
+  const ignore = fs.readFileSync(path.join(gen, '.gitignore'), 'utf8').split(/\r?\n/)
+  assert(ignore.includes('keystore.properties'), 'gen/android/.gitignore must ignore keystore.properties')
+  const gradle = fs.readFileSync(path.join(gen, 'app', 'build.gradle.kts'), 'utf8')
+  assert(gradle.includes('rootProject.file("keystore.properties")') && /signingConfigs\.findByName\("release"\)/.test(gradle),
+    'build.gradle.kts must sign release builds from keystore.properties')
+  assert(/defaultConfig \{[\s\S]*?manifestPlaceholders\["usesCleartextTraffic"\] = "true"/.test(gradle),
+    'release builds must allow cleartext: discovery falls back to http://<LAN IP> when TLS is off')
+})
+
+test('🔍 the APK is signed for the in-app updater with the desktop key, bound to its version (Phase 5)', () => {
+  assert(/TAURI_SIGNING_PRIVATE_KEY: \$\{\{ secrets\.TAURI_SIGNING_PRIVATE_KEY \}\}/.test(androidJob), 'the android job does not read the updater key')
+  assert(/npx tauri signer sign --app-version "\$VERSION" "\$apk"/.test(androidJob),
+    'the APK must be minisign-signed with --app-version: update.rs refuses a signature without the version')
+  assert(/make-shell-manifests\.mjs android "\$VERSION" "\$apk" "release\/\$VERSION"/.test(androidJob), 'the job must write the twig-android-latest fragment')
+  assert(/release\/\$\{\{ needs\.version\.outputs\.version \}\}\/twig-android-latest\.\*\.json/.test(androidJob), 'the fragment must be uploaded for the release job to merge')
+  const rs = fs.readFileSync(path.join(ANDROID, 'shell', 'src', 'update.rs'), 'utf8')
+  const key = (rs.match(/pub const PUBLIC_KEY: &str = "([^"]+)"/) || [])[1]
+  const desktop = JSON.parse(fs.readFileSync(path.join(TWIG, 'shell', 'tauri.conf.json'), 'utf8'))
+  assert(key && key === desktop.plugins?.updater?.pubkey, 'update.rs PUBLIC_KEY differs from desktop Twig\'s: no Android update would ever verify')
+  assert(/pub const MANIFEST: &str = "twig-android-latest\.json"/.test(rs), 'update.rs must look for twig-android-latest.json')
 })
 
 // ---------------------------------------------------------------------------

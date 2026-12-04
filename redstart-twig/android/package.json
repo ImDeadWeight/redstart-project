@@ -1,0 +1,21 @@
+{
+  "name": "redstart-twig-android",
+  "version": "1.0.0-alpha.34",
+  "description": "Redstart Twig for Android: the chat client for a Redstart Nest on your local network.",
+  "author": "Patrick Carswell",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "build:chat": "npm --prefix ../../chat-ui run build",
+    "icons": "node ../../tooling/make-icon.mjs --variant twig && cd shell && tauri icon ../icon.json",
+    "dev": "tauri android dev",
+    "build": "npm run build:chat && tauri android build --apk --target aarch64",
+    "build:debug": "npm run build:chat && tauri android build --debug --apk --target aarch64",
+    "test": "cargo test --manifest-path shell/Cargo.toml"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.4"
+  }
+}

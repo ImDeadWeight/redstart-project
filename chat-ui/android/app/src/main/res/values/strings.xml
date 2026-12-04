@@ -1,7 +1,0 @@
-<?xml version='1.0' encoding='utf-8'?>
-<resources>
-    <string name="app_name">Redstart</string>
-    <string name="title_activity_main">Redstart</string>
-    <string name="package_name">com.redstart.app</string>
-    <string name="custom_url_scheme">com.redstart.app</string>
-</resources>

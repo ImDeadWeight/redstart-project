@@ -1,14 +1,19 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { isCapacitorAndroid, isElectronLog } from '$lib/utils/server-url';
-	import { twigFsApi, twigMcpApi, twigUpdatesApi, type TwigMcpServerEntry } from '$lib/utils/twig';
+	import {
+		twigFsApi,
+		twigMcpApi,
+		twigNetworkApi,
+		twigUpdatesApi,
+		type TwigMcpServerEntry,
+		type TwigNetworkApi
+	} from '$lib/utils/twig';
 	import TwigUpdatesSection from './TwigUpdatesSection.svelte';
 	import { settingsStore } from '$lib/stores/settings.svelte';
 	import { serverStore } from '$lib/stores/server.svelte';
 	import { toolsStore } from '$lib/stores/tools.svelte';
 	import { mcpStore } from '$lib/stores/mcp.svelte';
 	import { SETTINGS_KEYS } from '$lib/constants/settings-keys';
-	import { NetworkDiscovery, type DiscoveredServer, type NetworkDiscoveryPlugin } from '$lib/plugins/network-discovery';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
@@ -20,11 +25,13 @@
 	let testStatus = $state<'idle' | 'testing' | 'ok' | 'error'>('idle');
 	let testError = $state('');
 	let scanning = $state(false);
-	let discovered = $state<DiscoveredServer[]>([]);
+	let discovered = $state<Awaited<ReturnType<TwigNetworkApi['scanForServers']>>['servers']>([]);
 	let scanError = $state('');
 
-	const onAndroid = isCapacitorAndroid();
-	const onElectron = isElectronLog();
+	// Twig's discovery (desktop and Android) and its local folder (desktop
+	// only): each section shows when its bridge namespace is there.
+	const twigNetwork = twigNetworkApi();
+	const twigFs = twigFsApi();
 
 	// ── Local file access (Twig desktop only) ─────────────────────────────────
 
@@ -174,21 +181,14 @@
 		}
 	}
 
-	function getDiscovery(): NetworkDiscoveryPlugin {
-		if (onAndroid) return NetworkDiscovery;
-		// On Windows Electron, route through the preload IPC bridge instead of
-		// the Capacitor plugin (which only works on Android).
-		return (window as unknown as { redstartTwigAPI: { network: NetworkDiscoveryPlugin } })
-			.redstartTwigAPI.network;
-	}
-
 	async function scanNetwork() {
 		scanning = true;
 		discovered = [];
 		scanError = '';
 
 		try {
-			const discovery = getDiscovery();
+			const discovery = twigNetwork;
+			if (!discovery) return;
 			const info = await discovery.getLocalNetworkInfo();
 			const result = await discovery.scanForServers({ subnet: info.subnet, timeout: 400 });
 			discovered = result.servers;
@@ -247,8 +247,8 @@
 		</div>
 	</div>
 
-	<!-- Network scan (Android and Windows Electron) -->
-	{#if onAndroid || onElectron}
+	<!-- Network scan (Twig, desktop and Android) -->
+	{#if twigNetwork}
 		<div class="space-y-4 border-t border-border/40 pt-6">
 			<div class="flex items-center justify-between">
 				<div>
@@ -290,7 +290,7 @@
 	{/if}
 
 	<!-- Local file access (Twig desktop only) -->
-	{#if onElectron}
+	{#if twigFs}
 		<div class="space-y-4 border-t border-border/40 pt-6">
 			<div>
 				<h4 class="text-sm font-medium">Local Files</h4>

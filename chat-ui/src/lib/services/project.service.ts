@@ -1,6 +1,7 @@
 import { apiFetch } from '$lib/utils';
 import { getAuthHeaders } from '$lib/utils/api-headers';
 import { resolveApiPath } from '$lib/utils/api-fetch';
+import { saveFile } from '$lib/utils/save-file';
 
 /**
  * Client for projects (projects-plan Phase 2), served by Nest's /projects
@@ -120,12 +121,7 @@ export class ProjectService {
 			headers: getAuthHeaders()
 		});
 		if (!res.ok) throw new Error(`Could not export AGENTS.md (${res.status})`);
-		const url = URL.createObjectURL(await res.blob());
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = 'AGENTS.md';
-		a.click();
-		setTimeout(() => URL.revokeObjectURL(url), 1000);
+		await saveFile(await res.blob(), 'AGENTS.md');
 	}
 
 	/** Its chats move out to the ordinary list; its memories go; its files stay. */

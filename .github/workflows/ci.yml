@@ -38,7 +38,6 @@ jobs:
         with:
           # 26: the Node the desktop shell bundles and runs nestd on
           # (tooling/stage-node.mjs), so the suites run where the daemon does.
-          # chat-ui's @capacitor/cli needs >= 22 under engine-strict anyway.
           node-version: 26
           cache: npm
           cache-dependency-path: |
@@ -340,7 +339,6 @@ jobs:
         with:
           # 26: the Node the desktop shell bundles and runs nestd on
           # (tooling/stage-node.mjs), so the suites run where the daemon does.
-          # chat-ui's @capacitor/cli needs >= 22 under engine-strict anyway.
           node-version: 26
           cache: npm
           cache-dependency-path: |
@@ -529,7 +527,6 @@ jobs:
         with:
           # 26: the Node the desktop shell bundles and runs nestd on
           # (tooling/stage-node.mjs), so the suites run where the daemon does.
-          # chat-ui's @capacitor/cli needs >= 22 under engine-strict anyway.
           node-version: 26
           cache: npm
           cache-dependency-path: |
@@ -567,7 +564,6 @@ jobs:
         with:
           # 26: the Node the desktop shell bundles and runs nestd on
           # (tooling/stage-node.mjs), so the suites run where the daemon does.
-          # chat-ui's @capacitor/cli needs >= 22 under engine-strict anyway.
           node-version: 26
           cache: npm
           cache-dependency-path: |
@@ -733,3 +729,56 @@ jobs:
 
       - name: Unit tests (protocol containment, allowlist, origin, pid wait)
         run: cargo test --locked
+
+  twig-android-shell:
+    # Twig for Android's shell, compiled for the host: the protocol's rules,
+    # the bridge allowlist in both directions, window containment. Windows,
+    # not Linux, so Tauri's desktop runtime needs no GTK packages; the APK
+    # itself (NDK, Gradle) is built by the release workflow, not here.
+    name: Twig Android shell (Rust, host)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: redstart-twig/android/shell
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            redstart-twig/android/shell/target
+          key: twig-android-shell-${{ runner.os }}-${{ hashFiles('redstart-twig/android/shell/Cargo.lock') }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+
+      # generate_context!() embeds the app icons, and on a Windows host
+      # tauri-build also needs icons/icon.ico for the .exe's resource file.
+      # Only icons/icon.png is committed; `npm run icons` (make-icon, then
+      # `tauri icon`) writes the rest, as a developer's checkout has them.
+      - name: Generate the app icons
+        working-directory: redstart-twig/android
+        run: |
+          npm ci
+          npm run icons
+
+      # generate_context!() embeds frontendDist (the chat-ui build) at compile
+      # time. The unit tests never serve it, so a stand-in page will do.
+      - name: Stand-in chat-ui bundle
+        shell: bash
+        run: mkdir -p ../../../chat-ui/dist && echo '<!doctype html>' > ../../../chat-ui/dist/index.html
+
+      - name: Unit tests (protocol rules, bridge allowlist, containment, downloads)
+        run: cargo test --locked
+
+      # The APK's versionCode: its formula, and that tauri.conf.json matches
+      # package.json (the release bump writes it; a hand bump can forget).
+      # From the repo root, by full path: test-ci-parity reads every
+      # `node scripts/…` in this file as one of redstart-nest's suites.
+      - name: versionCode
+        shell: bash
+        working-directory: .
+        run: node redstart-twig/android/scripts/test-version-code.mjs && node redstart-twig/android/scripts/version-code.mjs --check

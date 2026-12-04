@@ -2,7 +2,7 @@ name: Release
 
 # Cuts a prerelease from main, BY HAND: Actions → Release → "Run workflow".
 # It bumps -alpha.N, tags, builds Nest and Twig for Windows (NSIS .exe) and
-# macOS (.dmg), and publishes.
+# macOS (.dmg), Twig for Android (a signed .apk), and publishes.
 #
 # Manual since 2026-11-18 (the user): it used to run on every merged pull
 # request, which spent four installer builds on every small PR and meant PRs
@@ -10,7 +10,8 @@ name: Release
 # cut when there is something worth shipping, from whatever main holds.
 #
 # Order of operations, and why:
-#   1. version — bumps both package.json files, commits to main, pushes a tag.
+#   1. version — bumps the three package.json files (Nest, Twig desktop, Twig
+#      Android) and the APK's versionCode, commits to main, pushes a tag.
 #      Done FIRST, within seconds of the start, so the window in which a merge
 #      can move main underneath it is seconds rather than the length of a
 #      build. The cost: a failed build leaves a tag with no release. Recover
@@ -18,6 +19,10 @@ name: Release
 #      "Re-run all jobs" (which bumps again and skips a number).
 #   2. build — four jobs, each checked out AT THE TAG, so every installer is
 #      built from exactly the tree the tag names.
+#   2a. android — Twig's APK, from the same tag, signed with the release key
+#      (secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+#      ANDROID_KEY_ALIAS). Every Android update must carry the same signature,
+#      so that keystore is backed up off-machine and never regenerated.
 #   2b. docker — the server image for Linux, cpu and cuda, from the same tag,
 #      pushed to ghcr.io/imdeadweight/redstart-nest with an attestation.
 #   3. release — one GitHub prerelease carrying all of them (it waits for the
@@ -94,10 +99,11 @@ jobs:
           set -euo pipefail
           nest=$(node -p "require('./redstart-nest/package.json').version")
           twig=$(node -p "require('./redstart-twig/desktop/package.json').version")
-          # The two apps ship as one release and are versioned in lockstep
+          android=$(node -p "require('./redstart-twig/android/package.json').version")
+          # The apps ship as one release and are versioned in lockstep
           # (docs/development.md). Refuse to guess which one is right.
-          if [ "$nest" != "$twig" ]; then
-            echo "::error::Nest is $nest but Twig is $twig — they must match before a release can be cut"
+          if [ "$nest" != "$twig" ] || [ "$nest" != "$android" ]; then
+            echo "::error::Nest is $nest, Twig $twig, Twig for Android $android — they must match before a release can be cut"
             exit 1
           fi
           next=$(node -e '
@@ -113,6 +119,10 @@ jobs:
           # lockfile's own version field from drifting.
           npm version "$next" --no-git-tag-version --prefix redstart-nest
           npm version "$next" --no-git-tag-version --prefix redstart-twig/desktop
+          npm version "$next" --no-git-tag-version --prefix redstart-twig/android
+          # The APK's versionCode (shell/tauri.conf.json): Tauri's own drops
+          # the alpha number, so Android could not order two alphas.
+          node redstart-twig/android/scripts/version-code.mjs
           echo "version=$next" >> "$GITHUB_OUTPUT"
           echo "Releasing $nest -> $next"
 
@@ -164,7 +174,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          # chat-ui's @capacitor/cli requires Node >= 22 under engine-strict.
+          # 26: the Node the shells bundle; the chat-ui's tooling needs >= 22.
           node-version: 26
           cache: npm
           cache-dependency-path: |
@@ -461,9 +471,116 @@ jobs:
             docker run --rm --entrypoint /opt/redstart/bin/llama-server "$IMAGE" --version
           fi
 
+  # ── Twig for Android ─────────────────────────────────────────────────────
+  # One arm64 APK, signed with the release key. Not part of the build matrix:
+  # it needs the Android SDK, NDK and a JDK instead of the installers' staging.
+  android:
+    name: Twig — Android
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # The NDK the app was brought up with (twig-android plan, Phase 0).
+      NDK_VERSION: 29.0.14206865
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.version.outputs.version }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            chat-ui/package-lock.json
+            redstart-twig/android/package-lock.json
+
+      # AGP 9 needs JDK 17+.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Android SDK platform and NDK
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Rust target
+        run: rustup target add aarch64-linux-android
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            redstart-twig/android/shell/target
+          key: shell-release-twig-android-${{ hashFiles('redstart-twig/android/shell/Cargo.lock') }}
+
+      - name: Install deps
+        run: |
+          npm ci --prefix chat-ui
+          npm ci --prefix redstart-twig/android
+
+      - name: The versionCode matches the version
+        run: node redstart-twig/android/scripts/version-code.mjs --check
+
+      # The key never touches the repo: decoded into the runner's temp dir and
+      # named in gen/android/keystore.properties (gitignored), which Gradle reads.
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::the ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS secrets are not set; an unsigned APK cannot be installed"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/twig-release.jks"
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$RUNNER_TEMP/twig-release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" \
+            > redstart-twig/android/shell/gen/android/keystore.properties
+
+      # Two signatures. apksigner's (the keystore above) is Android's own: an
+      # update must carry the same certificate or Android refuses it. The
+      # minisign one (the updater key both desktop apps use, bound to this
+      # version) is what the in-app updater checks before it offers the APK
+      # (shell/src/update.rs). make-shell-manifests refuses an APK without it.
+      - name: Build the APK
+        working-directory: redstart-twig/android
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          npm run build
+          apk=shell/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+          test -f "$apk" || { echo "::error::no signed APK (an unsigned build is named *-unsigned.apk)"; exit 1; }
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$bt/apksigner" verify --print-certs "$apk"
+          rm -f "$apk.sig"
+          npx tauri signer sign --app-version "$VERSION" "$apk"
+          node ../../tooling/make-shell-manifests.mjs android "$VERSION" "$apk" "release/$VERSION"
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/twig-release.jks" redstart-twig/android/shell/gen/android/keystore.properties
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: twig-Android
+          if-no-files-found: error
+          path: |
+            redstart-twig/android/release/${{ needs.version.outputs.version }}/*.apk
+            redstart-twig/android/release/${{ needs.version.outputs.version }}/twig-android-latest.*.json
+
   release:
     name: Publish GitHub release
-    needs: [version, build, docker]
+    needs: [version, build, android, docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -544,6 +661,16 @@ jobs:
 
           > macOS builds are new and have not yet been verified on real
           > hardware — see [Known limitations](https://github.com/ImDeadWeight/redstart-project/blob/main/docs/roadmap.md#known-limitations).
+
+          **Android** — Redstart Twig for Android, `Redstart-Twig-Android-*-arm64.apk`
+          (Android 7+, 64-bit ARM). Open the APK on the phone and allow installing
+          from your browser or file manager when asked. At first launch, allow
+          *nearby devices / local network*: Twig finds Nest on your Wi-Fi with it.
+          It replaces the old Capacitor app: uninstall that one (`com.redstart.app`) first.
+          From then on Twig checks for updates itself (Settings → Server → Updates):
+          it downloads and verifies the new APK, and **Install update** hands it to
+          Android, which asks you to confirm. The first time, Android asks you to
+          allow *Install unknown apps* for Twig.
 
           **Linux (Docker)** — the server as an image: `ghcr.io/imdeadweight/redstart-nest:cuda`
           (NVIDIA GPU) or `:cpu`, also tagged with this version. Compose files and

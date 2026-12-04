@@ -1,6 +1,7 @@
 import { apiFetch } from '$lib/utils';
 import { getAuthHeaders } from '$lib/utils/api-headers';
 import { resolveApiPath } from '$lib/utils/api-fetch';
+import { saveFile } from '$lib/utils/save-file';
 
 /**
  * Client for workflows: saved instructions for one recurring task, served by
@@ -110,11 +111,6 @@ export class WorkflowService {
 			{ headers: getAuthHeaders() }
 		);
 		if (!res.ok) throw new Error(`Could not export the workflow (${res.status})`);
-		const url = URL.createObjectURL(await res.blob());
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = `${w.name}.zip`;
-		a.click();
-		setTimeout(() => URL.revokeObjectURL(url), 1000);
+		await saveFile(await res.blob(), `${w.name}.zip`);
 	}
 }

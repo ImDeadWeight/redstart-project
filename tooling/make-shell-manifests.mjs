@@ -33,9 +33,16 @@
 // merge writes twig-latest.json beside nest-latest.json. No twig.yml: Electron
 // Twig never updated itself, so there is nothing to bridge.
 //
+// TWIG FOR ANDROID (android mode) has its own manifest, twig-android-latest.json,
+// with one platform, android-aarch64: the signed APK and its minisign signature
+// (`tauri signer sign --app-version`, the same key). The Tauri updater plugin is
+// desktop-only; the Android shell reads this file itself
+// (redstart-twig/android/shell/src/update.rs) and finds the release the same way.
+//
 //   node tooling/make-shell-manifests.mjs windows <version> <setup.exe> <outDir>
 //   node tooling/make-shell-manifests.mjs macos <version> <app.dmg> <app.tar.gz> <outDir>
-//   node tooling/make-shell-manifests.mjs merge <outDir>          (both apps)
+//   node tooling/make-shell-manifests.mjs android <version> <app.apk> <outDir>
+//   node tooling/make-shell-manifests.mjs merge <outDir>          (every app)
 //   … windows|macos … --app twig
 // (every updater artifact needs its <file>.sig beside it)
 // =============================================================================
@@ -54,11 +61,12 @@ import { UPDATE_REPO, feedUrlForTag } from '../shared/update-feed.mjs'
 export const APPS = Object.freeze({
   nest: { title: 'Nest', manifest: 'nest-latest.json', electronYml: 'nest.yml' },
   twig: { title: 'Twig', manifest: 'twig-latest.json', electronYml: null },
+  'twig-android': { title: 'Twig-Android', manifest: 'twig-android-latest.json', electronYml: null },
 })
 
 function appSpec(app) {
   const spec = APPS[app]
-  if (!spec) throw new Error(`Unknown app: ${app} (nest or twig)`)
+  if (!spec) throw new Error(`Unknown app: ${app} (nest, twig or twig-android)`)
   return spec
 }
 
@@ -66,8 +74,9 @@ export const MANIFEST = APPS.nest.manifest
 export const installerName = (version, app = 'nest') => `Redstart-${appSpec(app).title}-Setup-${version}.exe`
 export const dmgName = (version, app = 'nest') => `Redstart-${appSpec(app).title}-${version}-arm64.dmg`
 export const macUpdateName = (version, app = 'nest') => `Redstart-${appSpec(app).title}-${version}-arm64.app.tar.gz`
+export const apkName = (version) => `Redstart-Twig-Android-${version}-arm64.apk`
 const fragmentName = (app, platformKey) => `${app}-latest.${platformKey}.json`
-const FRAGMENT_RE = /^(nest|twig)-latest\.([a-z0-9_-]+)\.json$/
+const FRAGMENT_RE = /^(nest|twig-android|twig)-latest\.([a-z0-9_-]+)\.json$/
 
 function checkVersion(version) {
   if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version ?? '')) throw new Error(`Not a version: ${version}`)
@@ -134,6 +143,17 @@ export function macosAssets({ version, dmg, appTarGz, outDir, repo = UPDATE_REPO
   return { dmg: dmgName(version, app), update: macUpdateName(version, app) }
 }
 
+/** Twig for Android: the signed APK under its release name, and its fragment. */
+export function androidAssets({ version, apk, outDir, repo = UPDATE_REPO }) {
+  checkVersion(version)
+  const signature = readSig(apk)
+  fs.mkdirSync(outDir, { recursive: true })
+  const file = apkName(version)
+  fs.copyFileSync(apk, path.join(outDir, file))
+  writeFragment(outDir, 'twig-android', { version, platformKey: 'android-aarch64', signature, url: feedUrlForTag(version, repo) + file })
+  return { file }
+}
+
 /**
  * Each app's Tauri manifest from its fragments in outDir. Every fragment must
  * agree on the version (one release is one version for both apps). Returns
@@ -178,13 +198,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     } else if (mode === 'macos') {
       const r = macosAssets({ version: a[0], dmg: a[1], appTarGz: a[2], outDir: a[3], app })
       console.log(`Wrote ${r.dmg}, ${r.update} and the ${app} macOS fragment to ${a[3]}`)
+    } else if (mode === 'android') {
+      const r = androidAssets({ version: a[0], apk: a[1], outDir: a[2] })
+      console.log(`Wrote ${r.file} and the Android fragment to ${a[2]}`)
     } else if (mode === 'merge') {
       const merged = mergeManifests({ outDir: a[0] })
       for (const [name, m] of Object.entries(merged)) {
         console.log(`Wrote ${APPS[name].manifest} for ${m.version}: ${Object.keys(m.platforms).join(', ')}`)
       }
     } else {
-      throw new Error('usage: make-shell-manifests.mjs windows|macos|merge … [--app nest|twig]')
+      throw new Error('usage: make-shell-manifests.mjs windows|macos|android|merge … [--app nest|twig]')
     }
   } catch (err) {
     console.error(err.message)

@@ -14,7 +14,7 @@ import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { windowsAssets, macosAssets, mergeManifests, installerName, dmgName, macUpdateName } from '../../tooling/make-shell-manifests.mjs'
+import { windowsAssets, macosAssets, androidAssets, mergeManifests, installerName, dmgName, macUpdateName, apkName } from '../../tooling/make-shell-manifests.mjs'
 import { pickUpdateRelease } from '../../shared/update-feed.mjs'
 
 const results = []
@@ -46,17 +46,19 @@ const tgz = make('Redstart Nest.app.tar.gz', 'fake app tarball', 'TUFDU0lH')
 const twigSetup = make(`Redstart Twig_${V}_x64-setup.exe`, 'MZ fake twig installer', 'VFdJR1dJTg==')
 const twigDmg = make(`Redstart Twig_${V}_aarch64.dmg`, 'fake twig dmg')
 const twigTgz = make('Redstart Twig.app.tar.gz', 'fake twig tarball', 'VFdJR01BQw==')
+const apk = make('app-universal-release.apk', 'PK fake apk', 'QVBLU0lH')
 
 // Each build job writes into its own folder; the release job's download
 // merges them into one.
 const winOut = path.join(tmp, 'win'), macOut = path.join(tmp, 'mac'), rel = path.join(tmp, 'release')
-const twigWinOut = path.join(tmp, 'twig-win'), twigMacOut = path.join(tmp, 'twig-mac')
+const twigWinOut = path.join(tmp, 'twig-win'), twigMacOut = path.join(tmp, 'twig-mac'), androidOut = path.join(tmp, 'android')
 const w = windowsAssets({ version: V, installer: setup, outDir: winOut, now })
 const m = macosAssets({ version: V, dmg, appTarGz: tgz, outDir: macOut })
 const tw = windowsAssets({ version: V, installer: twigSetup, outDir: twigWinOut, now, app: 'twig' })
 const tm = macosAssets({ version: V, dmg: twigDmg, appTarGz: twigTgz, outDir: twigMacOut, app: 'twig' })
+const ta = androidAssets({ version: V, apk, outDir: androidOut })
 fs.mkdirSync(rel)
-for (const d of [winOut, macOut, twigWinOut, twigMacOut]) for (const f of fs.readdirSync(d)) fs.copyFileSync(path.join(d, f), path.join(rel, f))
+for (const d of [winOut, macOut, twigWinOut, twigMacOut, androidOut]) for (const f of fs.readdirSync(d)) fs.copyFileSync(path.join(d, f), path.join(rel, f))
 const merged = mergeManifests({ outDir: rel, now })
 const manifest = merged.nest
 
@@ -110,6 +112,20 @@ test('🔍 each Tauri app finds the shared release by its own manifest', () => {
   assert(pickUpdateRelease([nestOnly], { currentVersion: '1.0.0-alpha.6', manifest: 'twig-latest.json' }) === null, 'Twig took a release without its manifest')
 })
 
+test("🔍 twig-android-latest.json is Android's own, and only Android's", () => {
+  const a = merged['twig-android']
+  assert(ta.file === apkName(V) && ta.file === `Redstart-Twig-Android-${V}-arm64.apk`, ta.file)
+  assert(fs.existsSync(path.join(rel, ta.file)), 'APK not copied')
+  assert(a?.version === V, 'android manifest version')
+  assert(JSON.stringify(Object.keys(a.platforms)) === '["android-aarch64"]', JSON.stringify(a.platforms))
+  assert(a.platforms['android-aarch64'].url === BASE + ta.file && a.platforms['android-aarch64'].signature === 'QVBLU0lH', 'android entry')
+  assert(fs.existsSync(path.join(rel, 'twig-android-latest.json')), 'twig-android-latest.json not written')
+  assert(!JSON.stringify(merged.twig).includes('android') && !Object.keys(merged.twig.platforms).includes('android-aarch64'), "the APK leaked into desktop Twig's manifest")
+  assert(!fs.readdirSync(rel).some((f) => /-latest\..+\.json$/.test(f)), 'fragments were published too')
+  const release = { tag_name: V, draft: false, assets: fs.readdirSync(rel).map((name) => ({ name })) }
+  assert(pickUpdateRelease([release], { currentVersion: '1.0.0-alpha.6', manifest: 'twig-android-latest.json' })?.tag === V, 'Android misses it')
+})
+
 test('fragments from different versions are refused, not merged', () => {
   const d = path.join(tmp, 'mixed')
   fs.mkdirSync(d)
@@ -123,7 +139,9 @@ test('fragments from different versions are refused, not merged', () => {
 test('a build without a signature is refused, not published unsigned', () => {
   fs.rmSync(`${setup}.sig`)
   fs.rmSync(`${tgz}.sig`)
+  fs.rmSync(`${apk}.sig`)
   for (const run of [
+    () => androidAssets({ version: V, apk, outDir: path.join(tmp, 'o3') }),
     () => windowsAssets({ version: V, installer: setup, outDir: path.join(tmp, 'o1'), now }),
     () => macosAssets({ version: V, dmg, appTarGz: tgz, outDir: path.join(tmp, 'o2') }),
   ]) {
