@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { mascotSrc, type LocalNetworkState } from '$lib/utils/twig';
+	import { mascotSrc, twigPlatform, type LocalNetworkState } from '$lib/utils/twig';
 	// Shares the login page's shell (see LoginForm.svelte) so the pre-chat states
 	// — loading, connection error — look like one continuous screen. The chat is
 	// never revealed behind this; the layout gates on it.
@@ -38,6 +38,10 @@
 		onRetry,
 		onOpenSettings
 	}: Props = $props();
+
+	// Twig for Android: the usual reason Nest is out of reach is the phone being
+	// off the home Wi-Fi, so the waiting and not-found states say so.
+	const onPhone = twigPlatform() === 'android';
 
 	const subtitle = $derived(
 		retrying
@@ -107,6 +111,11 @@
 						<p class="mt-1 text-xs text-zinc-400">
 							Make sure Redstart Nest is running and a model has been started, then try again.
 						</p>
+						{#if onPhone}
+							<p class="mt-1 text-xs text-zinc-400">
+								Your phone has to be on the same Wi-Fi as Redstart Nest; mobile data can't reach it.
+							</p>
+						{/if}
 					</div>
 				{/if}
 				<div class="flex w-full flex-col gap-2">
@@ -139,6 +148,11 @@
 				<p class="text-center text-xs text-zinc-500">
 					Retrying every 10 seconds. Start Redstart Nest and this will connect on its own.
 				</p>
+				{#if onPhone}
+					<p class="text-center text-xs text-zinc-500">
+						Your phone has to be on the same Wi-Fi as Redstart Nest; mobile data can't reach it.
+					</p>
+				{/if}
 			{/if}
 		{/if}
 	</div>

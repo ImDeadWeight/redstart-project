@@ -212,6 +212,17 @@
 
 	const RETRY_INTERVAL_MS = 10_000;
 	const RETRY_WINDOW_MS = 120_000;
+	// One attempt's limit. Without it a request that never answers held the
+	// first attempt, and with it the plain "nesting" spinner, for minutes: on
+	// mobile data, Nest's name points at a home-network address that nothing
+	// answers (seen on Android, 2026-12-03). After this the screen says it is
+	// retrying, and later offers Retry.
+	const ATTEMPT_TIMEOUT_MS = 8_000;
+
+	/** attemptConnect, bounded: a hung request counts as a failed attempt. */
+	function boundedAttempt(): Promise<boolean> {
+		return raceTimeout(attemptConnect(), ATTEMPT_TIMEOUT_MS).catch(() => false);
+	}
 
 	/** Retrying in the background; drives the loading screen's "retrying" text. */
 	let retrying = $state(false);
@@ -279,7 +290,7 @@
 	/** Attempt, then keep attempting on an interval until the window elapses. */
 	async function connectWithRetries() {
 		retriesExhausted = false;
-		if (await attemptConnect()) {
+		if (await boundedAttempt()) {
 			retrying = false;
 			return;
 		}
@@ -291,7 +302,7 @@
 			// A URL entered in Settings, or a QR deep link, resolves this from
 			// elsewhere — stop rather than fighting whatever the user just did.
 			if (isConnected()) break;
-			if (await attemptConnect()) break;
+			if (await boundedAttempt()) break;
 		}
 
 		retrying = false;
@@ -301,7 +312,7 @@
 	async function initApp() {
 		// One attempt before revealing the UI, so an already-running server
 		// connects instantly with no flash of a "retrying" message.
-		await attemptConnect();
+		await boundedAttempt();
 		appReady = true;
 
 		// Not connected yet: keep trying in the background while the loading
