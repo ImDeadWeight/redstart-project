@@ -621,8 +621,12 @@
 				{#if sidebarTriggerShown}
 					{#if mounted}
 						<div in:fade={{ duration: 200 }}>
+							<!-- z-900 keeps it over a page it overlaps. With Android's
+							     band nothing reaches it, so it drops to z-40, under
+							     dialogs and sheets (z-50): New task's full-screen
+							     form had it sitting on its title. -->
 							<Sidebar.Trigger
-								class="transition-left absolute left-0 z-900 duration-200 ease-linear {sidebarOpen
+								class="transition-left absolute left-0 {triggerBand ? 'z-40' : 'z-900'} duration-200 ease-linear {sidebarOpen
 									? 'left-[calc(var(--sidebar-width)+0.75rem)] max-md:hidden'
 									: 'left-0!'}"
 								style="translate: 1rem 1rem;"
