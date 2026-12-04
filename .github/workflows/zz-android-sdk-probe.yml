@@ -1,0 +1,17 @@
+name: Android SDK probe (temporary)
+on:
+  push:
+    branches: [claude/android-sdk-probe]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdk" --version
+          ls "$ANDROID_HOME/cmdline-tools" "$ANDROID_HOME/platforms"
+          yes | "$sdk" --licenses >/dev/null || true
+          echo "== stable channel"
+          "$sdk" --list 2>/dev/null | grep -oE 'platforms;android-[^ |]+' | sort -uV | tail -n 8
+          echo "== all channels"
+          "$sdk" --list --channel=3 2>/dev/null | grep -oE 'platforms;android-[^ |]+' | sort -uV | tail -n 8
