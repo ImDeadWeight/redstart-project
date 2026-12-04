@@ -20,7 +20,7 @@
 
 import * as http from 'http'
 import * as crypto from 'crypto'
-import { authenticate, getAuthRequired, surfacePermitted, roleFor, hasAdminAccess } from './auth.mjs'
+import { authenticate, getAuthRequired, surfacePermitted, roleFor, hasAssistantAdminAccess } from './auth.mjs'
 import { resolveEffectiveConfig, narrowConfig, DENY_ALL } from './permissions.mjs'
 import * as webFetchTool from './web-fetch-tool.mjs'
 import * as postgresTool from './postgres-tool.mjs'
@@ -351,9 +351,9 @@ function configFor(account) {
       ? narrowConfig(activeToolsConfig, DENY_ALL)
       : activeToolsConfig
   // Launch profiles are an administrator's (redstart-info plan piece 4): no
-  // role grants them, so they are switched off here for everyone else, auth
-  // off included (nobody is an administrator then). The tool checks again.
-  if (cfg?.launchProfiles?.enabled && !hasAdminAccess(account)) {
+  // role grants them, so they are switched off here for everyone else. With
+  // sign-in off they are on: there is nobody else. The tool checks again.
+  if (cfg?.launchProfiles?.enabled && !hasAssistantAdminAccess(account)) {
     return { ...cfg, launchProfiles: { ...cfg.launchProfiles, enabled: false } }
   }
   return cfg

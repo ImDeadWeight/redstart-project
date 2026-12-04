@@ -4,7 +4,7 @@
 // NEW launch profile Nest computed, after an administrator approves it.
 // =============================================================================
 // What is pinned here (plan, piece 4 "Tests"):
-//   - administrators only; with auth off nobody is one; not offered to others
+//   - administrators only, or anyone with sign-in off; not offered to others
 //   - never overwrites (any case), never takes a path, never takes a number
 //     or additionalArgs from the model
 //   - the context is clamped to the trained context and to what fits
@@ -38,6 +38,7 @@ const { inferenceThreads } = await import('../daemon/ipc/profiles.mjs')
 const { deferredCapabilities, isDeferredTool, DEFERRED_BY_DEFAULT } = await import('../daemon/tool-deferral.mjs')
 const { CAPABILITY_CONFIG_KEY } = await import('../daemon/permissions.mjs')
 const logger = await import('../daemon/logger.mjs')
+const auth = await import('../daemon/auth.mjs')
 logger.initLogger(path.join(tmpDir, 'logs'))
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -145,9 +146,34 @@ await test('administrators only: a user is refused and nothing is written', asyn
   eq(JSON.stringify(store), before, 'store')
 })
 
-await test('auth off is not an administrator', async () => {
+await test('hasAssistantAdminAccess (also mcp-server configFor and redstart_info): admins, or anyone with sign-in off', async () => {
+  try {
+    auth.setAuthRequired(true)
+    eq([OWNER, USER, null].map(auth.hasAssistantAdminAccess), [true, false, false], 'sign-in on')
+    auth.setAuthRequired(false)
+    eq([OWNER, USER, null].map(auth.hasAssistantAdminAccess), [true, false, true], 'sign-in off')
+  } finally {
+    auth.setAuthRequired(true)
+  }
+})
+
+await test('no account with sign-in ON is refused (broken plumbing, not auth off)', async () => {
+  auth.setAuthRequired(true)
   const r = await call(ARGS, null)
   assert(r.isError && /Only an administrator/.test(text(r)), text(r))
+})
+
+await test('with sign-in off, anyone can save a profile (user, 2026-12-03)', async () => {
+  reset()
+  auth.setAuthRequired(false)
+  try {
+    const r = await call({ ...ARGS, name: 'Auth off 4B' }, null)
+    assert(!r.isError, text(r))
+    assert(store.profiles['Auth off 4B'], 'not saved')
+  } finally {
+    auth.setAuthRequired(true)
+    reset()
+  }
 })
 
 await test('switched off: not listed, and a direct call is refused', async () => {
@@ -380,7 +406,13 @@ await test('the preview scans the hardware first when nothing has', async () => 
 await test('anyone else, and a tool with no preview, get 404', async () => {
   reset()
   eq((await route('POST', '/approvals/preview', USER, { tool: 'propose_launch_profile', args: ARGS })).status, 404, 'user')
-  eq((await route('POST', '/approvals/preview', null, { tool: 'propose_launch_profile', args: ARGS })).status, 404, 'auth off')
+  eq((await route('POST', '/approvals/preview', null, { tool: 'propose_launch_profile', args: ARGS })).status, 404, 'no account, sign-in on')
+  auth.setAuthRequired(false)
+  try {
+    eq((await route('POST', '/approvals/preview', null, { tool: 'propose_launch_profile', args: ARGS })).status, 200, 'sign-in off')
+  } finally {
+    auth.setAuthRequired(true)
+  }
   eq((await route('POST', '/approvals/preview', OWNER, { tool: 'delete_file', args: { path: 'x' } })).status, 404, 'no summarizer')
   eq((await route('GET', '/approvals/preview', OWNER)).handled, false, 'GET')
 })

@@ -47,7 +47,7 @@ import { embedTexts, embedServerStatus } from './embed-server.mjs'
 import { configDir } from './platform-paths.mjs'
 import { appVersion } from './build-info.mjs'
 import { logEvent } from './logger.mjs'
-import { hasAdminAccess } from './auth.mjs'
+import { hasAssistantAdminAccess } from './auth.mjs'
 import { gatherState, formatInstallation, sectionsFor } from './installation-state.mjs'
 
 export const TOOL_NAME = 'redstart_info'
@@ -247,9 +247,9 @@ export async function callTool(name, args, _cfg, ctx) {
   // Live state, read beside the search rather than after it: the hardware
   // wait and the server's health probe overlap the index sync.
   const sections = sectionsFor(query)
-  // Auth off is not an administrator: the data plane is then open to anyone
-  // who can reach it (workflow-routes.mjs makes the same call).
-  const admin = hasAdminAccess(ctx?.account ?? null)
+  // An administrator, or sign-in off: profiles and the network are shown to
+  // whoever may propose a profile (launch-profile-tool.mjs).
+  const admin = hasAssistantAdminAccess(ctx?.account ?? null)
   const live = gatherState({ sections, admin }).catch(() => null)
   const embed = embedder()
   let pending = 0
