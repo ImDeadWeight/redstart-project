@@ -132,9 +132,11 @@ Redstart Nest each offer a complete filesystem, on different computers.
 - [ ] With a folder granted, ask "write notes.md" in a conversation where the model has previously
       used server-side tools. It should write locally and say which machine it wrote to.
 - [ ] **With a folder granted**, the model is offered the eight `fs_*` tools and **not** Nest's
-      server-side file tools (`read_text_file`, `write_file`, `edit_file`, …). Only one filesystem
+      server-side File System tools (`write_file`, `edit_file`, …). Only one filesystem
       at a time — that is the precedence rule, and it is keyed on capability identity rather than
-      tool names.
+      tool names. Nest's Documents tools (`read_file`, `list_files`, `create_document`) are still
+      offered beside the `fs_*` ones, as `read_document` was before 2026-12-04: they read the
+      server's files, and their descriptions say so.
 - [ ] **With no folder granted**, the reverse: no `fs_*` tools, and Nest's file tools *are* offered.
       Server-created files still arrive as downloads.
 - [ ] Documents, Vault, Git and SQLite stay available in both cases — precedence applies only to

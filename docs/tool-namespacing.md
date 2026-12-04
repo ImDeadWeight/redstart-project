@@ -11,11 +11,11 @@ Every tool name the model can see comes from one of two places, and the name has
 
 | Source | Naming | Example |
 |---|---|---|
-| A **Redstart Nest capability** | the provider's own names, unprefixed | `read_text_file`, `vault_search`, `postgres_query` |
+| A **Redstart Nest capability** | the provider's own names, unprefixed | `read_file`, `vault_search`, `postgres_query` |
 | A **client application** | prefixed with the app's namespace | `fs_read_file` (Twig), `ys_*`, `bp_*`, `gh_*` |
 | An installed **plugin** | `<plugin-id>__<tool-name>` — double underscore | `comfyui_mcp__enqueue_workflow` |
 
-**Plugins use a third naming scheme, not the client-app one.** A single underscore is a client-app prefix; a plugin's namespace is a **double** underscore, deliberately — many built-in tool names already contain a single underscore (`read_text_file`, `postgres_query`), so a single-underscore plugin prefix would be ambiguous the moment `capabilityForTool()` tried to parse it back out. The registry also refuses a plugin id containing `__` at install time, and refuses one that collides with a built-in capability id, a client-app id, or a built-in tool name outright — so a plugin can never produce a name that reads as belonging to either of the other two sources.
+**Plugins use a third naming scheme, not the client-app one.** A single underscore is a client-app prefix; a plugin's namespace is a **double** underscore, deliberately — many built-in tool names already contain a single underscore (`write_file`, `postgres_query`), so a single-underscore plugin prefix would be ambiguous the moment `capabilityForTool()` tried to parse it back out. The registry also refuses a plugin id containing `__` at install time, and refuses one that collides with a built-in capability id, a client-app id, or a built-in tool name outright — so a plugin can never produce a name that reads as belonging to either of the other two sources.
 
 Reserved app prefixes:
 
@@ -40,7 +40,7 @@ client and llama-server already agree on. So a ban is a flat name match across e
 simultaneously.
 
 That has a consequence people find surprising: **a ban cannot be scoped to one app.** If
-Yellowscript shipped a `read_text_file`, banning it would also strip Nest's `read_text_file` from every
+Yellowscript shipped a `write_file`, banning it would also strip Nest's `write_file` from every
 request, for every client, on that profile. The namespace is the only thing making a ban targetable.
 
 The failure mode is not hypothetical. Nest's File System capability *used* to use `fs_*` names —
@@ -73,7 +73,7 @@ Registering the app also makes it appear in **Tools → Banned Tools** automatic
 ## Adding tools to a Nest capability
 
 1. Use the provider's natural names — no prefix. Local models call standard names
-   (`read_text_file`, `write_file`) far more reliably than bespoke schemas, which is why the
+   (`write_file`, `edit_file`) far more reliably than bespoke schemas, which is why the
    filesystem capability moved to the upstream server in the first place.
 2. Add every name to `CAPABILITY_TOOL_NAMES[<capability>]` **and** classify each in `TOOL_CLASSES`.
    The permission gate reads `classifyTool()`, and an unclassified tool defaults to `read` — for a

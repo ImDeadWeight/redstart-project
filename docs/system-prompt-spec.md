@@ -250,8 +250,8 @@ schema.
 
 The `tool_policy` block carries only what schemas cannot express:
 
-- preference between overlapping tools (*prefer `read_document` over filesystem
-  reads for anything under the documents folder*)
+- preference between overlapping tools, where two really overlap (there were
+  two file readers until 2026-12-04; `read_file` is the one now)
 - confirmation requirements (*confirm before creating or overwriting*)
 - failure handling (*report tool errors verbatim; do not retry destructive calls*)
 - when to reach for a tool at all (*use `run_python` for arithmetic*; *call `ask_user`
@@ -313,11 +313,11 @@ meant to recover from says three things, in order:
 The cross-tool cases live in `shared/agent-core/teaching.mjs`, so the browser,
 the daemon's task runner and Nest's MCP server give one answer. That answer is a
 tool name that does not exist here: a namespaced spelling of a real one
-(`functions.read_document`), a name from training (`read_file`, `bash`,
+(`functions.read_file`), a name from training (`cat`, `bash`,
 `TodoWrite`), or a near-miss typo. A call to a name nothing owns runs nothing,
 so the browser answers it without a permission card. Tool-specific cases stay
 with their tools, next to the hints already there: `run_python` trying to start
-a program, `read_document` on a type it cannot read (an image goes to
+a program, `read_file` on a type it cannot read (an image goes to
 `view_image`), and `use_skill` given a tool's name, which now lists the caller's
 own skills.
 
