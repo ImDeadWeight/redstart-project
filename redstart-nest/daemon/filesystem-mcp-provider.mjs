@@ -458,21 +458,19 @@ function withDownloadMarker(result, rootDir, requestedPath) {
 const NOT_FOUND_RE = /ENOENT|no such file or directory/i
 
 /**
- * One line for a "no such file" error whose path is in this conversation's
- * workspace, or null.
+ * One line for a "no such file" error whose bare name is a file attached to
+ * this conversation, or null.
  *
- * Attachments are saved to chats/<conversationId>/ in the caller's DOCUMENTS
- * folder; these tools work on the File System folder, a different root. The
- * attachment note says so, and models reach for read_text_file and move_file
- * anyway: in the agent bench of 2026-11-11 the 4B's docs-two-sources and
- * multi-chain ended on a bare ENOENT ("the file was not attached?"), and
- * docs-rename spent its ten turns between move_file and write_file. The bare
- * error cannot tell "wrong name" from "wrong tool". This can, because it
- * looks: a path argument that is a file in the workspace, or that starts
- * with the workspace's own chats/<id>/ prefix.
+ * Attachments are saved to chats/<conversationId>/ in the caller's folder,
+ * and the user (so the model) calls them by name. In the agent bench of
+ * 2026-11-11 the 4B's docs-two-sources and multi-chain ended on a bare ENOENT
+ * ("the file was not attached?"). Until 2026-12-03 these tools worked on a
+ * different folder and this line said they could not reach the file; they
+ * work in the same folder since (unified-files plan D1), so it gives the path
+ * that does reach it. Phase 2's read_file resolves a bare name itself.
  *
- * Names only tools that are enabled. Reads nothing but whether the file
- * exists, in the caller's own verified conversation.
+ * Reads nothing but whether the file exists, in the caller's own verified
+ * conversation.
  *
  * @param {string} errorText
  * @param {object} args the call's arguments
@@ -482,8 +480,8 @@ const NOT_FOUND_RE = /ENOENT|no such file or directory/i
  */
 export function attachmentHint(errorText, args, cfg, ctx) {
   const conversationId = ctx?.conversationId
-  const docsRoot = cfg?.documents?.enabled ? cfg.documents.outputDir : null
-  if (!NOT_FOUND_RE.test(errorText ?? '') || !docsRoot || !conversationId || !isWellFormedConversationId(conversationId)) return null
+  const root = cfg?.fileSystem?.rootDir
+  if (!NOT_FOUND_RE.test(errorText ?? '') || !root || !conversationId || !isWellFormedConversationId(conversationId)) return null
   if (!args || typeof args !== 'object') return null
 
   const prefix = `${workspaceRelative(conversationId)}/`
@@ -492,31 +490,19 @@ export function attachmentHint(errorText, args, cfg, ctx) {
     if (PATH_STRING_KEYS.has(key) && typeof value === 'string') candidates.push(value)
     else if (PATH_ARRAY_KEYS.has(key) && Array.isArray(value)) candidates.push(...value.filter((v) => typeof v === 'string'))
   }
-  let found = null
-  let usedPrefix = false
   for (const raw of candidates) {
     const given = raw.split('\\').join('/').replace(/^\.\//, '')
-    const name = given.startsWith(prefix) ? given.slice(prefix.length) : given
-    if (given.startsWith(prefix)) usedPrefix = true
-    if (!name || found) continue
+    if (!given || given.startsWith(prefix)) continue
     try {
-      const userRoot = resolveUserRoot(docsRoot, ctx?.account)
-      const full = resolveWithinRoot(userRoot, `${prefix}${name}`)
-      if (fs.existsSync(full) && fs.statSync(full).isFile()) found = name
+      const full = resolveWithinRoot(resolveUserRoot(root, ctx?.account), `${prefix}${given}`)
+      if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+        return `("${given}" is attached to this chat. Its path is ${JSON.stringify(`${prefix}${given}`)}.)`
+      }
     } catch {
       // not contained, or no such folder: not an attachment
     }
   }
-  if (!found && !usedPrefix) return null
-
-  const python = !!cfg?.python?.enabled
-  const cannot = 'The File System tools work on a different folder and cannot reach it'
-  if (found) {
-    const ways = [`read it with read_document(${JSON.stringify(found)})`]
-    if (python) ways.push('use run_python to read, rename or delete it by name')
-    return `("${found}" is a file in this conversation's workspace, where attachments are saved. ${cannot}: ${ways.join(', or ')}.)`
-  }
-  return `(${prefix} is this conversation's workspace, in the documents folder. ${cannot}${python ? ': use run_python to write, rename or delete files there by name' : ''}.)`
+  return null
 }
 
 /** The result with attachmentHint's line added to its text, when there is one. */
@@ -539,25 +525,25 @@ const MAX_NAMED_ATTACHMENTS = 8
  * The result of a search or listing that found nothing, with one line added
  * when this conversation has attached files; otherwise the result unchanged.
  *
- * attachmentHint covers a read of a file that is not here. A model that
+ * attachmentHint covers a read of a file that is not there. A model that
  * LOOKS first gets a success, "No matches found", and no error to hang a
  * hint on: in the agent bench of 2026-11-11 (results T19-49-58, docs-rename)
  * Qwen3-4B ran search_files("*.txt"), got exactly that, and told the user
  * the three attached reports could not be found. Nothing is added when the
- * search found something: the user's File System folder has its own files,
- * and a listing of them is a complete answer.
+ * search found something: a listing of the account's files is a complete
+ * answer.
  */
 export function withEmptyLookHint(name, result, cfg, ctx) {
   if (!LOOKING_TOOLS.has(name) || result?.isError || !Array.isArray(result?.content)) return result
   const first = result.content.find((p) => p?.type === 'text' && typeof p.text === 'string')
   if (!first || !FOUND_NOTHING.has(first.text.trim())) return result
   const conversationId = ctx?.conversationId
-  const docsRoot = cfg?.documents?.enabled ? cfg.documents.outputDir : null
-  if (!docsRoot || !conversationId || !isWellFormedConversationId(conversationId)) return result
+  const root = cfg?.fileSystem?.rootDir
+  if (!root || !conversationId || !isWellFormedConversationId(conversationId)) return result
 
   let names
   try {
-    const ws = resolveWithinRoot(resolveUserRoot(docsRoot, ctx?.account), workspaceRelative(conversationId))
+    const ws = resolveWithinRoot(resolveUserRoot(root, ctx?.account), workspaceRelative(conversationId))
     names = fs.readdirSync(ws, { recursive: true, withFileTypes: true })
       .filter((d) => d.isFile())
       .map((d) => path.relative(ws, path.join(d.parentPath ?? d.path, d.name)).split(path.sep).join('/'))
@@ -568,9 +554,7 @@ export function withEmptyLookHint(name, result, cfg, ctx) {
   if (names.length === 0) return result
 
   const shown = names.slice(0, MAX_NAMED_ATTACHMENTS).join(', ') + (names.length > MAX_NAMED_ATTACHMENTS ? `, and ${names.length - MAX_NAMED_ATTACHMENTS} more` : '')
-  const ways = [`read one with read_document(${JSON.stringify(names[0])})`]
-  if (cfg?.python?.enabled) ways.push('use run_python to read, rename or delete them by name')
-  const hint = `(The files attached to this conversation are not in this folder. They are in the conversation's workspace, which the File System tools cannot reach: ${shown}. To work with them, ${ways.join(', or ')}.)`
+  const hint = `(This chat's attached files are in ${JSON.stringify(`${workspaceRelative(conversationId)}/`)}: ${shown}.)`
   return { ...result, content: result.content.map((p) => (p === first ? { ...p, text: [p.text, hint].join('\n') } : p)) }
 }
 

@@ -673,7 +673,7 @@ export function toolDefs(cfg) {
       description:
         'Create a new document, data file, or script and save it to the local documents folder, where the user can download it. ' +
         'Arguments: title, content, format, and optionally filename. Give filename when the user named the file (e.g. "thanks.md"); otherwise the name comes from title. There is no path argument: the folder is fixed by the server. ' +
-        'The documents folder is a SEPARATE store from the File System capability: read it back with read_document, not read_text_file, and do not expect list_directory to show it. ' +
+        'Read it back with read_document, which also extracts .docx and .pdf. ' +
         'For the prose formats (markdown, docx, pdf) format content with simple markdown: "# Heading", "## Subheading", "- bullet", blank lines between paragraphs, ' +
         'and markdown pipe tables ("| A | B |" then "| --- | --- |" then one line per row) which are rendered as real tables in .docx and .pdf. ' +
         `For every other format (${[...VERBATIM_FORMATS].join(', ')}) content is written to the file exactly as supplied: put the raw source or data in content, ` +
@@ -691,7 +691,7 @@ export function toolDefs(cfg) {
     },
     {
       name: 'read_document',
-      description: `Read a file in your documents folder on the Redstart server, or attached to this conversation: any text file (notes, data, code, config) plus .pdf, .docx and .xlsx — including anything create_document just wrote. This is a SEPARATE store from the File System capability, so use this rather than read_text_file for documents. Spreadsheets are rendered as one text table per sheet. Long documents are returned in chunks — follow the offset instructions at the end of a truncated result to read more.`,
+      description: `Read a file in your documents folder on the Redstart server, or attached to this conversation: any text file (notes, data, code, config) plus .pdf, .docx and .xlsx — including anything create_document or the File System tools just wrote. Use this rather than read_text_file for .pdf, .docx and .xlsx: it extracts their text. Spreadsheets are rendered as one text table per sheet. Long documents are returned in chunks — follow the offset instructions at the end of a truncated result to read more.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -714,11 +714,12 @@ export function toolDefs(cfg) {
     },
     {
       name: 'list_documents',
-      // The File System sentence (2026-11-18): asked to delete a file in the
-      // File System folder, Ornith listed this folder twice, did not see it,
-      // and gave up ("I don't have a tool to delete files"). read_document and
-      // create_document already said the stores are separate; this one did not.
-      description: `List the files in your documents folder on the Redstart server that read_document can read (text, code, data, .pdf, .docx, .xlsx), with sizes. This is not the File System folder: a file there does not show up here, and reading, writing, moving or deleting it takes the File System tools (list_directory, read_text_file, write_file, delete_file).`,
+      // Until 2026-12-03 this said the File System folder was a different
+      // one (Ornith, 2026-11-18, listed this folder for a File System file and
+      // gave up). There is one folder now (unified-files plan D1); what is
+      // left to say is which tools change files, for a model that lists here
+      // and then looks for a way to delete.
+      description: `List the files in your documents folder on the Redstart server that read_document can read (text, code, data, .pdf, .docx, .xlsx), with sizes, including this conversation's attachments (under chats/). The File System tools (write_file, edit_file, delete_file) work on the same files.`,
       inputSchema: { type: 'object', properties: {} },
     },
   ]
@@ -877,26 +878,22 @@ export async function callTool(name, args, cfg, ctx) {
     // resolves it against the documents folder. Without this line a created
     // document is unreachable from a browser client.
     const relativePath = path.relative(docCfg.outputDir, outputPath).split(path.sep).join('/')
-    // The middle line exists because the documents folder and the File System
-    // capability are SEPARATE STORES with different roots, and nothing else in
-    // the tool surface says so. A model that creates a document and then
-    // reaches for read_text_file to check its work gets ENOENT, then burns
-    // several calls listing both roots trying to work out where the file went.
-    // Naming the right tool at the moment the file is created is what stops
-    // that, so it is stated here rather than only in the tool descriptions.
+    // The second sentence names the tool that reads the file back. Until
+    // 2026-12-03 it also said the File System tools could not see it: they
+    // had a folder of their own then (unified-files plan D1). read_document
+    // is still the one that extracts a .docx or .pdf.
     return {
       content: [{
         type: 'text',
         text:
           `[FILE: ${relativePath}]\n` +
-          `Created "${relativePath}" in the documents folder. To read it back, use read_document ` +
-          `with path "${relativePath}" — the File System tools (read_text_file, list_directory) ` +
           // No absolute path. This text used to end "Document created:
           // <outputPath>", which gave every account's model the server's
           // folder layout and the owner's OS user name (seen in the agent
           // bench, 2026-11-11, run as a role-user account). The File System
           // provider strips the same thing from its results.
-          `use a different root and cannot see documents.`,
+          `Created "${relativePath}" in the documents folder. To read it back, use read_document ` +
+          `with path "${relativePath}".`,
       },
       // Phase 2: the same file as an MCP resource link, which the chat UI
       // draws as a download chip. The [FILE:] line above stays for clients

@@ -87,7 +87,7 @@
     },
     {
       "name": "create_document",
-      "description": "Create a new document, data file, or script and save it to the local documents folder, where the user can download it. Arguments: title, content, format, and optionally filename. Give filename when the user named the file (e.g. \"thanks.md\"); otherwise the name comes from title. There is no path argument: the folder is fixed by the server. The documents folder is a SEPARATE store from the File System capability: read it back with read_document, not read_text_file, and do not expect list_directory to show it. For the prose formats (markdown, docx, pdf) format content with simple markdown: \"# Heading\", \"## Subheading\", \"- bullet\", blank lines between paragraphs, and markdown pipe tables (\"| A | B |\" then \"| --- | --- |\" then one line per row) which are rendered as real tables in .docx and .pdf. For every other format (text, csv, json, html, python, javascript, powershell) content is written to the file exactly as supplied: put the raw source or data in content, with no markdown fences, no title heading, and no explanation around it — the result has to be a valid file of that type on its own.",
+      "description": "Create a new document, data file, or script and save it to the local documents folder, where the user can download it. Arguments: title, content, format, and optionally filename. Give filename when the user named the file (e.g. \"thanks.md\"); otherwise the name comes from title. There is no path argument: the folder is fixed by the server. Read it back with read_document, which also extracts .docx and .pdf. For the prose formats (markdown, docx, pdf) format content with simple markdown: \"# Heading\", \"## Subheading\", \"- bullet\", blank lines between paragraphs, and markdown pipe tables (\"| A | B |\" then \"| --- | --- |\" then one line per row) which are rendered as real tables in .docx and .pdf. For every other format (text, csv, json, html, python, javascript, powershell) content is written to the file exactly as supplied: put the raw source or data in content, with no markdown fences, no title heading, and no explanation around it — the result has to be a valid file of that type on its own.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -129,7 +129,7 @@
     },
     {
       "name": "read_document",
-      "description": "Read a file in your documents folder on the Redstart server, or attached to this conversation: any text file (notes, data, code, config) plus .pdf, .docx and .xlsx — including anything create_document just wrote. This is a SEPARATE store from the File System capability, so use this rather than read_text_file for documents. Spreadsheets are rendered as one text table per sheet. Long documents are returned in chunks — follow the offset instructions at the end of a truncated result to read more.",
+      "description": "Read a file in your documents folder on the Redstart server, or attached to this conversation: any text file (notes, data, code, config) plus .pdf, .docx and .xlsx — including anything create_document or the File System tools just wrote. Use this rather than read_text_file for .pdf, .docx and .xlsx: it extracts their text. Spreadsheets are rendered as one text table per sheet. Long documents are returned in chunks — follow the offset instructions at the end of a truncated result to read more.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -165,7 +165,7 @@
     },
     {
       "name": "list_documents",
-      "description": "List the files in your documents folder on the Redstart server that read_document can read (text, code, data, .pdf, .docx, .xlsx), with sizes. This is not the File System folder: a file there does not show up here, and reading, writing, moving or deleting it takes the File System tools (list_directory, read_text_file, write_file, delete_file).",
+      "description": "List the files in your documents folder on the Redstart server that read_document can read (text, code, data, .pdf, .docx, .xlsx), with sizes, including this conversation's attachments (under chats/). The File System tools (write_file, edit_file, delete_file) work on the same files.",
       "inputSchema": {
         "type": "object",
         "properties": {}

@@ -288,34 +288,32 @@ await test('🔍 the conversation fallback never reaches another account\'s work
   }
 })
 
-await test('a File System "no such file" on an attached file says where the file is and which tool reaches it', async () => {
+await test('a File System "no such file" on an attached file\'s bare name gives the path that reaches it', async () => {
   // Agent bench, 2026-11-11: read_text_file("budget.csv") came back as a bare
-  // ENOENT and the model told the user the file was never attached.
+  // ENOENT and the model told the user the file was never attached. Since
+  // 2026-12-03 File System works in the same folder (unified-files D1), so the
+  // hint gives the chat folder's path rather than another tool.
   const { attachmentHint, withAttachmentHint } = await import('../daemon/filesystem-mcp-provider.mjs')
-  const cfg = { ...docsCfg, python: { enabled: true } }
+  const cfg = { ...docsCfg, fileSystem: { enabled: true, rootDir: dirs.docs } }
   const inConv = { account: ALICE, conversationId: 'conv-alice-1' } // holds readings.csv (above)
   const enoent = (p) => `ENOENT: no such file or directory, open '${p}'`
 
-  const hint = attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, cfg, inConv)
-  assert(/^\("readings\.csv" is a file in this conversation's workspace/.test(hint ?? ''), `no hint: ${hint}`)
-  assert(hint.includes('read_document("readings.csv")') && hint.includes('run_python'), `tools not named: ${hint}`)
+  eq(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, cfg, inConv), '("readings.csv" is attached to this chat. Its path is "chats/conv-alice-1/readings.csv".)', 'hint')
+  assert(!/different folder|cannot reach/.test(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, cfg, inConv)), 'still says the File System cannot reach it')
   // move_file's arguments, and read_multiple_files' list
   assert(attachmentHint(enoent('readings.csv'), { source: 'readings.csv', destination: 'r.csv' }, cfg, inConv), 'source not checked')
-  assert(attachmentHint(enoent('x'), { paths: ['nope.txt', 'sub/notes.txt'] }, cfg, inConv)?.includes('"sub/notes.txt"'), 'paths not checked')
-  // The path list_documents prints, given to a File System tool
-  const viaPrefix = attachmentHint(enoent('x'), { path: 'chats/conv-alice-1/new.txt', content: 'x' }, cfg, inConv)
-  assert(viaPrefix?.startsWith("(chats/conv-alice-1/ is this conversation's workspace"), `prefix: ${viaPrefix}`)
-  // Python off: not named
-  assert(!attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, docsCfg, inConv).includes('run_python'), 'named a tool that is off')
+  assert(attachmentHint(enoent('x'), { paths: ['nope.txt', 'sub/notes.txt'] }, cfg, inConv)?.includes('"chats/conv-alice-1/sub/notes.txt"'), 'paths not checked')
+  // A path already under the chat folder that is missing is just missing.
+  eq(attachmentHint(enoent('x'), { path: 'chats/conv-alice-1/new.txt', content: 'x' }, cfg, inConv), null, 'a missing chat-folder path')
 
   // Silent when it would be wrong: a name that is not attached, another error,
-  // no conversation, another conversation, another account, Documents off.
+  // no conversation, another conversation, another account, File System off.
   eq(attachmentHint(enoent('typo.csv'), { path: 'typo.csv' }, cfg, inConv), null, 'a name that is nowhere')
   eq(attachmentHint('EACCES: permission denied', { path: 'readings.csv' }, cfg, inConv), null, 'not a missing file')
   eq(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, cfg, ctx(ALICE)), null, 'no conversation')
   eq(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, cfg, { account: ALICE, conversationId: 'conv-alice-2' }), null, 'another conversation')
   eq(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, cfg, { account: BOB, conversationId: 'conv-alice-1' }), null, 'another account')
-  eq(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, { python: { enabled: true } }, inConv), null, 'Documents off')
+  eq(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, docsCfg, inConv), null, 'File System off')
   eq(attachmentHint(enoent('x'), { path: '../../../etc/passwd' }, cfg, inConv), null, 'a path that climbs out')
 
   // On the result: added to an error, never to a success.
@@ -331,14 +329,12 @@ await test('a File System search that finds nothing names the conversation\'s at
   // Agent bench, 2026-11-11: search_files("*.txt") answered "No matches
   // found", a success, and the model reported the attachments missing.
   const { withEmptyLookHint } = await import('../daemon/filesystem-mcp-provider.mjs')
-  const cfg = { ...docsCfg, python: { enabled: true } }
+  const cfg = { ...docsCfg, fileSystem: { enabled: true, rootDir: dirs.docs } }
   const inConv = { account: ALICE, conversationId: 'conv-alice-1' } // readings.csv, sub/notes.txt, alice-secret-plan.md
   const ok = (text) => ({ content: [{ type: 'text', text }] })
 
   const out = textOf(withEmptyLookHint('search_files', ok('No matches found'), cfg, inConv))
-  assert(out.startsWith('No matches found\n(The files attached to this conversation are not in this folder.'), out)
-  assert(out.includes('alice-secret-plan.md, readings.csv, sub/notes.txt'), `names: ${out}`)
-  assert(out.includes('read_document("alice-secret-plan.md")') && out.includes('run_python'), `tools: ${out}`)
+  eq(out, 'No matches found\n(This chat\'s attached files are in "chats/conv-alice-1/": alice-secret-plan.md, readings.csv, sub/notes.txt.)', 'hint')
   // An empty listing and an empty tree, as they arrive.
   for (const [name, empty] of [['list_directory', '.'], ['search_files', 'No matches found']]) {
     assert(textOf(withEmptyLookHint(name, ok(empty), cfg, inConv)).includes('readings.csv'), `${name} "${empty}" got no hint`)

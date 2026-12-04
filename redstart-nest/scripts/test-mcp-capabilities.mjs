@@ -530,7 +530,9 @@ async function main() {
     })
     const text = res.result.content[0].text
     assert(text.includes('read_document'), `result does not name read_document: ${text}`)
-    assert(/read_text_file/.test(text), `result does not warn off the File System tools: ${text}`)
+    // One folder since 2026-12-03 (unified-files D1): the File System tools
+    // can see it, and the result no longer says they cannot.
+    assert(!/different root|cannot see/.test(text), `result still warns off the File System tools: ${text}`)
   })
 
   await test('round trip: create_document (python) then read_document returns the source', async () => {

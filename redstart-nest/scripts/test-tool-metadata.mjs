@@ -160,7 +160,7 @@ await test('the BM25 document reads the name as words and carries the tags', () 
 await test('a search result row carries category and store (the provider adds the schema)', () => {
   const row = retrieval.toolSearchResult(tool)
   assert(JSON.stringify(Object.keys(row)) === JSON.stringify(['name', 'category', 'store', 'description']), JSON.stringify(row))
-  assert(row.category === 'files' && row.store.includes('File System'), JSON.stringify(row))
+  assert(row.category === 'files' && row.store.includes('your files'), JSON.stringify(row))
 })
 
 fs.rmSync(tmp, { recursive: true, force: true })

@@ -15,8 +15,10 @@
  * since learned to look in the conversation's workspace). About 45 of the 35B's 57
  * tool errors were that, and it cost the 4B docs-rename and multi-chain. So
  * the note now says, for each tool family that is OFFERED, how it reaches the
- * files, and says outright that the File System tools cannot. Tools that are
- * not offered are not named: a small model calls what it is told about.
+ * files. Until 2026-12-03 it said the File System tools could not; they work
+ * in the same folder since (unified-files plan D1), and the note gives them
+ * the chat folder's path. Tools that are not offered are not named: a small
+ * model calls what it is told about.
  */
 
 // How each block of the note opens. It was exported for tool retrieval, which
@@ -69,7 +71,9 @@ export function attachmentNote({ saved, failed = [], conversationId, hasTool, fi
 		const fsOffered = fileSystemTools.filter((t) => hasTool(t));
 		if (fsOffered.length > 0) {
 			const named = fsOffered.slice(0, 3).join(', ');
-			lines.push(`- The File System tools (${named}${fsOffered.length > 3 ? ', ...' : ''}) work on a different folder and cannot see ${plural ? 'these files' : 'this file'}.`);
+			// The same folder since 2026-12-03 (unified-files plan D1): they
+			// reach the files by the chat folder's path, not by name.
+			lines.push(`- The File System tools (${named}${fsOffered.length > 3 ? ', ...' : ''}) reach ${plural ? 'them' : 'it'} under this chat's folder: ${JSON.stringify(`chats/${conversationId}/${first}`)}.`);
 		}
 		parts.push(`${lines.join('\n')}]`);
 	}

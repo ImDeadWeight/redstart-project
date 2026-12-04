@@ -813,10 +813,14 @@ if (bench) {
 
   await test("fixtures are announced with chat-ui's attachment note; no note without fixtures", async () => {
     const withFx = nest.state.completionBodies.find((b) => b.messages[0].content.startsWith('[script:read]'))
-    eq(withFx.messages[0].content,
-      // The core's note, for the tools this fake offers (read_file and
-      // write_file are File System names; no run_python, no read_document).
-      "[script:read] What is the secret in data.txt?\n\n[Attached files saved to this chat's workspace: data.txt, nested/inline.txt\n- The File System tools (write_file) work on a different folder and cannot see these files.]",
+    // The core's note, for the tools this fake offers (read_file and
+    // write_file are File System names; no run_python, no read_document). The
+    // File System line carries the run's own conversation id.
+    const content = withFx.messages[0].content
+    const id = /"chats\/([^/]+)\/data\.txt"/.exec(content)?.[1]
+    assert(id && id.startsWith('bench-read-'), content)
+    eq(content,
+      `[script:read] What is the secret in data.txt?\n\n[Attached files saved to this chat's workspace: data.txt, nested/inline.txt\n- The File System tools (write_file) reach them under this chat's folder: "chats/${id}/data.txt".]`,
       'user message')
     const without = nest.state.completionBodies.find((b) => b.messages[0].content.startsWith('[script:write]'))
     eq(without.messages[0].content, '[script:write] Put 42 in out/answer.txt.', 'no note')

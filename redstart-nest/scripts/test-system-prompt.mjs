@@ -356,7 +356,7 @@ await test('tool-text arms: a is today\'s prompt byte for byte; b adds its line;
   assert(!c.includes('try the tool first') && c.includes(ARM_C_ASK_PROMPT_LINE), 'arm c replaces the ask line')
   assert(c.includes('Which tool for what:') && c.includes('- A fact only the user knows') && c.includes('found with search_tools and called with call_tool'), 'arm c: the map, File System reached through the catalog')
   assert(!c.includes('- Public facts: web_search'), 'arm c named web_search, which the request does not carry')
-  assert(!at('c').includes('- Files in the File System folder'), 'arm c named the File System with no way to reach it')
+  assert(!at('c').includes('- Writing, editing or deleting your files'), 'arm c named the File System with no way to reach it')
   // The tool side: arm a is the same object; b and c swap or append by name.
   const ask = { name: 'ask_user', description: 'old' }
   assert(withArmText(ask, 'a') === ask, 'arm a copied a tool')

@@ -34,7 +34,7 @@
 /** The categories, in one list (the lint in test-tool-metadata.mjs). */
 export const TOOL_CATEGORIES = Object.freeze([
   'documents',   // the documents library and the chat workspace's files
-  'files',       // the File System folder
+  'files',       // the File System tools (the Documents folder since 2026-12-03)
   'code',        // running code
   'data',        // databases
   'web',         // the public web
@@ -58,7 +58,8 @@ const CATEGORY_SET = new Set(TOOL_CATEGORIES)
 export const METADATA_LIMITS = Object.freeze({ tags: 12, tagChars: 32, useWhenChars: 200, storeChars: 80 })
 
 const S = {
-  fileSystem: 'the File System folder on the Redstart server',
+  // The Documents folder since 2026-12-03 (unified-files plan D1).
+  fileSystem: 'your files on the Redstart server (attachments under chats/)',
   workspace: "this chat's workspace",
   documents: 'the documents library (and this chat\'s attached files)',
   postgres: 'the connected Postgres database',
@@ -97,14 +98,14 @@ export const BUILTIN_TOOL_METADATA = Object.freeze({
   list_documents: { category: 'documents', store: S.documents, tags: ['files', 'uploads', 'attachments', 'what documents'], useWhen: 'finding which documents exist' },
   search_documents: { category: 'documents', store: S.documents, tags: ['find in documents', 'policy', 'handbook', 'look up', 'which document says'], useWhen: 'a fact is somewhere in the user\'s own documents' },
 
-  // the File System folder
-  read_text_file: { category: 'files', store: S.fileSystem, tags: FS_READ_TAGS, useWhen: 'reading a text file in the File System folder, not an attachment' },
-  write_file: { category: 'files', store: S.fileSystem, tags: ['save', 'create file', 'overwrite'], useWhen: 'writing a file in the File System folder' },
-  edit_file: { category: 'files', store: S.fileSystem, tags: ['change', 'modify', 'replace', 'patch', 'config'], useWhen: 'changing part of a file in the File System folder' },
-  create_directory: { category: 'files', store: S.fileSystem, tags: ['folder', 'mkdir', 'new folder'], useWhen: 'making a folder in the File System folder' },
-  list_directory: { category: 'files', store: S.fileSystem, tags: ['folder', 'ls', 'what files'], useWhen: 'seeing what is in a folder of the File System folder' },
-  search_files: { category: 'files', store: S.fileSystem, tags: ['find file', 'by name', 'locate', 'glob'], useWhen: 'finding a file in the File System folder by its name' },
-  delete_file: { category: 'files', store: S.fileSystem, tags: ['delete', 'remove', 'rm', 'recycle bin', 'trash'], useWhen: 'deleting a file in the File System folder' },
+  // the File System tools: the account's Documents folder (unified-files D1)
+  read_text_file: { category: 'files', store: S.fileSystem, tags: FS_READ_TAGS, useWhen: 'reading a plain text file in your files (a pdf, docx or xlsx: read_document)' },
+  write_file: { category: 'files', store: S.fileSystem, tags: ['save', 'create file', 'overwrite'], useWhen: 'writing a file in your files' },
+  edit_file: { category: 'files', store: S.fileSystem, tags: ['change', 'modify', 'replace', 'patch', 'config'], useWhen: 'changing part of a file in your files' },
+  create_directory: { category: 'files', store: S.fileSystem, tags: ['folder', 'mkdir', 'new folder'], useWhen: 'making a folder in your files' },
+  list_directory: { category: 'files', store: S.fileSystem, tags: ['folder', 'ls', 'what files'], useWhen: 'seeing what is in a folder of your files' },
+  search_files: { category: 'files', store: S.fileSystem, tags: ['find file', 'by name', 'locate', 'glob'], useWhen: 'finding a file in your files by its name' },
+  delete_file: { category: 'files', store: S.fileSystem, tags: ['delete', 'remove', 'rm', 'recycle bin', 'trash'], useWhen: 'deleting a file in your files' },
 
   // code
   generate_image: { category: 'images', store: S.workspace, tags: ['image', 'picture', 'draw', 'paint', 'illustration', 'photo', 'generate', 'create', 'render', 'art', 'logo'], useWhen: 'the user asks for a picture to be made' },
