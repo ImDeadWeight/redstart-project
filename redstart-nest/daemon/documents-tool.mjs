@@ -3,14 +3,16 @@
 // =============================================================================
 // Redstart Nest — MCP Provider: Documents (create + read)
 // =============================================================================
-// One admin-configured folder (cfg.documents.outputDir), two directions:
+// One admin-configured folder (cfg.documents.outputDir), each account's own
+// part of it being "your files" to the model, two directions:
 //   - create_document writes a deliverable: rendered prose (.docx / .pdf /
 //     .md) or a verbatim source or data file (.txt / .csv / .json / .html /
 //     .py / .js / .ps1). The model supplies a title, never a path — the
 //     filename is derived server-side.
-//   - read_document / list_documents let the model read source material the
-//     user drops into the same folder, extracted on-device with pure-JS
-//     parsers (pdf-parse, mammoth, exceljs) — no network egress.
+//   - read_file / list_files / view_image let the model read what is there,
+//     extracted on-device with pure-JS parsers (pdf-parse, mammoth, exceljs)
+//     — no network egress. The File System capability writes to the same
+//     files (filesystem-mcp-provider.mjs).
 // Nothing here executes what it writes; a script is a downloadable file like
 // any other deliverable. Note that the script formats include .ps1 and .js,
 // which files-api.mjs refuses on UPLOAD to this same folder — see the comment
@@ -33,7 +35,9 @@ import { resolveUserRoot } from './user-scope.mjs'
 import { fileLink } from './tool-result-links.mjs'
 import { inspectImageFile, IMAGE_EXTENSIONS } from './image-info.mjs'
 import { isWellFormedConversationId, workspaceRelative } from './conversation-workspace.mjs'
+import { TRASH_DIR_NAME } from './trash.mjs'
 import { modelHasVision } from './linked-images.mjs'
+import { resolveProjectPath, projectFolders, PROJECT_PATH_PREFIX } from './project-paths.mjs'
 import { getUpstreamPort } from './completion-activity.mjs'
 
 // Whether the model loaded on this server reads images. A seam so the suite
@@ -47,7 +51,10 @@ const FORMATS = [
   'text', 'csv', 'json', 'html',
   'python', 'javascript', 'powershell',
 ]
-const TOOL_NAMES = ['create_document', 'read_document', 'list_documents', 'view_image']
+// read_file and list_files were read_document and list_documents until the
+// unified-files plan's Phase 2 (2026-12-04), when the File System's own
+// read_text_file and list_directory were retired too: one name per job.
+const TOOL_NAMES = ['create_document', 'read_file', 'list_files', 'view_image']
 // Code, config and data files are text (2026-11-18): Ornith's runs hit 103
 // "Unsupported file type .mjs" errors reading a small Node project, a file
 // any reader of text could open. extractText also reads an unlisted file
@@ -57,12 +64,6 @@ const CODE_AND_CONFIG_EXTENSIONS = [
   '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.css', '.scss', '.sql', '.sh', '.bat',
   '.java', '.c', '.h', '.cpp', '.cs', '.go', '.rs', '.rb', '.php', '.r',
   '.xml', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.conf', '.tsv', '.rst', '.tex',
-]
-const READABLE_EXTENSIONS = [
-  '.pdf', '.docx', '.xlsx',
-  '.txt', '.md', '.csv', '.json', '.html',
-  '.py', '.js', '.ps1', '.log',
-  ...CODE_AND_CONFIG_EXTENSIONS,
 ]
 
 // Format -> file extension.
@@ -453,7 +454,7 @@ function sheetToText(worksheet) {
 }
 
 // Exported so the file explorer can offer previews through the same on-device
-// extraction the model's read_document uses — .pdf/.docx/.xlsx are parsed
+// extraction the model's read_file uses — .pdf/.docx/.xlsx are parsed
 // locally, so a preview never sends anything off the machine.
 export async function extractText(filePath) {
   const extension = path.extname(filePath).toLowerCase()
@@ -488,12 +489,13 @@ export async function extractText(filePath) {
 }
 
 /**
- * What to do instead when read_document cannot read a file's type (the
- * teaching pattern, shared/agent-core/teaching.mjs). The bench saw read_document
- * refused 103 times in 327 runs (scripts/agent-bench/lib/misuse.mjs), and the
- * usual next call was read_document on the same file again. An image has a
- * tool of its own in this same capability. Anything else is said plainly, so
- * the model stops retrying. Exported for the suite.
+ * What to do instead when read_file cannot read a file's type (the teaching
+ * pattern, shared/agent-core/teaching.mjs). The bench saw read_document (as
+ * read_file was called until the unified-files plan's Phase 2) refused 103
+ * times in 327 runs (scripts/agent-bench/lib/misuse.mjs), and the usual next
+ * call was the same read on the same file again. An image has a tool of its
+ * own in this same capability. Anything else is said plainly, so the model
+ * stops retrying. Exported for the suite.
  *
  * @param {unknown} docPath
  */
@@ -511,12 +513,12 @@ const isFile = (p) => fs.existsSync(p) && fs.statSync(p).isFile()
  *
  * A file attached to a chat is saved as chats/<conversationId>/<name> in the
  * caller's documents folder, and the user (and so the model) calls it by its
- * name. In the agent bench of 2026-11-11 read_document by bare name was the
- * most common tool error on both models: 9 of the 4B's 25 errors, in 7 of 24
+ * name. In the agent bench of 2026-11-11 reading by bare name was the most
+ * common tool error on both models: 9 of the 4B's 25 errors, in 7 of 24
  * tasks, although the attachment note spells the full path out. Two tasks
  * ended there, with the model telling the user the file was never attached.
- * So a path that is not in the documents folder is looked for in the
- * conversation's own workspace before it is reported missing.
+ * So the conversation's own workspace is always one of the places a read
+ * looks (resolveForRead, below).
  *
  * Only ever the caller's own conversation: mcp-server.mjs has checked that
  * the id belongs to this account, and the path is contained like any other.
@@ -531,26 +533,103 @@ function inConversationWorkspace(docCfg, docPath, conversationId) {
   }
 }
 
-async function readDocument(docCfg, args, conversationId) {
-  const { path: docPath, offset } = args || {}
-  if (!docPath || typeof docPath !== 'string') {
-    return { isError: true, content: [{ type: 'text', text: 'Missing required argument: path' }] }
-  }
+const OUTSIDE = 'Path is outside your files'
+const errorResult = (text) => ({ isError: true, content: [{ type: 'text', text }] })
 
+/**
+ * Where a read (read_file, view_image) finds the file it was given: an
+ * absolute path on disk, or null when there is none. Throws when the path
+ * leaves the caller's files.
+ *
+ * A bare name means this chat's file first (unified-files plan U1): a name
+ * the user just attached means that attachment, even when an older file of
+ * the same name sits at the top of their files. Any other path means what it
+ * says, with this chat's folder as the fallback, so "out/plot.png" that
+ * run_python made in it still opens.
+ */
+function resolveForRead(docCfg, docPath, conversationId) {
+  const inChat = inConversationWorkspace(docCfg, docPath, conversationId)
+  if (inChat && !/[\\/]/.test(docPath)) return inChat
+  const filePath = resolveWithinRoot(docCfg.outputDir, docPath)
+  return isFile(filePath) ? filePath : inChat
+}
+
+/** Whether a path names a folder in the caller's files. */
+function isFolder(docCfg, docPath) {
+  try {
+    const p = resolveWithinRoot(docCfg.outputDir, docPath)
+    return fs.existsSync(p) && fs.statSync(p).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The "not found" result for read_file and view_image.
+ *
+ * A bare name in a conversation is most often a file the user attached. When
+ * that file is not on disk (chat-ui saved it nowhere, or the upload failed),
+ * its text or picture still went into the user's message. In the bench chat
+ * of 2026-12-03 the model had the PDF's text in front of it and still called
+ * read_document five times, because "Use list_documents" was the only way
+ * forward it was given. So for a bare name the error says where it looked and
+ * where the contents already are (unified-files plan, Phase 0).
+ */
+function notFound(docPath, conversationId) {
+  const bareName = !/[\\/]/.test(docPath)
+  const lines = [`File not found: ${docPath}.`]
+  if (bareName && conversationId && isWellFormedConversationId(conversationId)) {
+    lines.push(
+      `It is not in your files or in this chat's files. If the user attached it to their message, ` +
+      `its contents were given to you in that message: answer from there, and do not try to open it again. ` +
+      'Otherwise use list_files to see the files that exist.',
+    )
+  } else {
+    lines.push('Use list_files to see the files that exist.')
+  }
+  return errorResult(lines.join(' '))
+}
+
+const isDir = (p) => fs.existsSync(p) && fs.statSync(p).isDirectory()
+const folderResult = (p) => errorResult(`${p} is a folder. See what is in it with list_files {"path": ${JSON.stringify(p)}}.`)
+
+/**
+ * The file a read (read_file, view_image) opens: `{ filePath, relativePath }`
+ * with relativePath as the model and /files/download name it, or
+ * `{ error }`, a result to send back as it is.
+ *
+ * A path under project/ is a project's file (unified-files plan Phase 3),
+ * resolved through project-paths.mjs: only a project this caller reaches,
+ * never a bare-name fallback. Anything else is the caller's own files, with
+ * this chat's folder first for a bare name (resolveForRead).
+ */
+function locateForRead(docCfg, docPath, conversationId) {
+  const proj = resolveProjectPath(docCfg.documentsRoot, docCfg.account, docPath, { ctx: docCfg.ctx })
+  if (proj) {
+    if (!proj.ok) return { error: errorResult(proj.error) }
+    if (proj.listing || isDir(proj.abs)) return { error: folderResult(proj.listing ? PROJECT_PATH_PREFIX : docPath) }
+    if (!isFile(proj.abs)) return { error: errorResult(`File not found: ${docPath}. Use list_files {"path": ${JSON.stringify(proj.prefix)}} to see the project's files.`) }
+    return { filePath: proj.abs, relativePath: `${proj.prefix}/${path.relative(proj.root, proj.abs).split(path.sep).join('/')}` }
+  }
   let filePath
   try {
-    filePath = resolveWithinRoot(docCfg.outputDir, docPath)
+    filePath = resolveForRead(docCfg, docPath, conversationId)
   } catch {
-    return { isError: true, content: [{ type: 'text', text: 'Path is outside the configured documents folder' }] }
+    return { error: errorResult(OUTSIDE) }
   }
-  // The documents folder wins: a path that exists there means what it always
-  // meant.
-  if (!isFile(filePath)) filePath = inConversationWorkspace(docCfg, docPath, conversationId)
-  if (!filePath) {
-    return { isError: true, content: [{ type: 'text', text: `File not found: ${docPath}. Use list_documents to see available files.` }] }
-  }
+  if (!filePath) return { error: isFolder(docCfg, docPath) ? folderResult(docPath) : notFound(docPath, conversationId) }
+  return { filePath, relativePath: path.relative(docCfg.outputDir, filePath).split(path.sep).join('/') }
+}
+
+async function readFile(docCfg, args, conversationId) {
+  const { path: docPath, offset } = args || {}
+  if (!docPath || typeof docPath !== 'string') return errorResult('Missing required argument: path')
+
+  const found = locateForRead(docCfg, docPath, conversationId)
+  if (found.error) return found.error
+  const { filePath } = found
   if (fs.statSync(filePath).size > MAX_READ_FILE_BYTES) {
-    return { isError: true, content: [{ type: 'text', text: `File is larger than the ${(MAX_READ_FILE_BYTES / 1048576).toFixed(0)} MB read limit` }] }
+    return errorResult(`File is larger than the ${(MAX_READ_FILE_BYTES / 1048576).toFixed(0)} MB read limit`)
   }
 
   const text = (await extractText(filePath)).replace(/\r\n/g, '\n')
@@ -560,9 +639,9 @@ async function readDocument(docCfg, args, conversationId) {
   let out = slice
   if (start > 0) out = `[...continuing from character ${start}]\n` + out
   if (start + MAX_READ_CHARS < text.length) {
-    out += `\n\n[Truncated — showing characters ${start}–${start + slice.length} of ${text.length}. Call read_document again with offset=${start + slice.length} for more.]`
+    out += `\n\n[Truncated — showing characters ${start}–${start + slice.length} of ${text.length}. Call read_file again with offset=${start + slice.length} for more.]`
   }
-  if (!out.trim()) out = '[Document contains no extractable text]'
+  if (!out.trim()) out = '[File contains no extractable text]'
   return { content: [{ type: 'text', text: out }] }
 }
 
@@ -583,23 +662,13 @@ export const VIEW_IMAGE_MAX_BYTES = 4 * 1024 * 1024
  */
 async function viewImage(docCfg, args, conversationId) {
   const imgPath = args?.path
-  if (!imgPath || typeof imgPath !== 'string') {
-    return { isError: true, content: [{ type: 'text', text: 'Missing required argument: path' }] }
-  }
-  let filePath
-  try {
-    filePath = resolveWithinRoot(docCfg.outputDir, imgPath)
-  } catch {
-    return { isError: true, content: [{ type: 'text', text: 'Path is outside the configured documents folder' }] }
-  }
-  if (!isFile(filePath)) filePath = inConversationWorkspace(docCfg, imgPath, conversationId)
-  if (!filePath) {
-    return { isError: true, content: [{ type: 'text', text: `File not found: ${imgPath}. Use list_documents to see available files.` }] }
-  }
+  if (!imgPath || typeof imgPath !== 'string') return errorResult('Missing required argument: path')
+  const found = locateForRead(docCfg, imgPath, conversationId)
+  if (found.error) return found.error
+  const { filePath, relativePath } = found
   const info = inspectImageFile(filePath)
   if (!info.ok) return { isError: true, content: [{ type: 'text', text: `${imgPath}: ${info.reason}` }] }
 
-  const relativePath = path.relative(docCfg.outputDir, filePath).split(path.sep).join('/')
   const size = info.width && info.height ? `${info.width}×${info.height} ` : ''
   const kb = Math.round(info.bytes / 1024)
   const lines = [`${relativePath}: ${size}${info.mimeType.slice(6).toUpperCase()}, ${kb} KB.`]
@@ -616,27 +685,107 @@ async function viewImage(docCfg, args, conversationId) {
   return { content: [{ type: 'text', text: lines.join('\n') }, fileLink(relativePath, { bytes: info.bytes, mimeType: info.mimeType })] }
 }
 
-function listDocuments(docCfg) {
+/**
+ * One folder's entries, one level deep (unified-files plan U4), each named
+ * by its full path within the caller's files so it can be passed straight to
+ * read_file: folders end in "/", files carry their size. Folders first, then
+ * files, by name. The recycle bin is not listed: deleted files are not files
+ * the model should find.
+ *
+ * @returns {string[]}
+ */
+function folderLines(root, dir, limit, prefix = '') {
+  const lines = []
+  const entries = fs.readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.name !== TRASH_DIR_NAME)
+    .map((e) => {
+      const full = path.join(dir, e.name)
+      let stat = null
+      try { stat = fs.statSync(full) } catch { /* a dangling link: not listed */ }
+      return { name: e.name, rel: prefix + path.relative(root, full).split(path.sep).join('/'), stat }
+    })
+    .filter((e) => e.stat && (e.stat.isDirectory() || e.stat.isFile()))
+    .sort((a, b) => (+b.stat.isDirectory() - +a.stat.isDirectory()) || a.name.localeCompare(b.name))
+  for (const e of entries) {
+    if (lines.length >= limit) break
+    lines.push(e.stat.isDirectory() ? `${e.rel}/` : `${e.rel}  (${(e.stat.size / 1024).toFixed(1)} KB)`)
+  }
+  if (entries.length > lines.length) lines.push(`[Showing ${lines.length} of ${entries.length} entries]`)
+  return lines
+}
+
+/**
+ * list_files: one folder of the caller's files. Called for the top (no
+ * path), it lists this chat's files first under their own heading, since a
+ * model that lists is usually looking for what the user just attached, and
+ * those live one level further down, in chats/<id>/ (plan U4).
+ */
+function listFiles(docCfg, args, conversationId) {
   const root = path.resolve(docCfg.outputDir)
-  const entries = []
-  // Recursive walk of the configured folder only — readdirSync never follows
-  // the tree outward, and reads of individual files re-check containment.
-  const files = fs.readdirSync(root, { recursive: true, withFileTypes: false })
-  for (const rel of files) {
-    if (entries.length >= MAX_LIST_ENTRIES) break
-    const full = path.join(root, String(rel))
-    let stat
-    try { stat = fs.statSync(full) } catch { continue }
-    if (!stat.isFile()) continue
-    if (!READABLE_EXTENSIONS.includes(path.extname(full).toLowerCase())) continue
-    entries.push(`${String(rel).replace(/\\/g, '/')}  (${(stat.size / 1024).toFixed(1)} KB)`)
+  const asked = typeof args?.path === 'string' ? args.path.trim().replace(/^[\\/]+|[\\/]+$/g, '') : ''
+  const atTop = asked === '' || asked === '.'
+
+  const proj = atTop ? null : resolveProjectPath(docCfg.documentsRoot, docCfg.account, asked, { ctx: docCfg.ctx })
+  if (proj) {
+    if (!proj.ok) return errorResult(proj.error)
+    if (proj.listing) {
+      const lines = projectLines(docCfg)
+      return { content: [{ type: 'text', text: lines.length ? `${PROJECTS_HEADING}:\n${lines.join('\n')}` : 'The user is in no projects, so there are no project files.' }] }
+    }
+    if (!fs.existsSync(proj.abs)) return errorResult(`Folder not found: ${asked}. Use list_files {"path": ${JSON.stringify(proj.prefix)}} to see the project's files.`)
+    if (!fs.statSync(proj.abs).isDirectory()) return errorResult(`${asked} is a file. Open it with read_file {"path": ${JSON.stringify(asked)}}.`)
+    const lines = folderLines(proj.root, proj.abs, MAX_LIST_ENTRIES, `${proj.prefix}/`)
+    const heading = `In ${asked}/ (files of the project ${JSON.stringify(String(proj.folder.project.name))}${proj.folder.writable ? '' : ', which the user can view but not change'})`
+    return { content: [{ type: 'text', text: lines.length ? `${heading}:\n${lines.join('\n')}` : `${heading}: empty.` }] }
   }
-  if (entries.length === 0) {
-    return { content: [{ type: 'text', text: `No readable documents found (looking for ${READABLE_EXTENSIONS.join(', ')}).` }] }
+
+  let dir
+  try {
+    dir = atTop ? root : resolveWithinRoot(root, asked)
+  } catch {
+    return errorResult(OUTSIDE)
   }
-  let text = entries.join('\n')
-  if (entries.length >= MAX_LIST_ENTRIES) text += `\n\n[Showing first ${MAX_LIST_ENTRIES} files]`
-  return { content: [{ type: 'text', text }] }
+  if (!fs.existsSync(dir)) return errorResult(`Folder not found: ${asked}. Use list_files with no path to see the top of your files.`)
+  if (!fs.statSync(dir).isDirectory()) return errorResult(`${asked} is a file. Open it with read_file {"path": ${JSON.stringify(asked)}}.`)
+
+  const sections = []
+  if (atTop && conversationId && isWellFormedConversationId(conversationId)) {
+    const chatDir = path.join(root, workspaceRelative(conversationId))
+    if (fs.existsSync(chatDir)) {
+      const chatLines = folderLines(root, chatDir, MAX_LIST_ENTRIES)
+      if (chatLines.length) {
+        sections.push(`This chat's files (read_file also opens these by name alone):\n${chatLines.join('\n')}`)
+      }
+    }
+  }
+  const lines = folderLines(root, dir, MAX_LIST_ENTRIES)
+  const heading = atTop ? 'Your files' : `In ${asked}/`
+  sections.push(lines.length ? `${heading}:\n${lines.join('\n')}` : `${heading}: empty.`)
+  if (atTop) {
+    const projects = projectLines(docCfg)
+    if (projects.length) sections.push(`${PROJECTS_HEADING}:\n${projects.join('\n')}`)
+  }
+  return { content: [{ type: 'text', text: sections.join('\n\n') }] }
+}
+
+const PROJECTS_HEADING = 'The user\'s projects (files every member shares)'
+
+/**
+ * One line per project this caller reaches, as list_files shows them at the
+ * top and under "project/": its folder path, its name, and what the caller
+ * may do there. The chat's own project first (project-paths.mjs).
+ */
+function projectLines(docCfg) {
+  let folders
+  try {
+    folders = projectFolders(docCfg.account, docCfg.ctx)
+  } catch {
+    return []
+  }
+  const lines = folders.slice(0, MAX_LIST_ENTRIES).map((f) =>
+    `${PROJECT_PATH_PREFIX}/${f.name}/  (${JSON.stringify(String(f.project.name))}${f.current ? ', this chat\'s project' : ''}${f.writable ? '' : ', view only'})`)
+  if (folders.length > lines.length) lines.push(`[Showing ${lines.length} of ${folders.length} projects]`)
+  return lines
 }
 
 // ---------------------------------------------------------------------------
@@ -649,9 +798,9 @@ export function toolDefs(cfg) {
     {
       name: 'create_document',
       description:
-        'Create a new document, data file, or script and save it to the local documents folder, where the user can download it. ' +
-        'Arguments: title, content, format, and optionally filename. Give filename when the user named the file (e.g. "thanks.md"); otherwise the name comes from title. There is no path argument: the folder is fixed by the server. ' +
-        'The documents folder is a SEPARATE store from the File System capability: read it back with read_document, not read_text_file, and do not expect list_directory to show it. ' +
+        'Create a new document, data file, or script and save it to your files on the Redstart server, where the user can download it. ' +
+        'Arguments: title, content, format, and optionally filename. Give filename when the user named the file (e.g. "thanks.md"); otherwise the name comes from title. There is no path argument: it is saved at the top of your files. ' +
+        'Read it back with read_file, which also extracts .docx and .pdf. ' +
         'For the prose formats (markdown, docx, pdf) format content with simple markdown: "# Heading", "## Subheading", "- bullet", blank lines between paragraphs, ' +
         'and markdown pipe tables ("| A | B |" then "| --- | --- |" then one line per row) which are rendered as real tables in .docx and .pdf. ' +
         `For every other format (${[...VERBATIM_FORMATS].join(', ')}) content is written to the file exactly as supplied: put the raw source or data in content, ` +
@@ -668,36 +817,41 @@ export function toolDefs(cfg) {
       },
     },
     {
-      name: 'read_document',
-      description: `Read a file in your documents folder on the Redstart server, or attached to this conversation: any text file (notes, data, code, config) plus .pdf, .docx and .xlsx — including anything create_document just wrote. This is a SEPARATE store from the File System capability, so use this rather than read_text_file for documents. Spreadsheets are rendered as one text table per sheet. Long documents are returned in chunks — follow the offset instructions at the end of a truncated result to read more.`,
+      name: 'read_file',
+      description: 'Read a file in your files on the Redstart server: any text file (notes, data, code, config), and .pdf, .docx and .xlsx, whose text it extracts (a spreadsheet comes back as one table per sheet). A file attached to this chat, or made in it, opens by its name alone. Long files come back in parts: follow the offset note at the end of a cut-off result. For a picture, use view_image.',
       inputSchema: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'File path relative to the documents folder (e.g. "brief.pdf" or "cases/intake-notes.docx"). A file attached to this conversation can be given by its name alone.' },
-          offset: { type: 'number', description: 'Character position to continue reading from (from a previous truncated read)' },
+          path: { type: 'string', description: 'The file\'s path in your files, as list_files shows it (e.g. "brief.pdf" or "cases/intake-notes.docx"). A file attached to this chat can be given by its name alone. A project\'s shared file is under "project/<name>/".' },
+          offset: { type: 'number', description: 'Character position to continue reading from (from a previous cut-off read)' },
         },
         required: ['path'],
+      },
+    },
+    {
+      name: 'list_files',
+      // Until 2026-12-03 list_documents said the File System folder was a
+      // different one (Ornith, 2026-11-18, listed here for a File System file
+      // and gave up). There is one folder now (unified-files plan D1), and
+      // one listing tool for it (Phase 2).
+      description: 'List a folder of your files on the Redstart server, one level at a time: folders end in "/", files show their size. With no path it lists the top of your files, after this chat\'s attached files, and then the user\'s projects, whose shared files are under "project/<name>/". Pass a folder\'s path to look inside it.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Optional: the folder to list, as an earlier list_files showed it (e.g. "cases/" or "project/billing/"). Leave it out for the top.' },
+        },
       },
     },
     {
       name: 'view_image',
-      description: 'Look at an image (PNG, JPEG, WebP or GIF) in your documents folder on the Redstart server or attached to this conversation: a photo, a screenshot, a chart run_python made, a generated picture. The image is shown to you with the result, so you can describe it, read text in it, or check your own work. Only works when the loaded model can read images.',
+      description: 'Look at an image (PNG, JPEG, WebP or GIF) in your files on the Redstart server or attached to this chat: a photo, a screenshot, a chart run_python made, a generated picture. The image is shown to you with the result, so you can describe it, read text in it, or check your own work. Only works when the loaded model can read images.',
       inputSchema: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Image path relative to the documents folder (e.g. "photos/receipt.jpg"). A file attached to this conversation, or made in it, can be given by its name alone.' },
+          path: { type: 'string', description: 'The image\'s path in your files (e.g. "photos/receipt.jpg"). A file attached to this chat, or made in it, can be given by its name alone.' },
         },
         required: ['path'],
       },
-    },
-    {
-      name: 'list_documents',
-      // The File System sentence (2026-11-18): asked to delete a file in the
-      // File System folder, Ornith listed this folder twice, did not see it,
-      // and gave up ("I don't have a tool to delete files"). read_document and
-      // create_document already said the stores are separate; this one did not.
-      description: `List the files in your documents folder on the Redstart server that read_document can read (text, code, data, .pdf, .docx, .xlsx), with sizes. This is not the File System folder: a file there does not show up here, and reading, writing, moving or deleting it takes the File System tools (list_directory, read_text_file, write_file, delete_file).`,
-      inputSchema: { type: 'object', properties: {} },
     },
   ]
 }
@@ -715,8 +869,8 @@ export function toolDefs(cfg) {
 // relative path, which /files/download resolves against the same per-account
 // root on the other side.
 //
-// What this closes: list_documents used to enumerate every readable file in the
-// shared root to every caller, and read_document would then read any of them.
+// What this closes: list_documents (now list_files) used to enumerate every file in the
+// shared root to every caller, and read_document (read_file) would then read any of them.
 // Filenames are server-derived slugs (quarterly-report.md), so they were
 // guessable even without the listing. Now another account's slug resolves
 // inside YOUR folder, finds nothing, and 404s — no ownership check to forget.
@@ -740,17 +894,22 @@ export async function callTool(name, args, cfg, ctx) {
     docCfg = {
       ...configuredCfg,
       outputDir: resolveUserRoot(configuredCfg.outputDir, ctx?.account, { create: true }),
+      // For project/<name>/ paths (project-paths.mjs): the configured root
+      // that holds project_files/, and who is asking from which chat.
+      documentsRoot: configuredCfg.outputDir,
+      account: ctx?.account ?? null,
+      ctx: ctx ?? null,
     }
   } catch (err) {
-    return { isError: true, content: [{ type: 'text', text: `Could not open your documents folder: ${err.message}` }] }
+    return { isError: true, content: [{ type: 'text', text: `Could not open your files: ${err.message}` }] }
   }
 
-  if (name === 'read_document') {
+  if (name === 'read_file') {
     try {
-      return await readDocument(docCfg, args, ctx?.conversationId)
+      return await readFile(docCfg, args, ctx?.conversationId)
     } catch (err) {
       const hint = /^Unsupported file type/.test(err.message) ? unsupportedTypeHint(args?.path) : ''
-      return { isError: true, content: [{ type: 'text', text: `Failed to read document: ${err.message}${hint}` }] }
+      return errorResult(`Failed to read file: ${err.message}${hint}`)
     }
   }
   if (name === 'view_image') {
@@ -760,11 +919,11 @@ export async function callTool(name, args, cfg, ctx) {
       return { isError: true, content: [{ type: 'text', text: `Failed to open image: ${err.message}` }] }
     }
   }
-  if (name === 'list_documents') {
+  if (name === 'list_files') {
     try {
-      return listDocuments(docCfg)
+      return listFiles(docCfg, args, ctx?.conversationId)
     } catch (err) {
-      return { isError: true, content: [{ type: 'text', text: `Failed to list documents: ${err.message}` }] }
+      return errorResult(`Failed to list files: ${err.message}`)
     }
   }
 
@@ -855,26 +1014,21 @@ export async function callTool(name, args, cfg, ctx) {
     // resolves it against the documents folder. Without this line a created
     // document is unreachable from a browser client.
     const relativePath = path.relative(docCfg.outputDir, outputPath).split(path.sep).join('/')
-    // The middle line exists because the documents folder and the File System
-    // capability are SEPARATE STORES with different roots, and nothing else in
-    // the tool surface says so. A model that creates a document and then
-    // reaches for read_text_file to check its work gets ENOENT, then burns
-    // several calls listing both roots trying to work out where the file went.
-    // Naming the right tool at the moment the file is created is what stops
-    // that, so it is stated here rather than only in the tool descriptions.
+    // The second sentence names the tool that reads the file back. Until
+    // 2026-12-03 it also said the File System tools could not see it: they
+    // had a folder of their own then (unified-files plan D1).
     return {
       content: [{
         type: 'text',
         text:
           `[FILE: ${relativePath}]\n` +
-          `Created "${relativePath}" in the documents folder. To read it back, use read_document ` +
-          `with path "${relativePath}" — the File System tools (read_text_file, list_directory) ` +
           // No absolute path. This text used to end "Document created:
           // <outputPath>", which gave every account's model the server's
           // folder layout and the owner's OS user name (seen in the agent
           // bench, 2026-11-11, run as a role-user account). The File System
           // provider strips the same thing from its results.
-          `use a different root and cannot see documents.`,
+          `Created "${relativePath}" in your files. To read it back, use read_file ` +
+          `with path "${relativePath}".`,
       },
       // Phase 2: the same file as an MCP resource link, which the chat UI
       // draws as a download chip. The [FILE:] line above stays for clients

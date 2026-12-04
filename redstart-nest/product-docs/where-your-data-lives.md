@@ -16,14 +16,15 @@ Nest keeps its own settings and your files in two separate folders:
 | Folder | Holds | Windows desktop | macOS desktop | Server install |
 |---|---|---|---|---|
 | **Settings (config)** | accounts, conversations, projects, memories, tasks, profiles, logs, the secret key | `%APPDATA%\redstart\` | `~/Library/Application Support/redstart/` | `<nest dir>/config` |
-| **Files (capability base)** | your Documents folder, and the folders for SQLite, Vault, Git and File System | `Documents\Redstart\` | `~/Redstart/` (or `~/Documents/Redstart/` if it already exists) | `<nest dir>/data` |
+| **Files (capability base)** | your Documents folder (File System works in it too), and the folders for SQLite and Git | `Documents\Redstart\` | `~/Redstart/` (or `~/Documents/Redstart/` if it already exists) | `<nest dir>/data` |
 
 The full list of files is in the Configuration reference.
 
 ## Your documents
 
-Files you upload, attach to a chat, or that the assistant creates go into your own part of the
-Documents folder, which other people cannot read. Each chat also has a workspace for the files made
+Files you upload, attach to a chat, or that the assistant creates or edits go into your own part of
+the Documents folder, which other people cannot read. It is one folder: every file tool sees the same
+files. Each chat also has a workspace for the files made
 in it. A project's files are shared by the project's members.
 
 ## Conversations

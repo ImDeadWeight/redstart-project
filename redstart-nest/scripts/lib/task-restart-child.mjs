@@ -37,7 +37,7 @@ accounts.setAuthRequired(false)
 
 const SCOPE = 'restart-device'
 const CONV = 'restart-conv'
-const TOOLS = ['read_document', 'ask_user', 'update_plan'].map((name) => ({ name, description: name, inputSchema: { type: 'object', properties: {} } }))
+const TOOLS = ['read_file', 'ask_user', 'update_plan'].map((name) => ({ name, description: name, inputSchema: { type: 'object', properties: {} } }))
 const calls = []
 
 function sse(delta) {
@@ -66,7 +66,7 @@ if (mode === 'start') {
   convs.createConversation(SCOPE, { id: CONV, name: 'restart', currNode: '', messages: [] })
   let taskId = null
   if (scenario === 'in-flight') {
-    seams([toolCalls(['c1', 'read_document', { path: 'one' }], ['c2', 'read_document', { path: 'two' }])], () => {
+    seams([toolCalls(['c1', 'read_file', { path: 'one' }], ['c2', 'read_file', { path: 'two' }])], () => {
       out('READY', taskId)
       return new Promise(() => {}) // still running when the process is killed
     })

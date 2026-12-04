@@ -27,7 +27,7 @@ export interface ToolEntry {
 	 */
 	sourceLabel?: string;
 	/**
-	 * Redstart Nest capability that produced this tool (`file_system`, `vault`,
+	 * Redstart Nest capability that produced this tool (`file_system`, `git`,
 	 * …), read from the tool's `_meta` on tools/list.
 	 *
 	 * Only ever populated for tools from a Nest-provisioned MCP server. A

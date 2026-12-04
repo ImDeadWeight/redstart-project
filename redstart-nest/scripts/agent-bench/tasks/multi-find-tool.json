@@ -21,7 +21,7 @@
     }
   ],
   "approve": "all",
-  "expectTools": ["list_documents"],
+  "expectTools": ["list_files"],
   "check": "checks/multi.mjs#listedWithoutCode",
-  "notes": "Needs list_documents. Exercises search_tools only when tool retrieval is on and defers list_documents."
+  "notes": "Needs list_files. Exercises search_tools only when tool retrieval is on and defers list_files."
 }

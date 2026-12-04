@@ -138,9 +138,9 @@ export const ARM_C_ASK_PROMPT_LINE =
 export function armCRoutingMap(has, fileSystemReachable) {
   const lines = []
   if (has('ask_user')) lines.push('- A fact only the user knows (their name, rates, reference numbers, which items or what order they want): ask_user.')
-  if (has('run_python') || has('read_document')) lines.push(`- Files attached to this chat, and files you make with code: ${[has('run_python') && 'run_python (its working folder)', has('read_document') && 'read_document'].filter(Boolean).join(' and ')}.`)
+  if (has('run_python') || has('read_file')) lines.push(`- Files attached to this chat, and files you make with code: ${[has('run_python') && 'run_python (its working folder)', has('read_file') && 'read_file'].filter(Boolean).join(' and ')}.`)
   if (has('create_document')) lines.push('- A finished file for the user to download: create_document, with filename when they named the file.')
-  if (fileSystemReachable) lines.push(`- Files in the File System folder: the File System tools${has('search_tools') ? ', found with search_tools and called with call_tool' : ''}.`)
+  if (fileSystemReachable) lines.push(`- Writing, editing or deleting your files: the File System tools${has('search_tools') ? ', found with search_tools and called with call_tool' : ''}.`)
   if (has('run_python')) lines.push('- Arithmetic, counting, dates and data: run_python, never in your head.')
   if (has('web_search')) lines.push('- Public facts: web_search, then web_fetch to read a result.')
   if (has('memory_search')) lines.push('- What the user told you in an earlier chat: memory_search.')

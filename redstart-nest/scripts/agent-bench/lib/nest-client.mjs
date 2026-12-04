@@ -29,6 +29,14 @@ export const HOST_TOOLS_CAPABILITY = 'redstart/hostTools'
 // daemon/tool-text-arms.mjs TOOL_TEXT_ARM_CAPABILITY.
 export const TOOL_TEXT_ARM_CAPABILITY = 'redstart/toolTextArm'
 const DOCS_SPACE = 'documents'
+
+/**
+ * Where the File System tools write: the account's own Documents folder since
+ * 2026-12-03 (unified-files plan D1), outside chats/. A snapshot of it skips
+ * chats/ (every run's workspace), so only what a tool wrote is counted.
+ */
+export const FS_SPACE = DOCS_SPACE
+export const FS_SNAPSHOT_SKIP = ['chats']
 const MAX_READBACK_BYTES = 1024 * 1024
 // A bench account's File System folder holds what runs leave there: a few
 // files. More than this is someone's real folder.
@@ -265,11 +273,15 @@ export async function connectNest(opts) {
       await req('POST', `/files/upload?${q}`, { body: content, headers: { 'Content-Type': 'application/octet-stream' } })
     },
 
-    /** Write one file into the account's File System folder ('files' space). */
+    /**
+     * Write one file into the account's own folder, outside any chat (a task
+     * fixture's space "files"). That is the Documents space since 2026-12-03:
+     * File System works there and the "files" space is gone (unified-files D1).
+     */
     async seedFsFile(relPath, content) {
       const parts = relPath.split('/')
       const name = parts.pop()
-      const q = new URLSearchParams({ space: 'files', path: parts.join('/') || '.', name })
+      const q = new URLSearchParams({ space: DOCS_SPACE, path: parts.join('/') || '.', name })
       await req('POST', `/files/upload?${q}`, { body: content, headers: { 'Content-Type': 'application/octet-stream' } })
     },
 
@@ -332,7 +344,7 @@ export async function connectNest(opts) {
      * holds more than `limit` entries (a real folder, too big to walk before
      * every task: the caller says so once rather than slowing every run).
      *
-     * @param {string} space 'files' is the File System tools' folder
+     * @param {string} space a storage space id (FS_SPACE is where the File System tools write)
      * @param {number} [limit]
      * @param {string[]} [skip] folders (space-relative paths) not walked
      * @returns {Promise<Map<string, string> | null | false>}

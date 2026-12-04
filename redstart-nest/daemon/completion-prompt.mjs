@@ -22,6 +22,7 @@ import { composePrompt, buildRecallNote } from './system-prompt.mjs'
 import { isLoopNote } from '../../shared/agent-core/loop-note.mjs'
 import { getPromptBlocks } from './prompt-storage.mjs'
 import { getProject } from './projects-storage.mjs'
+import { projectPathFor } from './project-paths.mjs'
 import { skillsForPrompt } from './skills-tool.mjs'
 import { notebookForPrompt } from './notebook-storage.mjs'
 import { getArtifact, isArtifactId } from './artifacts-storage.mjs'
@@ -33,7 +34,11 @@ export function resolveProject(account, claimed) {
   if (typeof claimed !== 'string' || !claimed) return null
   let project = null
   try { project = getProject(account, claimed) } catch { return null }
-  return project ? { id: project.id, name: project.name, instructions: project.instructions } : null
+  if (!project) return null
+  // Where list_files and read_file reach its shared files (project-paths.mjs).
+  let filesPath = null
+  try { filesPath = projectPathFor(account, project.id, { projectId: project.id }) } catch { filesPath = null }
+  return { id: project.id, name: project.name, instructions: project.instructions, filesPath }
 }
 
 // The request's `redstart_artifact` (artifacts plan §10: the artifact open

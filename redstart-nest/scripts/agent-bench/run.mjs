@@ -57,7 +57,7 @@ import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { connectNest, FILES_SNAPSHOT_LIMIT } from './lib/nest-client.mjs'
+import { connectNest, FILES_SNAPSHOT_LIMIT, FS_SPACE, FS_SNAPSHOT_SKIP } from './lib/nest-client.mjs'
 import { findTaskFiles, loadTask } from './lib/task-file.mjs'
 import { runTask, maxReplyTokens, toLlmTools, parseExpectRetrieval, probeRetrievalConfig, retrievalConfigMismatch } from './lib/bench.mjs'
 import { summarize } from './lib/metrics.mjs'
@@ -504,7 +504,7 @@ export function summaryMarkdown(meta, summary) {
     `questions in reply text (--text-asks ${meta.textAsks ?? 'end'}): ${summary.textAsks ?? 0} answered in ${summary.runsThatAskedInText ?? 0} run(s)`,
     '',
     // The trained habits a run fell back on (lib/misuse.mjs).
-    `trained habits: ${summary.misuse?.proseAskRuns ?? 0} run(s) ended asking in reply text with no ask_user · ${summary.misuse?.lookups ?? 0} memory/web lookup(s) · ${summary.misuse?.subprocess ?? 0} run_python try at another program · ${summary.misuse?.unsupportedRead ?? 0} read_document type refusal(s) · ${summary.misuse?.skillAsTool ?? 0} use_skill with a tool's name · ${summary.misuse?.unknownTool ?? 0} call(s) to a tool that does not exist · ${summary.misuse?.repeatedAfterError ?? 0} failed call(s) repeated unchanged`,
+    `trained habits: ${summary.misuse?.proseAskRuns ?? 0} run(s) ended asking in reply text with no ask_user · ${summary.misuse?.lookups ?? 0} memory/web lookup(s) · ${summary.misuse?.subprocess ?? 0} run_python try at another program · ${summary.misuse?.unsupportedRead ?? 0} read_file type refusal(s) · ${summary.misuse?.skillAsTool ?? 0} use_skill with a tool's name · ${summary.misuse?.unknownTool ?? 0} call(s) to a tool that does not exist · ${summary.misuse?.repeatedAfterError ?? 0} failed call(s) repeated unchanged`,
     '',
     // agent-memory plan 0.2: what a run forgets when its context is compacted.
     `repeats: ${num(summary.repeatCallsPerTask)} identical call(s) per task · ${summary.compactions ?? 0} compaction(s) in ${summary.runsCompacted ?? 0} run(s)${summary.repeatsAfterCompaction == null ? '' : ` · ${summary.repeatsAfterCompaction} call(s) repeated after a compaction had folded the first`}`,
@@ -632,7 +632,7 @@ export async function main(argv, io = {}) {
   // One probe of the File System folder: too big to snapshot before every
   // task means no cleanup there, said once.
   let fileSystemSnapshot = true
-  if ((await nest.snapshotFiles('files').catch(() => null)) === false) {
+  if ((await nest.snapshotFiles(FS_SPACE, undefined, FS_SNAPSHOT_SKIP).catch(() => null)) === false) {
     fileSystemSnapshot = false
     const w = `warning: this account's File System folder holds more than ${FILES_SNAPSHOT_LIMIT} entries, so files a model writes there will not be cleaned up after each task. Use a dedicated bench account.`
     warnings.push(w)

@@ -110,13 +110,13 @@ describe('a run on the server is offered artifact_check (found 2026-11-30)', () 
 		type: 'function' as const,
 		function: { name, description: `${name} tool`, parameters: { type: 'object', properties: {} } }
 	});
-	const nest = new Set(['artifact_create', 'artifact_check', 'read_document', 'ask_user']);
+	const nest = new Set(['artifact_create', 'artifact_check', 'read_file', 'ask_user']);
 	const isNest = (n: string) => nest.has(n);
 
 	// Four real builds on Qwen 3.6 (server-run) never checked a page: the task
 	// runner does not offer artifact_check, and this list dropped it as Nest's.
 	it('artifact_check goes as a client tool; the rest of Nest, ask_user and update_plan do not', () => {
-		const defs = ['artifact_create', 'artifact_check', 'read_document', 'ask_user', 'update_plan', 'fs_read_file'].map(def);
+		const defs = ['artifact_create', 'artifact_check', 'read_file', 'ask_user', 'update_plan', 'fs_read_file'].map(def);
 		expect(clientToolsForServerRun(defs, isNest).map((t) => t.name)).toEqual(['artifact_check', 'fs_read_file']);
 	});
 

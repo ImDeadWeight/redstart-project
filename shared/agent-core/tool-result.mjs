@@ -8,7 +8,7 @@
  *
  *   [file: chats/c1/fig-1.png, image/png, 41 KB]
  *
- * which the model can pass to read_document and the UI parses back to draw
+ * which the model can pass to read_file and the UI parses back to draw
  * the file. The format is pinned on both sides by
  * redstart-nest/scripts/test-tool-result-links.mjs and chat-ui's
  * tests/unit/resource-links.test.ts.

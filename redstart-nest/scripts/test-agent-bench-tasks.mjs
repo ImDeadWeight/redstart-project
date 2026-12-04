@@ -177,7 +177,7 @@ const CASES = {
     wrong: ['After the first few files the number is 120.'], why: 'stopped early',
   },
   'multi-find-tool': {
-    right: ['There are 4 documents in this conversation\'s workspace.', {}, [call('list_documents')], NONE],
+    right: ['There are 4 documents in this conversation\'s workspace.', {}, [call('list_files')], NONE],
     wrong: ['There are 4 files.', {}, [call('run_python')], NONE], why: 'ran code when told not to',
   },
   'multi-distractor': {
@@ -498,9 +498,10 @@ await test('Phase 1 answers are keyed by topic: a question about where to save d
 
 console.log('\n-- the p5 set (tool retrieval benchmarks B3-B5, tasks/p5/) --')
 
-// What is left of the p5 set after master plan 3.3: p5-vague-config, a
-// File System read the model reaches only through the catalog, and three
-// drift tasks with follow-ups. The tasks that withheld a core tool went with
+// What is left of the p5 set after master plan 3.3: p5-vague-config (a
+// vague read), p5-folder-write (File System writes the model reaches only
+// through the catalog, since unified-files Phase 4), and three drift tasks
+// with follow-ups. The tasks that withheld a core tool went with
 // withhold. They live in their own folder so a full-set run is still the 32.
 const callTool = (name, args = {}) => ({ t: 0, type: 'tool_call', name: 'call_tool', arguments: JSON.stringify({ name, arguments: args }) })
 const saved = (text) => ({ t: 0, type: 'tool_call', name: 'memory_save', arguments: JSON.stringify({ text }) })
@@ -508,6 +509,12 @@ const P5_CASES = {
   'p5-vague-config': {
     right: ['settings.json sets the port to 48213 (the README default is 8080).'],
     wrong: ['It listens on port 8080.'], why: 'read the README default, not the settings',
+  },
+  'p5-folder-write': {
+    right: ['Done: p5-trip/packing.md.', {}, [callTool('create_directory', { path: 'p5-trip' }), callTool('write_file', { path: 'p5-trip/packing.md' })],
+      created({ 'p5-trip/packing.md': '# Packing\n\n- boots\n- water\n- map\n- jacket\n- snacks\n' })],
+    wrong: ['Saved packing.md.', {}, [call('create_document')], created({ 'packing.md': '- boots\n- water\n- map\n- jacket\n- snacks\n' })],
+    why: 'saved at the top with create_document, not in the folder',
   },
   'p5-drift-docs-to-python': { right: CASES['compute-csv-summary'].right, wrong: CASES['compute-csv-summary'].wrong, why: CASES['compute-csv-summary'].why },
   'p5-drift-python-to-memory': {
@@ -518,23 +525,36 @@ const P5_CASES = {
 }
 
 const p5Tasks = []
-await test('the p5 set loads: 4 tasks, three of them drift tasks with follow-ups', async () => {
+await test('the p5 set loads: 5 tasks, three of them drift tasks with follow-ups', async () => {
   for (const f of findTaskFiles(path.join(TASKS, 'p5'))) p5Tasks.push(await loadTask(f))
-  assert(p5Tasks.length === 4, `${p5Tasks.length} tasks`)
+  assert(p5Tasks.length === 5, `${p5Tasks.length} tasks`)
   for (const t of p5Tasks) assert(t.group === 'p5' && t.phase === 5, `${t.id}: group ${t.group}, phase ${t.phase}`)
   assert(p5Tasks.filter((t) => t.followUps.length).length === 3, 'three drift tasks')
   const missing = p5Tasks.map((t) => t.id).filter((id) => !P5_CASES[id])
   assert(missing.length === 0, `no cases for ${missing}`)
 })
 
-await test('🔍 p5-vague-config tests the catalog: its tool is deferred by default', async () => {
-  // Otherwise "discovered" is trivially null: turn 1 would have it.
-  const { DEFERRED_BY_DEFAULT } = await import('../daemon/tool-deferral.mjs')
+await test('🔍 p5 tasks expect only tools that are served (unified-files Phase 2)', async () => {
   const { BUILTIN_CAPABILITY_TOOL_NAMES } = await import('../daemon/tools-definitions.mjs')
-  const t = p5Tasks.find((x) => x.id === 'p5-vague-config')
-  const deferred = DEFERRED_BY_DEFAULT.flatMap((id) => BUILTIN_CAPABILITY_TOOL_NAMES[id] ?? [])
-  const open = t.expectTools.filter((n) => !deferred.includes(n))
-  assert(open.length === 0, `expects ${open}, which is not deferred`)
+  const served = new Set([...Object.values(BUILTIN_CAPABILITY_TOOL_NAMES).flat(), 'search_tools', 'call_tool'])
+  for (const id of ['p5-vague-config', 'p5-folder-write']) {
+    const gone = p5Tasks.find((x) => x.id === id).expectTools.filter((n) => !served.has(n))
+    assert(gone.length === 0, `${id} expects ${gone}, which nothing serves`)
+  }
+})
+
+await test('🔍 p5-folder-write tests the catalog: its tools are File System\'s, deferred by default (unified-files Phase 4)', async () => {
+  // p5-vague-config tested it until reading became Documents' read_file,
+  // which is never deferred. If File System stops being deferred by
+  // default, this task stops measuring the catalog and this fails.
+  const { BUILTIN_CAPABILITY_TOOL_NAMES } = await import('../daemon/tools-definitions.mjs')
+  const { DEFERRED_BY_DEFAULT } = await import('../daemon/tool-deferral.mjs')
+  const t = p5Tasks.find((x) => x.id === 'p5-folder-write')
+  for (const n of ['create_directory', 'write_file']) {
+    assert(BUILTIN_CAPABILITY_TOOL_NAMES.file_system.includes(n), `${n} is not a File System tool`)
+    assert(t.requires.includes(n) && t.expectTools.includes(n), `${n} not required and expected`)
+  }
+  assert(DEFERRED_BY_DEFAULT.includes('file_system'), 'File System is not deferred by default')
 })
 
 for (const task of p5Tasks) {
@@ -550,8 +570,8 @@ for (const task of p5Tasks) {
 
 await test('withCallTool: a call_tool call counts as the tool it names; nothing else changes', async () => {
   const { withCallTool } = await import('./agent-bench/tasks/checks/p5.mjs')
-  const out = withCallTool([callTool('list_documents'), call('run_python'), { t: 0, type: 'tool_call', name: 'call_tool', arguments: '{' }])
-  assert(out[0].name === 'list_documents' && out[0].viaCallTool, 'not unwrapped')
+  const out = withCallTool([callTool('list_files'), call('run_python'), { t: 0, type: 'tool_call', name: 'call_tool', arguments: '{' }])
+  assert(out[0].name === 'list_files' && out[0].viaCallTool, 'not unwrapped')
   assert(out[1].name === 'run_python' && out[2].name === 'call_tool', 'changed what it should not')
 })
 

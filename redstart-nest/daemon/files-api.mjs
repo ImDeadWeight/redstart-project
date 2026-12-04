@@ -49,20 +49,14 @@ import { logAudit } from './logger.mjs'
 // The capabilities that have per-account storage. `space` is validated against
 // these keys, so a client cannot name an arbitrary config path.
 //
-// There are two because there are two write capabilities with separately
-// configured roots — not as a UI choice. Which one a file lands in depends on
-// which tool the model reached for, so the labels have to say that: "Documents"
-// and "Files" side by side tell a user nothing about where their file went.
+// One per account since 2026-12-03 (unified-files plan D1). There used to be
+// a second, "Workspace", for the File System tools' own folder; those tools
+// now work in Documents, so every file the model or the person makes is here.
 const SPACES = {
   documents: {
     label: 'Documents',
-    description: 'Reports and documents the model writes, plus anything you upload for it to read',
+    description: 'Your files: what you upload or attach, and what the assistant writes',
     pick: (cfg) => cfg?.documents?.outputDir,
-  },
-  files: {
-    label: 'Workspace',
-    description: 'Scripts and project files the model reads and edits',
-    pick: (cfg) => cfg?.fileSystem?.rootDir,
   },
   // Not per account: see the header. Offered only while document search is
   // on for the caller (it is what reads this folder) and their role grants
@@ -319,7 +313,7 @@ async function previewFile(res, config, account, url) {
   if (!PREVIEWABLE.has(path.extname(full).toLowerCase())) return fail(res, 415, 'No preview is available for this file type')
 
   try {
-    // Same on-device extraction the model's read_document uses — .pdf/.docx/
+    // Same on-device extraction the model's read_file uses — .pdf/.docx/
     // .xlsx go through the local parsers, nothing is uploaded anywhere.
     const { extractText } = await import('./documents-tool.mjs')
     const text = await extractText(full)

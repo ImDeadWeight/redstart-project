@@ -34,7 +34,7 @@
 /**
  * The one capability Twig has a local equivalent for.
  *
- * Deliberately narrow. Documents, Vault, Git, SQLite, Postgres and Scholar have
+ * Deliberately narrow. Documents, Git, SQLite, Postgres and Scholar have
  * no Twig counterpart and must stay server-side — `create_document` in
  * particular still writes on the server and returns its `[FILE:]` marker for
  * download, which is correct and should stay that way.

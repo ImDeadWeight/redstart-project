@@ -64,5 +64,5 @@ cannot start, change or delete a profile, and it cannot write over one that exis
   memory`. There is no "always allow" for it. A model that will not fit is refused with the reasons.
 - **Using it:** the new profile appears in the profile list. Choose **Use** to switch to it.
 
-Only administrators can do this; with sign-in off, nobody can. It can be switched off under
+Only administrators can do this, or anyone while sign-in is off. It can be switched off under
 **Tools → Launch profiles**.

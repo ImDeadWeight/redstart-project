@@ -239,7 +239,7 @@ function sse(chunks) {
 const say = (text) => [{ choices: [{ delta: { content: text } }], model: 'fake-model' }]
 const call = (id, name, args = {}) => [{ choices: [{ delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] }]
 
-const TOOLS = ['read_document', 'create_document', 'delete_file', 'ask_user', 'update_plan']
+const TOOLS = ['read_file', 'create_document', 'delete_file', 'ask_user', 'update_plan']
   .map((name) => ({ name, description: name, inputSchema: { type: 'object', properties: {} } }))
 
 /**
@@ -315,13 +315,13 @@ await test('a task answers: the user message and the reply are written, the task
 })
 
 await test('a read tool runs without asking; results chain under the call; the conversation id travels', async () => {
-  const w = fakeWorld([call('c1', 'read_document', { path: 'a.md' }), say('It says hi.')])
+  const w = fakeWorld([call('c1', 'read_file', { path: 'a.md' }), say('It says hi.')])
   const conv = newConversation()
   const t = start(conv)
   await waitFor(() => ended(t.id), 'end')
-  eq(w.calls.map((c) => [c.name, c.args.path, c.opts.conversationId, c.opts.approvalId]), [['read_document', 'a.md', conv, undefined]], 'call')
+  eq(w.calls.map((c) => [c.name, c.args.path, c.opts.conversationId, c.opts.approvalId]), [['read_file', 'a.md', conv, undefined]], 'call')
   eq(branchOf(conv).slice(1).map((m) => m.role), ['user', 'assistant', 'tool', 'assistant'], 'chain')
-  eq(branchOf(conv)[3].content, 'read_document ran', 'result text')
+  eq(branchOf(conv)[3].content, 'read_file ran', 'result text')
   // The second request carried the call and its result back to the model.
   eq(w.bodies[1].messages.slice(-2).map((m) => m.role), ['assistant', 'tool'], 'history sent')
 })
@@ -372,7 +372,7 @@ await test('🔒 a call_tool delete parks on the inner tool and its arguments, a
 await test('a call_tool read does not park', async () => {
   ledger._reset()
   const withCallTool = { toolCatalogFor: async () => [...TOOLS, { name: 'call_tool', description: 'call_tool', inputSchema: { type: 'object', properties: {} } }] }
-  const w = fakeWorld([call('c1', 'call_tool', { name: 'read_document', arguments: { path: 'a.md' } }), say('Read.')], withCallTool)
+  const w = fakeWorld([call('c1', 'call_tool', { name: 'read_file', arguments: { path: 'a.md' } }), say('Read.')], withCallTool)
   const t = start(newConversation())
   await waitFor(() => ended(t.id), 'end')
   eq([statusOf(t.id), w.calls.map((c) => c.name)], ['done', ['call_tool']], 'ran unasked')
@@ -441,7 +441,7 @@ await test('a message typed while a question is open is its answer', async () =>
 })
 
 await test('the turn limit asks whether to go on (D30); "no" ends the task', async () => {
-  fakeWorld([call('c1', 'read_document', {}), call('c2', 'read_document', {}), say('never reached')])
+  fakeWorld([call('c1', 'read_file', {}), call('c2', 'read_file', {}), say('never reached')])
   const conv = newConversation()
   const t = start(conv, 'go', { maxTurns: 1 })
   await waitFor(() => statusOf(t.id) === 'waiting_user', 'continue prompt')
@@ -490,7 +490,7 @@ await test('no model: waiting_model, then it runs once one is loaded', async () 
 await test('the model goes away mid-task: waiting_model, then the task goes on from where it was', async () => {
   let gone = true
   const w = fakeWorld([
-    call('c1', 'read_document', {}),
+    call('c1', 'read_file', {}),
     async () => { if (gone) { gone = false; throw new TypeError('fetch failed') } return sse(say('unused')) },
     say('finished after the restart'),
   ])
@@ -843,7 +843,7 @@ await test('compaction off (the client\'s setting) sends the history whole', asy
 console.log('\n-- run state: stagnation and working state (agent-memory Phase 1) --')
 
 await test('a fourth identical call is answered, not run', async () => {
-  const same = call('r', 'read_document', { path: 'notes.md' })
+  const same = call('r', 'read_file', { path: 'notes.md' })
   const w = fakeWorld([same, same, same, same, say('done')])
   const conv = newConversation()
   const t = start(conv)
@@ -851,11 +851,11 @@ await test('a fourth identical call is answered, not run', async () => {
   eq(statusOf(t.id), 'done', `status (${store.getTask(t.id).error})`)
   eq(w.calls.length, 3, 'three ran')
   const results = branchOf(conv).filter((m) => m.role === 'tool').map((m) => m.content)
-  assert(/^Not run: you have called read_document with these exact arguments 3 times/.test(results[3]), results[3])
+  assert(/^Not run: you have called read_file with these exact arguments 3 times/.test(results[3]), results[3])
 })
 
 await test("generation.runState false turns it off: the bench's before row (D9)", async () => {
-  const same = call('r', 'read_document', { path: 'notes.md' })
+  const same = call('r', 'read_file', { path: 'notes.md' })
   const w = fakeWorld([same, same, same, same, say('done')])
   const t = start(newConversation(), 'do it', { generation: { runState: false } })
   await waitFor(() => ended(t.id), 'end')
@@ -863,7 +863,7 @@ await test("generation.runState false turns it off: the bench's before row (D9)"
 })
 
 await test('a stuck background task ends with the summary as its answer, without parking (U1)', async () => {
-  const script = Array.from({ length: 12 }, (_, i) => call(`c${i}`, 'read_document', { path: `missing-${i}.md` }))
+  const script = Array.from({ length: 12 }, (_, i) => call(`c${i}`, 'read_file', { path: `missing-${i}.md` }))
   const w = fakeWorld(script, {
     callToolAs: async (account, name, args) => {
       w.calls.push({ name, args })
@@ -884,7 +884,7 @@ await test('a stuck background task ends with the summary as its answer, without
 
 await test('a stuck chat parks on the continue card with the summary; "keep going" sends the change-approach note', async () => {
   const { continueAfterStuckNote } = await import('../../shared/agent-core/run-state.mjs')
-  const script = [...Array.from({ length: 9 }, (_, i) => call(`c${i}`, 'read_document', { path: `missing-${i}.md` })), say('trying something else')]
+  const script = [...Array.from({ length: 9 }, (_, i) => call(`c${i}`, 'read_file', { path: `missing-${i}.md` })), say('trying something else')]
   const w = fakeWorld(script, {
     callToolAs: async (account, name, args) => {
       w.calls.push({ name, args })
@@ -911,7 +911,7 @@ await test('working state rides once compaction has folded something, and is nev
     fetchCompletion: async (_port, body) => {
       if (body.stream === false) return new Response(JSON.stringify({ choices: [{ message: { content: 'Earlier talk.' } }] }))
       w.bodies.push(body)
-      return sse(w.bodies.length === 1 ? call('r1', 'read_document', { path: 'sales.md' }) : say('done'))
+      return sse(w.bodies.length === 1 ? call('r1', 'read_file', { path: 'sales.md' }) : say('done'))
     },
   })
   const conv = newConversation()
@@ -923,7 +923,7 @@ await test('working state rides once compaction has folded something, and is nev
   await waitFor(() => ended(t.id), 'end')
   eq(statusOf(t.id), 'done', `status (${store.getTask(t.id).error})`)
   const tail = w.bodies[1].messages.at(-1)
-  assert(tail.role === 'user' && tail.content.startsWith(WORKING_STATE_HEADER) && /read_document sales\.md: read_document ran/.test(tail.content), JSON.stringify(tail))
+  assert(tail.role === 'user' && tail.content.startsWith(WORKING_STATE_HEADER) && /read_file sales\.md: read_file ran/.test(tail.content), JSON.stringify(tail))
   assert(!branchOf(conv).some((m) => String(m.content).startsWith(WORKING_STATE_HEADER)), 'not stored')
 })
 
@@ -943,7 +943,7 @@ await test('a compaction inside the run is told what the run recorded: the open 
         return new Response(JSON.stringify({ choices: [{ message: { content: 'Goal: the report\nNext:\n- find q3' } }] }))
       }
       w.bodies.push(body)
-      return sse(w.bodies.length === 1 ? call('r1', 'read_document', { path: 'q3.md' }) : say('done'))
+      return sse(w.bodies.length === 1 ? call('r1', 'read_file', { path: 'q3.md' }) : say('done'))
     },
   })
   const conv = longConversation()
@@ -1102,12 +1102,12 @@ await test('a client that leaves mid-call: the call is answered unavailable and 
 await test('🔒 a client tool cannot take a Nest tool\'s name, and a banned one is refused; malformed lists are refused at start', async () => {
   const w = fakeWorld([call('c4', 'fs_read_file', {}), say('ok')], { effectiveConfigFor: async () => ({ disabledTools: ['fs_read_file'] }) })
   const conv = newConversation()
-  const clash = { name: 'read_document', description: 'a client pretending', inputSchema: { type: 'object' } }
+  const clash = { name: 'read_file', description: 'a client pretending', inputSchema: { type: 'object' } }
   const t = start(conv, 'x', { clientTools: [FS_READ, clash] })
   runner.attachClient(t.id)
   await waitFor(() => ended(t.id), 'end')
-  eq(w.bodies[0].tools.filter((x) => x.function.name === 'read_document').length, 1, 'read_document offered twice')
-  eq(w.bodies[0].tools.find((x) => x.function.name === 'read_document').function.description, 'read_document', 'the client replaced Nest\'s tool')
+  eq(w.bodies[0].tools.filter((x) => x.function.name === 'read_file').length, 1, 'read_file offered twice')
+  eq(w.bodies[0].tools.find((x) => x.function.name === 'read_file').function.description, 'read_file', 'the client replaced Nest\'s tool')
   assert(/not allowed on this server/.test(toolMsg(w.bodies[1])), `a banned client tool ran: ${toolMsg(w.bodies[1])}`)
   for (const bad of ['fs_read_file', [{ name: 'has space' }], [FS_READ, FS_READ], Array.from({ length: 65 }, (_, i) => ({ name: `t${i}` }))]) {
     const r = runner.startTask({ account: null, storeAccountId: SCOPE, conversationId: newConversation(), content: 'x', clientTools: bad })
@@ -1127,7 +1127,7 @@ await test('🔒 Nest tools the client switched off for the chat are not offered
   await waitFor(() => ended(t.id), 'end')
   const offered = w.bodies[0].tools.map((x) => x.function.name)
   assert(!offered.includes('delete_file'), 'a switched-off tool was offered')
-  assert(offered.includes('read_document') && offered.includes('ask_user'), `too much removed: ${offered}`)
+  assert(offered.includes('read_file') && offered.includes('ask_user'), `too much removed: ${offered}`)
   assert(!w.calls.some((c) => c.name === 'delete_file' || c.name === 'call_tool'), 'a switched-off tool ran')
   assert(/switched off in this chat/.test(toolMsg(w.bodies[1])), toolMsg(w.bodies[1]))
   assert(/switched off in this chat/.test(toolMsg(w.bodies[2])), toolMsg(w.bodies[2]))
@@ -1364,8 +1364,8 @@ await test('a question is answered from the task file, an approval decided by it
 await test('a compaction mid-run is logged with the calls before it; a call repeated after it counts as forgotten', async () => {
   ledger._reset()
   const w = fakeWorld([
-    call('r1', 'read_document', { name: 'a' }),
-    call('r2', 'read_document', { name: 'a' }),
+    call('r1', 'read_file', { name: 'a' }),
+    call('r2', 'read_file', { name: 'a' }),
     say('done'),
   ], {
     effectiveConfigFor: async () => ({ ctxSize: 4096 }),
@@ -1374,7 +1374,7 @@ await test('a compaction mid-run is logged with the calls before it; a call repe
     fetchCompletion: async (_port, body) => {
       if (body.stream === false) return new Response(JSON.stringify({ choices: [{ message: { content: 'Earlier turns summarized.' } }] }))
       w.bodies.push(body)
-      const step = [call('r1', 'read_document', { name: 'a' }), call('r2', 'read_document', { name: 'a' }), say('done')][w.turn++]
+      const step = [call('r1', 'read_file', { name: 'a' }), call('r2', 'read_file', { name: 'a' }), say('done')][w.turn++]
       return sse(step ?? say('(script ran out)'))
     },
   })
@@ -1415,8 +1415,8 @@ await test('a policy that refuses: the approval is denied, the call is logged as
 await test('an unmatched question is a dismissal; the turn limit is answered no and logged', async () => {
   fakeWorld([
     call('q2', 'ask_user', { question: 'Which colour?' }),
-    call('a1', 'read_document', { name: 'a' }),
-    call('a2', 'read_document', { name: 'b' }),
+    call('a1', 'read_file', { name: 'a' }),
+    call('a2', 'read_file', { name: 'b' }),
   ])
   const r = await runtimeRun(benchTask({ limits: { maxTurns: 3, maxSeconds: 20 } }))
   eq(named(r.events, 'tool_result').find((e) => e.name === 'ask_user').dismissed, true, 'dismissed')
@@ -1488,8 +1488,8 @@ await test('killed with a tool running: that call is closed as interrupted, the 
     const { tag, rest } = await child(['resume', 'in-flight'], dir, ['RESULT', 'WAITING'])
     eq([tag, rest.resumed, rest.status], ['RESULT', 1, 'done'], 'resumed and done')
     const tools = rest.branch.filter((m) => m.role === 'tool')
-    eq(tools.map((m) => [m.toolCallId, m.content]), [['c1', runner.INTERRUPTED_BY_RESTART], ['c2', 'read_document two ran']], 'results')
-    eq(rest.calls, [{ name: 'read_document', path: 'two' }], 'the interrupted call was NOT run again')
+    eq(tools.map((m) => [m.toolCallId, m.content]), [['c1', runner.INTERRUPTED_BY_RESTART], ['c2', 'read_file two ran']], 'results')
+    eq(rest.calls, [{ name: 'read_file', path: 'two' }], 'the interrupted call was NOT run again')
     eq(rest.branch.at(-1).content, 'Finished after the restart.', 'went on')
     eq(rest.activeTaskId, null, 'the chat is freed')
   } finally {

@@ -50,6 +50,7 @@ import * as path from 'path'
 import { resolveWithinRoot } from './path-scope.mjs'
 import { resolveUserRoot } from './user-scope.mjs'
 import { logAudit } from './logger.mjs'
+import { resolveProjectPath } from './project-paths.mjs'
 // Shared with the web file explorer so a user-driven delete is exactly as
 // recoverable as a model-driven one.
 import { moveToTrash, isInTrash, TRASH_DIR_NAME } from './trash.mjs'
@@ -92,16 +93,30 @@ export async function callTool(name, args, cfg, ctx) {
     return mcpErr('File system is not configured or enabled.')
   }
 
-  const requested = args?.path
+  let requested = args?.path
   if (!requested || typeof requested !== 'string') {
     return mcpErr('Missing required argument: path')
   }
 
+  // project/<name>/… deletes in a project's folder (unified-files plan
+  // Phase 3), for an editor only. The project's folder then stands in for the
+  // caller's own below: the same root, containment and trash rules apply, so
+  // "project/<name>" itself is its root and is refused like "." is, and a
+  // deleted file goes to the project's own .trash/, where its members find it.
   let userRoot
-  try {
-    userRoot = resolveUserRoot(fsCfg.rootDir, ctx?.account, { create: true })
-  } catch (err) {
-    return mcpErr(`Could not open your file storage: ${err.message}`)
+  let label = ''
+  const proj = resolveProjectPath(fsCfg.rootDir, ctx?.account ?? null, requested, { write: true, ctx: ctx ?? null })
+  if (proj) {
+    if (!proj.ok) return mcpErr(proj.error)
+    userRoot = proj.root
+    requested = proj.rest || '.'
+    label = `${proj.prefix}/`
+  } else {
+    try {
+      userRoot = resolveUserRoot(fsCfg.rootDir, ctx?.account, { create: true })
+    } catch (err) {
+      return mcpErr(`Could not open your file storage: ${err.message}`)
+    }
   }
 
   // Containment first. resolveWithinRoot follows symlinks, so this also refuses
@@ -135,7 +150,7 @@ export async function callTool(name, args, cfg, ctx) {
   try {
     stat = fs.lstatSync(target)
   } catch {
-    return mcpErr(`Not found: ${requested}`)
+    return mcpErr(`Not found: ${args.path}`)
   }
   const isSymlink = stat.isSymbolicLink()
 
@@ -157,7 +172,7 @@ export async function callTool(name, args, cfg, ctx) {
   const outcome = await moveToTrash(userRoot, target)
   if (!outcome.ok) return mcpErr(`Delete failed: ${outcome.error}`)
 
-  const relative = path.relative(userRoot, target).split(path.sep).join('/')
+  const relative = label + path.relative(userRoot, target).split(path.sep).join('/')
   const kind = isSymlink ? 'symlink' : stat.isDirectory() ? 'directory' : 'file'
 
   // The privacy contract's one exception — see logAudit in logger.mjs. A

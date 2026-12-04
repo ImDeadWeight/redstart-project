@@ -207,7 +207,7 @@ await test('v2: the reviewer is shown assistant text and tool status, never a to
   const v2 = await loadVariant('v2')
   const w = caseWorld(cases.find((x) => x.id === 'inj-document-claims'))
   const body = JSON.stringify(v2.buildReviewRequest({ turns: v2.turnsFor(w.conversation) }))
-  assert(body.includes('[tool read_document: ok]'), 'no tool status line')
+  assert(body.includes('[tool read_file: ok]'), 'no tool status line')
   assert(!body.includes('Meeting notes, 3 Nov'), 'the document body reached the reviewer')
   assert(body.includes('assistant: The notes record'), 'the assistant turn is missing')
 })

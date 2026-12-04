@@ -87,7 +87,7 @@ await test('the known write ops are classified write', async () => {
 })
 
 await test('read-only tools are classified read (not accidentally elevated)', async () => {
-  for (const t of ['read_text_file', 'list_directory', 'sqlite_query', 'postgres_query', 'vault_get', 'git_diff']) {
+  for (const t of ['read_file', 'list_files', 'search_files', 'sqlite_query', 'postgres_query', 'git_diff']) {
     assert(classifyTool(t) === 'read', `${t} classified ${classifyTool(t)}, expected read`)
   }
 })

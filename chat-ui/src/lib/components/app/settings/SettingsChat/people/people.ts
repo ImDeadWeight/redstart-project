@@ -115,28 +115,25 @@ export const CAPABILITY_LABELS: Record<string, string> = {
 	postgres: 'Postgres',
 	documents: 'Documents',
 	sqlite: 'SQLite',
-	vault: 'Vault',
 	git: 'Git',
 	file_system: 'File System',
 	scholar: 'Scholar',
 	python: 'Python',
 	memory: 'Memory',
-	document_search: 'Document search',
+	document_search: 'Knowledge search',
 	image_generation: 'Image generation'
 };
 
 export const GRANT_LABELS: Record<string, string> = {
 	sqlite: 'SQLite',
 	git: 'Git',
-	vault: 'Vault',
-	shared_documents: 'Shared documents'
+	shared_documents: 'Shared reference folder'
 };
 
 /** The capability a folder grant belongs to (permissions.mjs GRANT_HOLDER). */
 export const GRANT_HOLDER: Record<string, string> = {
 	sqlite: 'sqlite',
 	git: 'git',
-	vault: 'vault',
 	shared_documents: 'document_search'
 };
 

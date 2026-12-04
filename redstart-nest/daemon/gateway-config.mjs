@@ -100,7 +100,6 @@ export function buildGatewayConfig(llamaConfig) {
       postgres: { enabled: false },
       documents: { enabled: false },
       sqlite: { enabled: false },
-      vault:     { enabled: false },
       fileSystem: { enabled: false },
       git:       { enabled: false },
       scholar: { enabled: false },
@@ -156,9 +155,13 @@ export function buildGatewayConfig(llamaConfig) {
 
   const documentsWanted = toolIdSet.has('documents') && !!capabilities.documents.outputDir
   const sqliteWanted = toolIdSet.has('sqlite') && !!capabilities.sqlite.rootDir
-  const vaultWanted = toolIdSet.has('vault') && !!capabilities.vault.rootDir
   const gitWanted = toolIdSet.has('git') && !!capabilities.git.rootDir
-  const fileSystemWanted = toolIdSet.has('file_system') && !!capabilities.file_system.rootDir
+  // File System works in each account's Documents folder (unified-files plan
+  // D1, 2026-12-03): no folder of its own, so it needs Documents' folder.
+  // And Documents itself on (Phase 2, 2026-12-04): reading and listing are
+  // Documents' read_file and list_files now, so File System alone would
+  // write files the assistant could not read back.
+  const fileSystemWanted = toolIdSet.has('file_system') && documentsWanted
   const scholarWanted = toolIdSet.has('scholar')
   // Python needs Documents configured (its workspace lives there, plan §2) and
   // the runtime installed. The runtime check is a cheap existence test here;
@@ -206,10 +209,6 @@ export function buildGatewayConfig(llamaConfig) {
       maxRows: capabilities.sqlite.maxRows,
       maxFileBytes: capabilities.sqlite.maxFileBytes,
     },
-    vault: {
-      enabled: vaultWanted,
-      rootDir: capabilities.vault.rootDir,
-    },
     git: {
       enabled: gitWanted,
       rootDir: capabilities.git.rootDir,
@@ -218,9 +217,15 @@ export function buildGatewayConfig(llamaConfig) {
     // /files/download endpoint both read cfg.fileSystem (matching the webFetch
     // convention). Emitting snake_case here silently disabled the whole
     // capability in production (tools never advertised, calls rejected).
+    //
+    // rootDir is the DOCUMENTS folder (unified-files plan D1): an account's
+    // files are one tree, so attachments, created documents, run_python's
+    // output and the files these tools write are all reachable from either
+    // family of tools. Until 2026-12-03 File System had its own folder, and
+    // models kept looking for an attachment in the wrong one.
     fileSystem: {
       enabled: fileSystemWanted,
-      rootDir: capabilities.file_system.rootDir,
+      rootDir: capabilities.documents.outputDir,
       // Permission policy consumed by the MCP tools/call gate. Default posture:
       // writes on, deletes off (see DEFAULT_CAPABILITIES.file_system).
       allowWrite: capabilities.file_system.allowWrite !== false,
@@ -290,7 +295,7 @@ export function buildGatewayConfig(llamaConfig) {
     scholar: {
       enabled: scholarWanted,
       venueFilter: capabilities.scholar.venueFilter,
-      // PDFs land in the Documents folder so read_document can pick them up.
+      // PDFs land in the Documents folder so read_file can pick them up.
       saveDir: capabilities.documents.outputDir,
     },
     // Plugins are capabilities (decision D1), so they obey the same two-key

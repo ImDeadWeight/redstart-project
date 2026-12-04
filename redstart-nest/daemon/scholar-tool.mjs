@@ -21,7 +21,7 @@
 //
 // scholar_save_pdf resolves the open-access PDF URL SERVER-SIDE from the
 // paper's identifier — the model supplies a DOI/arXiv id, never a URL — and
-// saves into the configured Documents folder, where read_document can then
+// saves into the configured Documents folder, where read_file can then
 // read it. Only genuine PDFs are saved (magic-byte check).
 // =============================================================================
 
@@ -300,7 +300,7 @@ export function toolDefs(cfg) {
   if (cfg.scholar.saveDir) {
     defs.push({
       name: 'scholar_save_pdf',
-      description: `Download the legal open-access PDF of a paper (by doi:/arxiv:/pmid: identifier) into the local documents folder, where read_document can then read it. Only works for papers with an open-access PDF.${filterNote}`,
+      description: `Download the legal open-access PDF of a paper (by doi:/arxiv:/pmid: identifier) into your files on the Redstart server, where read_file can then read it. Only works for papers with an open-access PDF.${filterNote}`,
       inputSchema: {
         type: 'object',
         properties: { id: { type: 'string', description: 'Paper identifier (doi:/arxiv:/pmid:)' } },
@@ -318,7 +318,7 @@ export function toolDefs(cfg) {
 // scholar_save_pdf WRITES — into the Documents root — so the saved file lands
 // in the caller's own folder, matching where documents-tool.mjs puts everything
 // else. Without that, one user's saved PDF would be readable by every account
-// through read_document, which is the hole per-account storage closes.
+// through read_document (now read_file), which is the hole per-account storage closes.
 export async function callTool(name, args, cfg, ctx) {
   if (!TOOL_NAMES.includes(name)) return null
 
@@ -358,7 +358,7 @@ export async function callTool(name, args, cfg, ctx) {
     // The link is what the chat UI turns into a download chip (Phase 2); the
     // text stays for the model and for clients that ignore links.
     return { content: [
-      { type: 'text', text: `Saved: ${saved.filename} (${(saved.bytes / 1024).toFixed(0)} KB) in the documents folder. Use read_document with path "${saved.filename}" to read it.` },
+      { type: 'text', text: `Saved: ${saved.filename} (${(saved.bytes / 1024).toFixed(0)} KB) in your files. Use read_file with path "${saved.filename}" to read it.` },
       fileLink(saved.filename, { bytes: saved.bytes, mimeType: 'application/pdf' }),
     ] }
   } catch (err) {

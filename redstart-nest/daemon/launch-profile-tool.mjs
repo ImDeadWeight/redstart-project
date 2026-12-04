@@ -34,10 +34,11 @@
 // (tools-definitions.mjs APPROVAL_OVERRIDES): no standing grant covers it, and
 // a client's "always allow" counts as once.
 //
-// WHO. Administrators only (auth.mjs hasAdminAccess), as for reading the
-// profiles in redstart_info. With sign-in off nobody is an administrator: the
-// data plane is then open to whoever reaches it. mcp-server.mjs's configFor
-// also switches the capability off for everyone else, so it is not offered.
+// WHO. Administrators, or anyone while sign-in is off (auth.mjs
+// hasAssistantAdminAccess), as for reading the profiles in redstart_info. With
+// sign-in off there is nobody else to keep it from (user, 2026-12-03; until
+// then auth off counted as nobody). mcp-server.mjs's configFor also switches
+// the capability off for everyone else, so it is not offered.
 //
 // FOUND THROUGH search_tools (plan U9). It belongs to the launch_profiles
 // capability, deferred by default (tool-deferral.mjs), so it is out of the
@@ -54,7 +55,7 @@ import { isDraftHeadFile } from './hf-catalog.mjs'
 import { EMBED_MODEL } from './embed-model.mjs'
 import { PART_SUFFIX } from './model-download.mjs'
 import { inferenceThreads } from './ipc/profiles.mjs'
-import { hasAdminAccess } from './auth.mjs'
+import { hasAssistantAdminAccess } from './auth.mjs'
 import { logEvent, logPolicy } from './logger.mjs'
 import { setApprovalSummarizer } from './approval-ledger.mjs'
 
@@ -314,7 +315,7 @@ setApprovalSummarizer(TOOL_NAME, {
   // The preview route (gateway/approval-routes.mjs) awaits this first: an
   // administrator only, and the hardware scanned, so the card can show numbers.
   prepare: async (account) => {
-    if (!readers || !hasAdminAccess(account ?? null)) return false
+    if (!readers || !hasAssistantAdminAccess(account ?? null)) return false
     if (!readers.lastHardware()) await readers.scanHardware().catch(() => null)
     return true
   },
@@ -352,7 +353,7 @@ export async function callTool(name, args, cfg, ctx) {
   const fail = (text) => ({ isError: true, content: [{ type: 'text', text }] })
   if (!cfg?.launchProfiles?.enabled) return fail('Saving launch profiles from chat is switched off on this server (Tools → Launch profiles).')
   const account = ctx?.account ?? null
-  if (!hasAdminAccess(account)) {
+  if (!hasAssistantAdminAccess(account)) {
     return fail('Only an administrator can save launch profiles. Tell the person that an administrator can create one in the launcher, or ask one to.')
   }
   if (!readers) return fail('Launch profiles cannot be saved on this server right now.')

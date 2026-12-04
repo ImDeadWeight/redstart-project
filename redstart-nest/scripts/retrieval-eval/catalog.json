@@ -87,7 +87,7 @@
     },
     {
       "name": "create_document",
-      "description": "Create a new document, data file, or script and save it to the local documents folder, where the user can download it. Arguments: title, content, format, and optionally filename. Give filename when the user named the file (e.g. \"thanks.md\"); otherwise the name comes from title. There is no path argument: the folder is fixed by the server. The documents folder is a SEPARATE store from the File System capability: read it back with read_document, not read_text_file, and do not expect list_directory to show it. For the prose formats (markdown, docx, pdf) format content with simple markdown: \"# Heading\", \"## Subheading\", \"- bullet\", blank lines between paragraphs, and markdown pipe tables (\"| A | B |\" then \"| --- | --- |\" then one line per row) which are rendered as real tables in .docx and .pdf. For every other format (text, csv, json, html, python, javascript, powershell) content is written to the file exactly as supplied: put the raw source or data in content, with no markdown fences, no title heading, and no explanation around it — the result has to be a valid file of that type on its own.",
+      "description": "Create a new document, data file, or script and save it to your files on the Redstart server, where the user can download it. Arguments: title, content, format, and optionally filename. Give filename when the user named the file (e.g. \"thanks.md\"); otherwise the name comes from title. There is no path argument: it is saved at the top of your files. Read it back with read_file, which also extracts .docx and .pdf. For the prose formats (markdown, docx, pdf) format content with simple markdown: \"# Heading\", \"## Subheading\", \"- bullet\", blank lines between paragraphs, and markdown pipe tables (\"| A | B |\" then \"| --- | --- |\" then one line per row) which are rendered as real tables in .docx and .pdf. For every other format (text, csv, json, html, python, javascript, powershell) content is written to the file exactly as supplied: put the raw source or data in content, with no markdown fences, no title heading, and no explanation around it — the result has to be a valid file of that type on its own.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -128,47 +128,52 @@
       }
     },
     {
-      "name": "read_document",
-      "description": "Read a file in your documents folder on the Redstart server, or attached to this conversation: any text file (notes, data, code, config) plus .pdf, .docx and .xlsx — including anything create_document just wrote. This is a SEPARATE store from the File System capability, so use this rather than read_text_file for documents. Spreadsheets are rendered as one text table per sheet. Long documents are returned in chunks — follow the offset instructions at the end of a truncated result to read more.",
+      "name": "read_file",
+      "description": "Read a file in your files on the Redstart server: any text file (notes, data, code, config), and .pdf, .docx and .xlsx, whose text it extracts (a spreadsheet comes back as one table per sheet). A file attached to this chat, or made in it, opens by its name alone. Long files come back in parts: follow the offset note at the end of a cut-off result. For a picture, use view_image.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string",
-            "description": "File path relative to the documents folder (e.g. \"brief.pdf\" or \"cases/intake-notes.docx\"). A file attached to this conversation can be given by its name alone."
+            "description": "The file's path in your files, as list_files shows it (e.g. \"brief.pdf\" or \"cases/intake-notes.docx\"). A file attached to this chat can be given by its name alone. A project's shared file is under \"project/<name>/\"."
           },
           "offset": {
             "type": "number",
-            "description": "Character position to continue reading from (from a previous truncated read)"
+            "description": "Character position to continue reading from (from a previous cut-off read)"
           }
         },
         "required": [
           "path"
         ]
+      }
+    },
+    {
+      "name": "list_files",
+      "description": "List a folder of your files on the Redstart server, one level at a time: folders end in \"/\", files show their size. With no path it lists the top of your files, after this chat's attached files, and then the user's projects, whose shared files are under \"project/<name>/\". Pass a folder's path to look inside it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Optional: the folder to list, as an earlier list_files showed it (e.g. \"cases/\" or \"project/billing/\"). Leave it out for the top."
+          }
+        }
       }
     },
     {
       "name": "view_image",
-      "description": "Look at an image (PNG, JPEG, WebP or GIF) in your documents folder on the Redstart server or attached to this conversation: a photo, a screenshot, a chart run_python made, a generated picture. The image is shown to you with the result, so you can describe it, read text in it, or check your own work. Only works when the loaded model can read images.",
+      "description": "Look at an image (PNG, JPEG, WebP or GIF) in your files on the Redstart server or attached to this chat: a photo, a screenshot, a chart run_python made, a generated picture. The image is shown to you with the result, so you can describe it, read text in it, or check your own work. Only works when the loaded model can read images.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string",
-            "description": "Image path relative to the documents folder (e.g. \"photos/receipt.jpg\"). A file attached to this conversation, or made in it, can be given by its name alone."
+            "description": "The image's path in your files (e.g. \"photos/receipt.jpg\"). A file attached to this chat, or made in it, can be given by its name alone."
           }
         },
         "required": [
           "path"
         ]
-      }
-    },
-    {
-      "name": "list_documents",
-      "description": "List the files in your documents folder on the Redstart server that read_document can read (text, code, data, .pdf, .docx, .xlsx), with sizes. This is not the File System folder: a file there does not show up here, and reading, writing, moving or deleting it takes the File System tools (list_directory, read_text_file, write_file, delete_file).",
-      "inputSchema": {
-        "type": "object",
-        "properties": {}
       }
     },
     {
@@ -239,55 +244,6 @@
       }
     },
     {
-      "name": "vault_search",
-      "description": "Full-text search across the markdown notes vault stored on the Redstart server (Obsidian vault or any markdown folder) — not on the machine the user is sitting at. Returns matching notes with snippets. All terms must match; filenames count as matches.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "query": {
-            "type": "string",
-            "description": "Search terms"
-          }
-        },
-        "required": [
-          "query"
-        ]
-      }
-    },
-    {
-      "name": "vault_get",
-      "description": "Read the full content of a markdown note in the vault. Long notes are returned in chunks — follow the offset instructions at the end of a truncated result.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string",
-            "description": "Note path relative to the vault folder (from vault_search results)"
-          },
-          "offset": {
-            "type": "number",
-            "description": "Character position to continue reading from"
-          }
-        },
-        "required": [
-          "path"
-        ]
-      }
-    },
-    {
-      "name": "vault_tags",
-      "description": "Without arguments: list all tags in the vault with note counts. With a tag argument: list the notes carrying that tag. Understands inline #tags and YAML frontmatter tags.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "tag": {
-            "type": "string",
-            "description": "Optional tag to look up (with or without the leading #)"
-          }
-        }
-      }
-    },
-    {
       "name": "git_list_repos",
       "description": "List the git repositories available on the Redstart server. Start here when the folder holds more than one repository — the other git tools address a repository by name.",
       "inputSchema": {
@@ -341,34 +297,6 @@
             "description": "Optional file path (relative to the repository) to limit the diff to"
           }
         }
-      }
-    },
-    {
-      "name": "read_text_file",
-      "description": "Read the complete contents of a file from the file system as text. Handles various text encodings and provides detailed error messages if the file cannot be read. Use this tool when you need to examine the contents of a single file. Use the 'head' parameter to read only the first N lines of a file, or the 'tail' parameter to read only the last N lines of a file. Operates on the file as text regardless of extension. Only works within allowed directories.",
-      "inputSchema": {
-        "type": "object",
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "properties": {
-          "path": {
-            "type": "string"
-          },
-          "tail": {
-            "description": "If provided, returns only the last N lines of the file",
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "head": {
-            "description": "If provided, returns only the first N lines of the file",
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          }
-        },
-        "required": [
-          "path"
-        ]
       }
     },
     {
@@ -436,22 +364,6 @@
     {
       "name": "create_directory",
       "description": "Create a new directory or ensure a directory exists. Can create multiple nested directories in one operation. If the directory already exists, this operation will succeed silently. Perfect for setting up directory structures for projects or ensuring required paths exist. Only works within allowed directories.",
-      "inputSchema": {
-        "type": "object",
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "properties": {
-          "path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "path"
-        ]
-      }
-    },
-    {
-      "name": "list_directory",
-      "description": "Get a detailed listing of all files and directories in a specified path. Results clearly distinguish between files and directories with [FILE] and [DIR] prefixes. This tool is essential for understanding directory structure and finding specific files within a directory. Only works within allowed directories.",
       "inputSchema": {
         "type": "object",
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -635,7 +547,7 @@
     },
     {
       "name": "search_documents",
-      "description": "Search the text of the user's own documents on this server: files they uploaded, documents you created, and the files of THIS conversation (attached or made in it) (pdf, docx, xlsx, txt, md, csv, json, html). Other conversations' files are not searched. Returns the most relevant passages, numbered, each naming its file. Use it when the user asks what their documents say, or refers to a file they gave you. Cite every claim from a passage with its number and file name, e.g. [2] contract.pdf, and say plainly when nothing relevant was found rather than answering from memory. When the organization has a shared documents folder it searches the parts of it this user may read too, and marks those passages \"Shared:\". It does not search the web or databases. To read a whole file of the user's own, use read_document with the path shown. Example: {\"query\": \"termination notice period\"}",
+      "description": "Search the text of the user's own documents on this server: files they uploaded, documents you created, and the files of THIS conversation (attached or made in it) (pdf, docx, xlsx, txt, md, csv, json, html). Other conversations' files are not searched. Returns the most relevant passages, numbered, each naming its file. Use it when the user asks what their documents say, or refers to a file they gave you. Cite every claim from a passage with its number and file name, e.g. [2] contract.pdf, and say plainly when nothing relevant was found rather than answering from memory. When the organization has a shared documents folder it searches the parts of it this user may read too, and marks those passages \"Shared:\". It does not search the web or databases. To read a whole file of the user's own, use read_file with the path shown. Example: {\"query\": \"termination notice period\"}",
       "inputSchema": {
         "type": "object",
         "properties": {

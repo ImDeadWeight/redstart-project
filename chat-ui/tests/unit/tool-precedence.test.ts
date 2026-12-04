@@ -28,15 +28,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * capability identity, and it is asserted.
  */
 
-// What Nest's file_system capability advertises today (upstream server names).
-const NEST_FS_TOOLS = [
-	'read_file',
-	'read_text_file',
-	'write_file',
-	'edit_file',
-	'list_directory',
-	'move_file'
-];
+// What Nest's file_system capability advertises today: four upstream server
+// names and Nest's own delete_file. Reading and listing are the Documents
+// capability's read_file and list_files since 2026-12-04 (unified-files plan).
+const NEST_FS_TOOLS = ['write_file', 'edit_file', 'create_directory', 'search_files', 'delete_file'];
 
 describe('filesystem precedence', () => {
 	it('suppresses the server-side file tools when the device has local ones', () => {
@@ -69,7 +64,7 @@ describe('filesystem precedence', () => {
 	});
 
 	it('targets only the filesystem capability', () => {
-		// Documents, Vault, Git, SQLite, Postgres and Scholar have no Twig
+		// Documents, Git, SQLite, Postgres and Scholar have no Twig
 		// equivalent and must stay server-side. In particular create_document
 		// still writes on the server and returns its [FILE:] download marker.
 		expect(LOCAL_OVERRIDDEN_CAPABILITY).toBe('file_system');
@@ -80,7 +75,7 @@ describe('filesystem precedence', () => {
 		// field from Nest-provisioned servers. Anything not in that set — a
 		// third-party MCP server's tools, the web tools, Twig's own — must survive.
 		const suppressed = suppressedServerToolNames(8, NEST_FS_TOOLS);
-		for (const name of ['create_document', 'vault_search', 'web_fetch', 'fs_write_file']) {
+		for (const name of ['create_document', 'git_log', 'web_fetch', 'fs_write_file']) {
 			expect(suppressed.has(name)).toBe(false);
 		}
 	});

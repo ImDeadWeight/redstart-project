@@ -97,7 +97,7 @@ function messages(task, v) {
   else if (ASK_LINE && v.line !== 'keep') system = system.replace(ASK_LINE, v.line)
   const note = attachmentNote({ saved: task.files, conversationId: 'probe', hasTool: (n) => NAMES.includes(n) })
   const user = `${task.prompt}${v.invite ? ' Ask me if anything is unclear.' : ''}${note ? `\n\n${note}` : ''}`
-  const calls = task.files.map((f, i) => ({ id: `r${i}`, type: 'function', function: { name: 'read_document', arguments: JSON.stringify({ path: f }) } }))
+  const calls = task.files.map((f, i) => ({ id: `r${i}`, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: f }) } }))
   return [
     { role: 'system', content: system },
     { role: 'user', content: user },

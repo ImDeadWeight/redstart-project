@@ -2,7 +2,7 @@
 // Per-account file isolation — user A must not reach user B's files, by ANY route
 // =============================================================================
 // Priority 1. Before per-account storage, this was a complete cross-account
-// read on a live system: list_documents enumerated every readable file in the
+// read on a live system: list_documents (now list_files) enumerated every readable file in the
 // shared documents root to every caller, and GET /files/download authenticated
 // the caller and then resolved the path against the shared roots with no
 // account scoping at all. Filenames are server-derived slugs
@@ -155,18 +155,18 @@ await test('🔍 create_document does not tell the model where the server keeps 
   assert(!/[A-Za-z]:\\|user_files/.test(text), `LEAK — server layout: ${text}`)
 })
 
-await test('🔍 list_documents shows only the caller\'s own files', async () => {
-  const res = await documentsTool.callTool('list_documents', {}, docsCfg, ctx(BOB))
+await test('🔍 list_files shows only the caller\'s own files', async () => {
+  const res = await documentsTool.callTool('list_files', {}, docsCfg, ctx(BOB))
   const listing = textOf(res)
   assert(listing.includes('bob-notes'), `bob cannot see his own file: ${listing}`)
   assert(!listing.includes('alice-secret-plan'), `LEAK — bob sees alice's document: ${listing}`)
 })
 
-await test('🔍 read_document cannot read another account\'s file by name', async () => {
+await test('🔍 read_file cannot read another account\'s file by name', async () => {
   // The exact attack the old code allowed: names are predictable server-derived
   // slugs, so knowing the title is enough.
   const res = await documentsTool.callTool(
-    'read_document',
+    'read_file',
     { path: 'alice-secret-plan.md' },
     docsCfg,
     ctx(BOB),
@@ -175,7 +175,7 @@ await test('🔍 read_document cannot read another account\'s file by name', asy
   assert(!textOf(res).includes('alice-confidential'), `LEAK — contents returned: ${textOf(res)}`)
 })
 
-await test('🔍 read_document cannot traverse into another account\'s folder', async () => {
+await test('🔍 read_file cannot traverse into another account\'s folder', async () => {
   const aliceScope = resolveUserScope(ALICE)
   for (const attempt of [
     `../${aliceScope}/alice-secret-plan.md`,
@@ -183,7 +183,7 @@ await test('🔍 read_document cannot traverse into another account\'s folder', 
     `..\\${aliceScope}\\alice-secret-plan.md`,
     path.join(resolveUserRoot(dirs.docs, ALICE), 'alice-secret-plan.md'),
   ]) {
-    const res = await documentsTool.callTool('read_document', { path: attempt }, docsCfg, ctx(BOB))
+    const res = await documentsTool.callTool('read_file', { path: attempt }, docsCfg, ctx(BOB))
     assert(res?.isError, `LEAK via "${attempt}": ${textOf(res)}`)
     assert(!textOf(res).includes('alice-confidential'), `LEAK — contents via "${attempt}"`)
   }
@@ -192,7 +192,7 @@ await test('🔍 read_document cannot traverse into another account\'s folder', 
 await test('an account can still read its OWN documents', async () => {
   // Isolation that also breaks the feature is not a fix.
   const res = await documentsTool.callTool(
-    'read_document',
+    'read_file',
     { path: 'alice-secret-plan.md' },
     docsCfg,
     ctx(ALICE),
@@ -201,7 +201,7 @@ await test('an account can still read its OWN documents', async () => {
   assert(textOf(res).includes('alice-confidential'), `unexpected contents: ${textOf(res)}`)
 })
 
-await test('read_document opens a file attached to the caller\'s conversation by its name alone', async () => {
+await test('read_file opens a file attached to the caller\'s conversation by its name alone', async () => {
   // Agent bench, 2026-11-11: the most common tool error on both models, and
   // two tasks ended with "the file was never attached".
   const ws = path.join(resolveUserRoot(dirs.docs, ALICE, { create: true }), 'chats', 'conv-alice-1')
@@ -210,13 +210,17 @@ await test('read_document opens a file attached to the caller\'s conversation by
   fs.writeFileSync(path.join(ws, 'sub', 'notes.txt'), 'nested-in-conv-1')
   fs.writeFileSync(path.join(ws, 'alice-secret-plan.md'), 'the-workspace-copy')
   const inConv = { account: ALICE, conversationId: 'conv-alice-1' }
-  const read = async (p, c) => documentsTool.callTool('read_document', { path: p }, docsCfg, c)
+  const read = async (p, c) => documentsTool.callTool('read_file', { path: p }, docsCfg, c)
 
   assert(textOf(await read('readings.csv', inConv)).includes('attached-to-conv-1'), 'bare name not found')
   assert(textOf(await read('sub/notes.txt', inConv)).includes('nested-in-conv-1'), 'nested path not found')
   assert(textOf(await read('chats/conv-alice-1/readings.csv', inConv)).includes('attached-to-conv-1'), 'the full path stopped working')
-  // A path that exists in the documents folder still means that file.
-  assert(textOf(await read('alice-secret-plan.md', inConv)).includes('alice-confidential'), 'the workspace copy shadowed the document')
+  // A bare name means this chat's file first (unified-files plan U1): the
+  // name the user just attached means that attachment. "./name" is the file
+  // at the top of the caller's files, and outside the chat a bare name is too.
+  assert(textOf(await read('alice-secret-plan.md', inConv)).includes('the-workspace-copy'), 'the older top-level file shadowed the attachment')
+  assert(textOf(await read('./alice-secret-plan.md', inConv)).includes('alice-confidential'), '"./name" did not mean the top-level file')
+  assert(textOf(await read('alice-secret-plan.md', ctx(ALICE))).includes('alice-confidential'), 'outside the chat a bare name stopped meaning the top-level file')
   // No conversation, another conversation, a malformed id: not found, as before.
   for (const c of [ctx(ALICE), { account: ALICE, conversationId: 'conv-alice-2' }, { account: ALICE, conversationId: '../conv-alice-1' }]) {
     const res = await read('readings.csv', c)
@@ -224,7 +228,26 @@ await test('read_document opens a file attached to the caller\'s conversation by
   }
 })
 
-await test('read_document reads code and unlisted text; never a key file or a binary (2026-11-18)', async () => {
+await test('a bare name missing in a conversation says its contents are already in the message (2026-12-03)', async () => {
+  // Bench chat 2026-12-03: an attached PDF never reached the disk, and the
+  // model called read_document (now read_file) on it five times with the text in front of it.
+  const inConv = { account: ALICE, conversationId: 'conv-alice-1' }
+  for (const tool of ['read_file', 'view_image']) {
+    const name = tool === 'view_image' ? 'phone-photo.png' : 'phone-attach-test.pdf'
+    const text = textOf(await documentsTool.callTool(tool, { path: name }, docsCfg, inConv))
+    assert(text.includes(`File not found: ${name}.`), `${tool}: ${text}`)
+    assert(/attached it to their message, its contents were given to you in that message/.test(text), `${tool} gave no attachment hint: ${text}`)
+    assert(/do not try to open it again/.test(text), `${tool}: ${text}`)
+  }
+  // A path with a folder, or no conversation: the plain message, no claim
+  // about attachments.
+  for (const [p, c] of [['reports/q3.pdf', inConv], ['phone-attach-test.pdf', ctx(ALICE)]]) {
+    const text = textOf(await documentsTool.callTool('read_file', { path: p }, docsCfg, c))
+    assert(text === `File not found: ${p}. Use list_files to see the files that exist.`, `"${p}": ${text}`)
+  }
+})
+
+await test('read_file reads code and unlisted text; never a key file or a binary (2026-11-18)', async () => {
   // Ornith: 103 "Unsupported file type .mjs" errors on a small Node project.
   const ws = path.join(resolveUserRoot(dirs.docs, ALICE, { create: true }), 'chats', 'conv-alice-3')
   fs.mkdirSync(ws, { recursive: true })
@@ -234,7 +257,7 @@ await test('read_document reads code and unlisted text; never a key file or a bi
   fs.writeFileSync(path.join(ws, 'server.pem'), '-----BEGIN PRIVATE KEY-----\n')
   fs.writeFileSync(path.join(ws, 'blob.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0xff]))
   const inConv = { account: ALICE, conversationId: 'conv-alice-3' }
-  const read = async (p) => documentsTool.callTool('read_document', { path: p }, docsCfg, inConv)
+  const read = async (p) => documentsTool.callTool('read_file', { path: p }, docsCfg, inConv)
   assert(textOf(await read('math.mjs')).includes('export const add'), `.mjs not read: ${textOf(await read('math.mjs'))}`)
   assert(textOf(await read('Makefile')).includes('héllo'), 'an unlisted UTF-8 text file was not read')
   fs.writeFileSync(path.join(ws, 'stub.exe'), 'MZ')
@@ -261,42 +284,81 @@ await test('🔍 the conversation fallback never reaches another account\'s work
   // Bob sends Alice's conversation id. mcp-server.mjs would have refused it
   // (verifiedConversationId); even past that check, the path is resolved in
   // BOB's folder, where no such workspace exists.
-  const res = await documentsTool.callTool('read_document', { path: 'readings.csv' }, docsCfg, { account: BOB, conversationId: 'conv-alice-1' })
+  const res = await documentsTool.callTool('read_file', { path: 'readings.csv' }, docsCfg, { account: BOB, conversationId: 'conv-alice-1' })
   assert(res?.isError, `LEAK — bob read alice's attachment: ${textOf(res)}`)
   for (const attempt of ['../conv-alice-1/readings.csv', '../../alice-secret-plan.md']) {
-    const out = await documentsTool.callTool('read_document', { path: attempt }, docsCfg, { account: ALICE, conversationId: 'conv-alice-2' })
+    const out = await documentsTool.callTool('read_file', { path: attempt }, docsCfg, { account: ALICE, conversationId: 'conv-alice-2' })
     assert(out?.isError, `"${attempt}" climbed out of the workspace: ${textOf(out)}`)
   }
 })
 
-await test('a File System "no such file" on an attached file says where the file is and which tool reaches it', async () => {
-  // Agent bench, 2026-11-11: read_text_file("budget.csv") came back as a bare
-  // ENOENT and the model told the user the file was never attached.
+await test('list_files lists one level, this chat\'s files first, and names each by a path read_file takes (2026-12-04)', async () => {
+  const inConv = { account: ALICE, conversationId: 'conv-alice-1' } // readings.csv, sub/notes.txt, alice-secret-plan.md
+  const list = async (args, c = inConv) => textOf(await documentsTool.callTool('list_files', args, docsCfg, c))
+  const root = resolveUserRoot(dirs.docs, ALICE, { create: true })
+  fs.mkdirSync(path.join(root, '.trash'), { recursive: true })
+  fs.writeFileSync(path.join(root, '.trash', 'deleted-thing.md'), 'gone')
+
+  const top = await list({})
+  assert(top.startsWith("This chat's files"), `the chat's files are not first: ${top}`)
+  for (const want of ['chats/conv-alice-1/readings.csv', 'chats/conv-alice-1/sub/', 'Your files:', 'alice-secret-plan.md', 'chats/']) {
+    assert(top.includes(want), `"${want}" missing: ${top}`)
+  }
+  assert(!top.includes('notes.txt'), `listed more than one level: ${top}`)
+  assert(!/\.trash|deleted-thing/.test(top), `the recycle bin was listed: ${top}`)
+  eq(await list({ path: '.' }), top, '"." is the top')
+
+  const sub = await list({ path: 'chats/conv-alice-1/sub/' })
+  assert(sub.includes('chats/conv-alice-1/sub/notes.txt') && !sub.includes("This chat's files"), `a subfolder: ${sub}`)
+  // The path each line gives opens with read_file.
+  assert(textOf(await documentsTool.callTool('read_file', { path: 'chats/conv-alice-1/sub/notes.txt' }, docsCfg, inConv)).includes('nested-in-conv-1'), 'a listed path did not open')
+
+  assert(/is a file\. Open it with read_file/.test(await list({ path: 'alice-secret-plan.md' })), 'a file given as the folder')
+  assert(/^Folder not found: nope\./.test(await list({ path: 'nope' })), 'a missing folder')
+  assert(/is a folder\. See what is in it with list_files/.test(textOf(await documentsTool.callTool('read_file', { path: 'chats' }, docsCfg, inConv))), 'read_file on a folder')
+  // No chat section outside a conversation.
+  assert(!(await list({}, ctx(ALICE))).includes("This chat's files"), 'a chat section with no conversation')
+})
+
+await test('🔍 list_files never lists another account\'s folder or conversation', async () => {
+  const bobScope = resolveUserScope(BOB)
+  for (const attempt of ['..', `../${bobScope}`, `..\\${bobScope}`, resolveUserRoot(dirs.docs, BOB)]) {
+    const res = await documentsTool.callTool('list_files', { path: attempt }, docsCfg, ctx(ALICE))
+    assert(res?.isError, `LEAK — "${attempt}" was listed: ${textOf(res)}`)
+    assert(!/bob-notes/.test(textOf(res)), `LEAK — bob's file named via "${attempt}"`)
+  }
+  // Bob sends Alice's conversation id: resolved in BOB's folder, where it
+  // does not exist, so no chat section and none of her names.
+  const res = textOf(await documentsTool.callTool('list_files', {}, docsCfg, { account: BOB, conversationId: 'conv-alice-1' }))
+  assert(!/readings|conv-alice-1|alice-secret/.test(res), `LEAK — bob was shown alice's chat files: ${res}`)
+})
+
+await test('a File System "no such file" on an attached file\'s bare name gives the path that reaches it', async () => {
+  // Agent bench, 2026-11-11: read_text_file("budget.csv") (retired since) came back as a bare
+  // ENOENT and the model told the user the file was never attached. Since
+  // 2026-12-03 File System works in the same folder (unified-files D1), so the
+  // hint gives the chat folder's path rather than another tool.
   const { attachmentHint, withAttachmentHint } = await import('../daemon/filesystem-mcp-provider.mjs')
-  const cfg = { ...docsCfg, python: { enabled: true } }
+  const cfg = { ...docsCfg, fileSystem: { enabled: true, rootDir: dirs.docs } }
   const inConv = { account: ALICE, conversationId: 'conv-alice-1' } // holds readings.csv (above)
   const enoent = (p) => `ENOENT: no such file or directory, open '${p}'`
 
-  const hint = attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, cfg, inConv)
-  assert(/^\("readings\.csv" is a file in this conversation's workspace/.test(hint ?? ''), `no hint: ${hint}`)
-  assert(hint.includes('read_document("readings.csv")') && hint.includes('run_python'), `tools not named: ${hint}`)
+  eq(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, cfg, inConv), '("readings.csv" is attached to this chat. Its path is "chats/conv-alice-1/readings.csv".)', 'hint')
+  assert(!/different folder|cannot reach/.test(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, cfg, inConv)), 'still says the File System cannot reach it')
   // move_file's arguments, and read_multiple_files' list
   assert(attachmentHint(enoent('readings.csv'), { source: 'readings.csv', destination: 'r.csv' }, cfg, inConv), 'source not checked')
-  assert(attachmentHint(enoent('x'), { paths: ['nope.txt', 'sub/notes.txt'] }, cfg, inConv)?.includes('"sub/notes.txt"'), 'paths not checked')
-  // The path list_documents prints, given to a File System tool
-  const viaPrefix = attachmentHint(enoent('x'), { path: 'chats/conv-alice-1/new.txt', content: 'x' }, cfg, inConv)
-  assert(viaPrefix?.startsWith("(chats/conv-alice-1/ is this conversation's workspace"), `prefix: ${viaPrefix}`)
-  // Python off: not named
-  assert(!attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, docsCfg, inConv).includes('run_python'), 'named a tool that is off')
+  assert(attachmentHint(enoent('x'), { paths: ['nope.txt', 'sub/notes.txt'] }, cfg, inConv)?.includes('"chats/conv-alice-1/sub/notes.txt"'), 'paths not checked')
+  // A path already under the chat folder that is missing is just missing.
+  eq(attachmentHint(enoent('x'), { path: 'chats/conv-alice-1/new.txt', content: 'x' }, cfg, inConv), null, 'a missing chat-folder path')
 
   // Silent when it would be wrong: a name that is not attached, another error,
-  // no conversation, another conversation, another account, Documents off.
+  // no conversation, another conversation, another account, File System off.
   eq(attachmentHint(enoent('typo.csv'), { path: 'typo.csv' }, cfg, inConv), null, 'a name that is nowhere')
   eq(attachmentHint('EACCES: permission denied', { path: 'readings.csv' }, cfg, inConv), null, 'not a missing file')
   eq(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, cfg, ctx(ALICE)), null, 'no conversation')
   eq(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, cfg, { account: ALICE, conversationId: 'conv-alice-2' }), null, 'another conversation')
   eq(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, cfg, { account: BOB, conversationId: 'conv-alice-1' }), null, 'another account')
-  eq(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, { python: { enabled: true } }, inConv), null, 'Documents off')
+  eq(attachmentHint(enoent('readings.csv'), { path: 'readings.csv' }, docsCfg, inConv), null, 'File System off')
   eq(attachmentHint(enoent('x'), { path: '../../../etc/passwd' }, cfg, inConv), null, 'a path that climbs out')
 
   // On the result: added to an error, never to a success.
@@ -312,24 +374,21 @@ await test('a File System search that finds nothing names the conversation\'s at
   // Agent bench, 2026-11-11: search_files("*.txt") answered "No matches
   // found", a success, and the model reported the attachments missing.
   const { withEmptyLookHint } = await import('../daemon/filesystem-mcp-provider.mjs')
-  const cfg = { ...docsCfg, python: { enabled: true } }
+  const cfg = { ...docsCfg, fileSystem: { enabled: true, rootDir: dirs.docs } }
   const inConv = { account: ALICE, conversationId: 'conv-alice-1' } // readings.csv, sub/notes.txt, alice-secret-plan.md
   const ok = (text) => ({ content: [{ type: 'text', text }] })
 
   const out = textOf(withEmptyLookHint('search_files', ok('No matches found'), cfg, inConv))
-  assert(out.startsWith('No matches found\n(The files attached to this conversation are not in this folder.'), out)
-  assert(out.includes('alice-secret-plan.md, readings.csv, sub/notes.txt'), `names: ${out}`)
-  assert(out.includes('read_document("alice-secret-plan.md")') && out.includes('run_python'), `tools: ${out}`)
-  // An empty listing and an empty tree, as they arrive.
-  for (const [name, empty] of [['list_directory', '.'], ['search_files', 'No matches found']]) {
-    assert(textOf(withEmptyLookHint(name, ok(empty), cfg, inConv)).includes('readings.csv'), `${name} "${empty}" got no hint`)
-  }
+  eq(out, 'No matches found\n(This chat\'s attached files are in "chats/conv-alice-1/": alice-secret-plan.md, readings.csv, sub/notes.txt.)', 'hint')
 
   // Unchanged: something was found, another tool, an error, no attachments,
   // no conversation, another account's id.
   const same = (name, result, c, why) => assert(withEmptyLookHint(name, result, cfg, c) === result, why)
   same('search_files', ok('notes/a.txt'), inConv, 'a search that found something')
-  same('read_text_file', ok(''), inConv, 'a tool that does not look for files')
+  same('write_file', ok(''), inConv, 'a tool that does not look for files')
+  // list_directory went in Phase 2 (list_files names this chat's files
+  // itself), so an empty listing from it would get nothing now.
+  same('list_directory', ok('.'), inConv, 'a retired tool')
   same('search_files', { isError: true, content: [{ type: 'text', text: 'No matches found' }] }, inConv, 'an error')
   same('search_files', ok('No matches found'), { account: ALICE, conversationId: 'conv-alice-2' }, 'a conversation with no attachments')
   same('search_files', ok('No matches found'), ctx(ALICE), 'no conversation')
@@ -357,8 +416,8 @@ await test('🔍 a File System error never names a folder outside the caller\'s 
 await test('two accounts can hold the same filename without collision', async () => {
   await createDoc(ALICE, 'Shared Title', 'alice-version')
   await createDoc(BOB, 'Shared Title', 'bob-version')
-  const aliceRead = await documentsTool.callTool('read_document', { path: 'shared-title.md' }, docsCfg, ctx(ALICE))
-  const bobRead = await documentsTool.callTool('read_document', { path: 'shared-title.md' }, docsCfg, ctx(BOB))
+  const aliceRead = await documentsTool.callTool('read_file', { path: 'shared-title.md' }, docsCfg, ctx(ALICE))
+  const bobRead = await documentsTool.callTool('read_file', { path: 'shared-title.md' }, docsCfg, ctx(BOB))
   assert(textOf(aliceRead).includes('alice-version'), `alice got: ${textOf(aliceRead)}`)
   assert(textOf(bobRead).includes('bob-version'), `bob got: ${textOf(bobRead)}`)
 })
@@ -368,7 +427,7 @@ await test('files already in the shared root are not served to anyone', async ()
   // machine owner's real Documents directory), but serving it to every account
   // is the exposure this change closes.
   fs.writeFileSync(path.join(dirs.docs, 'legacy-report.md'), 'pre-existing', 'utf8')
-  const res = await documentsTool.callTool('list_documents', {}, docsCfg, ctx(ALICE))
+  const res = await documentsTool.callTool('list_files', {}, docsCfg, ctx(ALICE))
   assert(!textOf(res).includes('legacy-report'), `LEAK — shared-root file listed: ${textOf(res)}`)
   assert(fs.existsSync(path.join(dirs.docs, 'legacy-report.md')), 'the legacy file was moved or deleted')
 })
@@ -387,7 +446,7 @@ await test('🔍 with auth off, writes land in the anonymous folder, never the c
 })
 
 await test('an authenticated account cannot see anonymous-mode files', async () => {
-  const res = await documentsTool.callTool('list_documents', {}, docsCfg, ctx(ALICE))
+  const res = await documentsTool.callTool('list_files', {}, docsCfg, ctx(ALICE))
   assert(!textOf(res).includes('anonymous-note'), `LEAK — alice sees anon files: ${textOf(res)}`)
 })
 
@@ -768,6 +827,128 @@ await test('a role granted none of it, or no shared folder at all, gets no share
   assert(!off.spaces.some((s) => s.id === 'shared'), JSON.stringify(off))
   fs.rmSync(sharedRoot, { recursive: true, force: true })
 })
+
+// ---------------------------------------------------------------------------
+// Surface 5 — project files through the model's tools (unified-files Phase 3)
+// ---------------------------------------------------------------------------
+// A project's files sit outside every account's folder (project_files/<id>/),
+// and the model reaches them as project/<name>/ in read_file, list_files,
+// the File System writes, delete_file and /files/download. Who reaches which
+// is decided in one place (project-paths.mjs); pinned here per surface.
+
+console.log('\n-- surface 5: project/<name>/ in the model\'s file tools --')
+
+{
+  const projects = await import('../daemon/projects-storage.mjs')
+  const fsDelete = await import('../daemon/fs-delete-tool.mjs')
+  const fsProvider = await import('../daemon/filesystem-mcp-provider.mjs')
+  const { findById } = await import('../daemon/accounts-storage.mjs')
+
+  const carolMade = createAccount(owner.account, { username: 'carol', password: 'carol-password-1', role: 'user' })
+  assert(carolMade.ok, `could not create carol: ${carolMade.error}`)
+  const carolToken = login('carol', 'carol-password-1').token
+  const A = findById(owner.account.id)
+  const B = findById(created.account.id)
+  const C = findById(carolMade.account.id)
+
+  // Alice owns "Billing"; bob edits it, carol views it. Bob owns a second
+  // "Billing" that alice is not in, and shares it with carol: same slug.
+  const billing = projects.createProject(A, { name: 'Billing' }).project
+  projects.setMembers(A, billing.id, [
+    { type: 'account', id: B.id, role: 'editor' },
+    { type: 'account', id: C.id, role: 'viewer' },
+  ])
+  const bobsBilling = projects.createProject(B, { name: 'Billing' }, { now: Date.now() + 1000 }).project
+  projects.setMembers(B, bobsBilling.id, [{ type: 'account', id: C.id, role: 'viewer' }])
+  const dir = projects.ensureProjectFiles(dirs.docs, billing)
+  fs.mkdirSync(path.join(dir, 'specs'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'specs', 'plan.md'), 'project-plan-text')
+  fs.writeFileSync(path.join(projects.ensureProjectFiles(dirs.docs, bobsBilling), 'own.md'), 'bobs-billing-text')
+
+  const fsCfg = { fileSystem: { enabled: true, rootDir: dirs.docs } }
+  const call = (name, args, account) => documentsTool.callTool(name, args, docsCfg, ctx(account))
+
+  await test('members see their projects at the top of list_files, and read a project file by its project/ path', async () => {
+    const top = textOf(await call('list_files', {}, A))
+    assert(/project\/billing\/\s+\("Billing"\)/.test(top), `alice's top: ${top}`)
+    const carolTop = textOf(await call('list_files', {}, C))
+    assert(/project\/billing\/\s+\("Billing", view only\)/.test(carolTop), `carol's top: ${carolTop}`)
+    const listed = textOf(await call('list_files', { path: 'project/billing/specs' }, C))
+    assert(listed.includes('project/billing/specs/plan.md'), `listing: ${listed}`)
+    for (const who of [A, B, C]) {
+      const read = await call('read_file', { path: 'project/billing/specs/plan.md' }, who)
+      assert(!read.isError && textOf(read).includes('project-plan-text'), `${who.username}: ${textOf(read)}`)
+    }
+  })
+
+  await test('🔒 a project the caller is not in is not there: not listed, not read, not downloaded', async () => {
+    const aliceTop = textOf(await call('list_files', { path: 'project' }, A))
+    assert(!aliceTop.includes(bobsBilling.id.slice(0, 8)), `alice sees bob's project: ${aliceTop}`)
+    // Carol is in both; bob's is the newer, so it carries the id suffix.
+    const carolProjects = textOf(await call('list_files', { path: 'project' }, C))
+    const suffixed = `project/billing-${bobsBilling.id.slice(0, 8)}/`
+    assert(carolProjects.includes('project/billing/') && carolProjects.includes(suffixed), `carol's projects: ${carolProjects}`)
+    const r = await call('read_file', { path: `${suffixed}own.md` }, A)
+    assert(r.isError && /no project folder/.test(textOf(r)) && !textOf(r).includes('bobs-billing-text'), `alice read bob's project: ${textOf(r)}`)
+    assert(textOf(await call('read_file', { path: `${suffixed}own.md` }, C)).includes('bobs-billing-text'), 'carol cannot read the second project')
+    const dl = await download(aliceToken, `${suffixed}own.md`)
+    assert(dl.status === 404, `alice downloaded from bob's project: ${dl.status}`)
+    const ok = await download(carolToken, 'project/billing/specs/plan.md')
+    assert(ok.status === 200 && (await ok.text()) === 'project-plan-text', `carol's download: ${ok.status}`)
+  })
+
+  await test('🔒 a project/ path cannot leave the project\'s folder, in any tool or the download route', async () => {
+    const aliceRoot = path.relative(dirs.docs, aliceDownloadRoot).split(path.sep).join('/')
+    for (const p of ['project/billing/../../user_files', 'project/billing/../other', `project/billing/../../${aliceRoot}/private.md`]) {
+      const read = await call('read_file', { path: p }, B)
+      assert(read.isError && !textOf(read).includes('alice-download-secret'), `read_file ${p}: ${textOf(read)}`)
+      const list = await call('list_files', { path: p }, B)
+      assert(list.isError, `list_files ${p}: ${textOf(list)}`)
+      const del = await fsDelete.callTool('delete_file', { path: p }, fsCfg, ctx(B))
+      assert(del.isError, `delete_file ${p}: ${textOf(del)}`)
+    }
+    const dl = await download(bobToken, `project/billing/../../${aliceRoot}/private.md`)
+    assert(dl.status === 403 && !(await dl.text()).includes('alice-download-secret'), `download escape: ${dl.status}`)
+    assert(fs.existsSync(path.join(aliceDownloadRoot, 'private.md')), 'a delete escaped')
+  })
+
+  await test('🔒 a viewer changes nothing in a project: no write, edit, folder or delete reaches the disk', async () => {
+    for (const [name, args] of [
+      ['write_file', { path: 'project/billing/x.md', content: 'x' }],
+      ['edit_file', { path: 'project/billing/specs/plan.md', edits: [{ oldText: 'project', newText: 'p' }] }],
+      ['create_directory', { path: 'project/billing/new' }],
+    ]) {
+      // Refused before the upstream child is asked, so no child runs here.
+      const r = await fsProvider.callTool(name, args, fsCfg, ctx(C))
+      assert(r.isError && /view the files of the project "Billing" but not change them/.test(textOf(r)), `${name}: ${textOf(r)}`)
+    }
+    const del = await fsDelete.callTool('delete_file', { path: 'project/billing/specs/plan.md' }, fsCfg, ctx(C))
+    assert(del.isError && /not change them/.test(textOf(del)), `delete: ${textOf(del)}`)
+    assert(fs.readFileSync(path.join(dir, 'specs', 'plan.md'), 'utf8') === 'project-plan-text', 'the file changed')
+    assert(!fs.existsSync(path.join(dir, 'x.md')) && !fs.existsSync(path.join(dir, 'new')), 'a viewer wrote')
+  })
+
+  await test('an editor deletes in a project, recoverably, and never the project\'s folder itself', async () => {
+    for (const p of ['project/billing', 'project/billing/', 'project/billing/.', 'project']) {
+      const r = await fsDelete.callTool('delete_file', { path: p }, fsCfg, ctx(B))
+      assert(r.isError && fs.existsSync(dir), `deleting ${p}: ${textOf(r)}`)
+    }
+    fs.writeFileSync(path.join(dir, 'old.md'), 'old')
+    const r = await fsDelete.callTool('delete_file', { path: 'project/billing/old.md' }, fsCfg, ctx(B))
+    assert(!r.isError && textOf(r).includes('project/billing/old.md'), `delete: ${textOf(r)}`)
+    assert(!fs.existsSync(path.join(dir, 'old.md')), 'the file is still there')
+    assert(!fs.existsSync(path.join(resolveUserRoot(dirs.docs, B), 'old.md')), 'deleted in bob\'s own folder instead')
+  })
+
+  await test('a search in a project is a read: a viewer may, and a search of "project" itself is refused with the way in', async () => {
+    const r = await fsProvider.callTool('search_files', { path: 'project', pattern: 'x' }, fsCfg, ctx(C))
+    assert(r.isError && /Search inside one project/.test(textOf(r)), textOf(r))
+    // The viewer's search passes the access check and reaches the child,
+    // which is not running in this suite: the error is the child's, not ours.
+    const v = await fsProvider.callTool('search_files', { path: 'project/billing', pattern: 'plan' }, fsCfg, ctx(C))
+    assert(!/not change them|no project folder/.test(textOf(v)), `a viewer's search was refused: ${textOf(v)}`)
+  })
+}
 
 stopGateway()
 // Let the closed sockets finish unwinding before the process tears down. Node's

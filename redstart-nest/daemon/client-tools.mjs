@@ -16,7 +16,7 @@
 // What a client registers is a DESCRIPTION, never a capability: the model is
 // offered the tool, and a call is a request the client may refuse. A name
 // that is one of Nest's own tools is dropped (a client cannot replace
-// read_document with its own), and the admin's bans apply to client tools by
+// read_file with its own), and the admin's bans apply to client tools by
 // name, as to any tool in a completion.
 // =============================================================================
 

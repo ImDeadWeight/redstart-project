@@ -48,7 +48,6 @@ function grantRoots() {
   return {
     sqlite: caps.sqlite?.rootDir,
     git: caps.git?.rootDir,
-    vault: caps.vault?.rootDir,
     shared_documents: caps.document_search?.sharedRootDir,
   }
 }

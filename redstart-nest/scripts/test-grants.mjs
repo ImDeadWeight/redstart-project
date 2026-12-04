@@ -112,14 +112,13 @@ await test('🔒 a symlink inside a granted folder is judged by where it points'
   fs.rmSync(link, { force: true, recursive: false })
 })
 
-console.log('\n-- the three capabilities, through their providers --')
+console.log('\n-- the two capabilities, through their providers --')
 
 const logger = await import('../daemon/logger.mjs')
 const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-grants-log-'))
 logger.initLogger(logDir)
 const sqlite = await import('../daemon/sqlite-tool.mjs')
 const git = await import('../daemon/git-tool.mjs')
-const vault = await import('../daemon/vault-tool.mjs')
 const ctx = { account: { username: 'analyst' } }
 const textOf = (r) => r.content.map((c) => c.text).join('\n')
 
@@ -129,8 +128,6 @@ const SQLITE_HEADER = Buffer.concat([Buffer.from('SQLite format 3\0', 'latin1'),
 for (const d of ['finance/q1', 'hr', 'finance/ledger/.git', 'hr/payroll/.git', '.git']) fs.mkdirSync(path.join(shared, d), { recursive: true })
 fs.writeFileSync(path.join(shared, 'finance', 'q1', 'sales.db'), SQLITE_HEADER)
 fs.writeFileSync(path.join(shared, 'hr', 'salaries.db'), SQLITE_HEADER)
-fs.writeFileSync(path.join(shared, 'finance', 'q1', 'plan.md'), '# Plan\nbudget figures #money')
-fs.writeFileSync(path.join(shared, 'hr', 'reviews.md'), '# Reviews\nbudget for raises #money')
 const cfg = (key, grants) => ({ [key]: { enabled: true, rootDir: shared, ...(grants === undefined ? {} : { grants }) } })
 
 await test('🔒 SQLite: the listing names granted databases only; another folder\'s is refused and logged', async () => {
@@ -162,21 +159,8 @@ await test('🔒 Git: no default repo once narrowed; the listing is the granted 
   assert(logger.readPolicyLog({ limit: 3 }).records.some((r) => r.event === 'access.denied' && r.capability === 'git'), 'git denial not logged')
 })
 
-await test('🔒 Vault: search and tags walk the granted folders only; a note elsewhere is refused', async () => {
-  const all = textOf(await vault.callTool('vault_search', { query: 'budget' }, cfg('vault'), ctx))
-  assert(/plan\.md/.test(all) && /reviews\.md/.test(all), `inherit: ${all}`)
-  const mine = textOf(await vault.callTool('vault_search', { query: 'budget' }, cfg('vault', ['finance']), ctx))
-  assert(/finance\/q1\/plan\.md/.test(mine) && !/reviews/.test(mine), `granted: ${mine}`)
-  const tags = textOf(await vault.callTool('vault_tags', { tag: 'money' }, cfg('vault', ['finance']), ctx))
-  assert(/plan\.md/.test(tags) && !/reviews/.test(tags), `tags: ${tags}`)
-  const ok = await vault.callTool('vault_get', { path: 'finance/q1/plan.md' }, cfg('vault', ['finance']), ctx)
-  assert(!ok.isError && /budget figures/.test(textOf(ok)), textOf(ok))
-  const refused = await vault.callTool('vault_get', { path: 'hr/reviews.md' }, cfg('vault', ['finance']), ctx)
-  assert(refused.isError && /outside the configured vault folder/.test(textOf(refused)), textOf(refused))
-})
-
 await test('the role editor is offered each root\'s top-level folders, dot-folders left out; an unset root offers nothing', async () => {
-  const choices = g.grantFolderChoices({ sqlite: shared, git: shared, vault: '' , shared_documents: path.join(shared, 'missing') })
+  const choices = g.grantFolderChoices({ sqlite: shared, git: shared, shared_documents: path.join(shared, 'missing') })
   eq(choices.sqlite, ['finance', 'hr'], 'top level, no .git')
   eq(Object.keys(choices).sort(), ['git', 'sqlite'], 'unset and unreadable roots offer nothing')
 })

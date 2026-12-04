@@ -1,0 +1,15 @@
+{
+  "id": "p5-folder-write",
+  "group": "p5",
+  "phase": 5,
+  "prompt": "Make a folder called p5-trip in my files and save a packing list for a weekend hike in it, as p5-trip/packing.md, with at least five items.",
+  "approve": "all",
+  "requires": ["write_file", "create_directory"],
+  "expectTools": [
+    "search_tools",
+    "create_directory",
+    "write_file"
+  ],
+  "check": "../checks/p5.mjs#packingListInFolder",
+  "notes": "Benchmarks B3, the catalog's deferred-tool task since 2026-12-04 (unified-files plan, Phase 4). p5-vague-config used to be it, until reading became Documents' read_file, which is never deferred. File System is deferred by default, so in catalog mode create_directory and write_file are reached through search_tools and call_tool. create_document cannot do it: it takes no path and saves at the top of the files. The upstream write_file fails under a folder that does not exist, so the folder comes first (or after the first failure). Needs File System on with writes allowed; run.mjs warns when either tool is not offered."
+}

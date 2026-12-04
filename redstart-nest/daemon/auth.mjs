@@ -216,6 +216,18 @@ export function hasAdminAccess(account) {
   return account.tier === 'owner' || holdsAnyAdmin(roleFor(account)?.permissions)
 }
 
+/**
+ * Administrator-only features the assistant offers (launch profiles, the
+ * admin half of redstart_info): an administrator, or anyone while sign-in is
+ * off. With sign-in off there are no accounts to tell apart, so holding such
+ * a feature back from the person at the keyboard restricts nobody else
+ * (user, 2026-12-03). A null account with sign-in ON is broken plumbing, not
+ * auth off, and gets nothing, as in mcp-server.mjs's configFor.
+ */
+export function hasAssistantAdminAccess(account) {
+  return account ? hasAdminAccess(account) : !accounts.getAuthRequired()
+}
+
 // ---------------------------------------------------------------------------
 // Roles an account holds, combined — the entry points routes call.
 // ---------------------------------------------------------------------------

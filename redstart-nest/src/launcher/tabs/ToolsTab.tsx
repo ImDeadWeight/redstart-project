@@ -32,16 +32,8 @@ const FOLDER_CARDS: FolderCardDef[] = [
     description: 'Creates documents in this folder and reads documents and spreadsheets (.pdf, .docx, .txt, .md, .xlsx, .csv) placed in it. Each account has its own space inside it. All extraction happens on this computer.',
   },
   {
-    cap: 'file_system', title: 'File System', short: 'Read and edit files in a folder', emptyText: 'No folder chosen',
-    description: 'Reads and writes files within the chosen folder: configs, scripts, project files. Paths are contained to it, and every change waits for the person\'s approval.',
-  },
-  {
     cap: 'sqlite', title: 'SQLite', short: 'Query database files, read-only', emptyText: 'No folder chosen',
     description: 'Read-only queries against .sqlite and .db files in the chosen folder. The files are never opened for writing.',
-  },
-  {
-    cap: 'vault', title: 'Vault', short: 'Search a folder of Markdown notes', emptyText: 'No folder chosen',
-    description: 'Read-only search across Markdown notes (an Obsidian vault or any folder of .md files): search, read notes, browse tags.',
   },
   {
     cap: 'git', title: 'Git', short: 'Look at code repositories, read-only', emptyText: 'No folder chosen',
@@ -73,10 +65,10 @@ function isCapabilityReady(cc: CapabilityConfig, id: string): boolean {
     case 'python': return !!cc.documents.outputDir && cc.python.runtimeInstalled && cc.python.sandboxAvailable
     // The card says what is missing (model, engine); here only the folder.
     case 'image_generation': return !!cc.documents.outputDir
+    // File System works in the Documents folder (unified-files D1).
+    case 'file_system': return !!cc.documents.outputDir
     case 'sqlite':
-    case 'vault':
-    case 'git':
-    case 'file_system': return !!cc[id].rootDir
+    case 'git': return !!cc[id].rootDir
     default: return true
   }
 }
@@ -140,7 +132,6 @@ function FolderSettings({ caps, cap, title, emptyText, description }: {
   description: string
 }) {
   const dir = capDir(caps, cap)
-  const fs = caps.capabilityConfig?.file_system
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -157,10 +148,22 @@ function FolderSettings({ caps, cap, title, emptyText, description }: {
         </FolderPicker>
       </div>
 
-      {/* File System is the one read/write capability, so it carries a
-          server-enforced permission policy. */}
-      {cap === 'file_system' && dir && fs && (
-        <div className="space-y-3 border-t border-zinc-800 pt-3">
+      <p className="text-[13px] leading-relaxed text-zinc-500">{description}</p>
+    </div>
+  )
+}
+
+// File System has no folder of its own since 2026-12-03 (unified-files plan
+// D1): it writes and edits in each account's own Documents folder, the files
+// read_file, attachments and run_python see. What is left to set is its
+// server-enforced permission policy.
+function FileSystemSettings({ caps }: { caps: ReturnType<typeof useCapabilities> }) {
+  const fs = caps.capabilityConfig?.file_system
+  const docs = caps.capabilityConfig?.documents.outputDir
+  return (
+    <div className="space-y-3">
+      {fs && docs && (
+        <div className="space-y-3">
           <label className="flex items-start justify-between gap-4">
             <span className="min-w-0">
               <span className="block text-sm text-zinc-200">Allow writes</span>
@@ -178,7 +181,11 @@ function FolderSettings({ caps, cap, title, emptyText, description }: {
         </div>
       )}
 
-      <p className="text-[13px] leading-relaxed text-zinc-500">{description}</p>
+      <p className="text-[13px] leading-relaxed text-zinc-500">
+        {docs
+          ? 'Reads, writes and edits files in each account’s own Documents folder: the same files the Documents tools, attachments and Python see. Paths are contained to the account’s folder, and every change waits for the person’s approval.'
+          : 'Works in the Documents folder. Choose that folder under Documents first.'}
+      </p>
     </div>
   )
 }
@@ -507,6 +514,15 @@ export function ToolsTab({ config, toolsCatalog, caps, plugins, onOpenImages }: 
               </ToolRow>
             ))}
 
+            {/* Needs Documents ON, not only its folder: reading and listing are
+                Documents' read_file and list_files (unified-files plan, Phase 2). */}
+            <ToolRow name="File System" short="Write and edit files in each account's Documents folder"
+              status={statusOf(isActive('file_system'), docsDir && isActive('documents'), 'Needs Documents')} on={isActive('file_system')}
+              onToggle={() => toggleTool('file_system')}
+              open={openId === 'file_system'} onOpen={() => openRow('file_system')}>
+              <FileSystemSettings caps={caps} />
+            </ToolRow>
+
             <ToolRow name="Python" short="Run calculations and make charts"
               status={statusOf(isActive('python'), !pyBlocker, 'Not ready')} on={isActive('python')}
               onToggle={() => toggleTool('python')}
@@ -521,23 +537,23 @@ export function ToolsTab({ config, toolsCatalog, caps, plugins, onOpenImages }: 
               <ImageGenerationCard documentsConfigured={docsDir} onOpenImages={onOpenImages} />
             </ToolRow>
 
-            <ToolRow name="Document search" short="Find answers in people&rsquo;s own files, with sources"
+            <ToolRow name="Knowledge search" short="Answer questions from handbooks, policies and other reference files, with sources"
               status={statusOf(isActive('document_search'), docsDir, 'Needs Documents')} on={isActive('document_search')}
               onToggle={() => toggleTool('document_search')}
               open={openId === 'document_search'} onOpen={() => openRow('document_search')}>
               <div className="space-y-3">
-                {!docsDir && <p className="text-[13px] text-amber-300">Choose a Documents folder first: this searches each person&rsquo;s files there.</p>}
+                {!docsDir && <p className="text-[13px] text-amber-300">Choose a Documents folder first: this also searches each person&rsquo;s files there.</p>}
                 {/* Shared Documents (master plan 6.2): one folder every account
                     searches too, read-only, limited per role on the Roles page. */}
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-sm text-zinc-300">Shared folder</span>
+                  <span className="text-sm text-zinc-300">Shared reference folder</span>
                   <code className="min-w-0 flex-1 break-all text-[13px] text-zinc-400">
                     {capabilityConfig?.shared_documents?.rootDir || 'None: only each person\'s own files are searched'}
                   </code>
                   <FolderPicker
                     mode="directory"
                     allowCreate={false}
-                    title="Choose the shared documents folder"
+                    title="Choose the shared reference folder"
                     startPath={capabilityConfig?.shared_documents?.rootDir ?? undefined}
                     onPick={async (picked) => { await api().capabilities.setSharedDocuments({ rootDir: picked }); await caps.loadCapabilities() }}
                     className={btnCls.secondary}>
@@ -552,9 +568,14 @@ export function ToolsTab({ config, toolsCatalog, caps, plugins, onOpenImages }: 
                   )}
                 </div>
                 <p className="text-[13px] leading-relaxed text-zinc-500">
-                  Finds the passages in a person&rsquo;s own files (uploads, attachments, workspaces, created documents) that answer a question, and cites them.
-                  The shared folder is read-only and cited as &ldquo;Shared:&rdquo;; a role can limit an account to some of its folders (Settings → Roles).
-                  Nothing leaves this computer. Ranking uses the embedding model when it runs, and word matching otherwise.
+                  For reference material the assistant should look things up in, rather than open one file at a time: handbooks, policies, procedures,
+                  manuals, contracts, notes. It finds the passages that answer a question and names the file each came from. Documents is for opening,
+                  listing and making particular files; this is for finding an answer when nobody knows which file has it.
+                </p>
+                <p className="text-[13px] leading-relaxed text-zinc-500">
+                  Put material everyone should be able to ask about (an employee handbook, company policies) in the shared folder. It is read-only, cited
+                  as &ldquo;Shared:&rdquo;, and a role can limit an account to some of its folders (Settings → Roles). It also searches each person&rsquo;s
+                  own files, and a project&rsquo;s files first in that project&rsquo;s chats. Nothing leaves this computer.
                 </p>
               </div>
             </ToolRow>
@@ -620,7 +641,7 @@ export function ToolsTab({ config, toolsCatalog, caps, plugins, onOpenImages }: 
               open={openId === 'launch_profiles'} onOpen={() => openRow('launch_profiles')}>
               <p className="text-[13px] leading-relaxed text-zinc-500">
                 Ask the assistant for a profile (&ldquo;make me a profile for long documents with this model&rdquo;) and it proposes one. Nest works out the
-                context that fits this machine&rsquo;s memory from the model file itself; the assistant never picks the numbers. Administrators only, and every
+                context that fits this machine&rsquo;s memory from the model file itself; the assistant never picks the numbers. Administrators only (anyone while sign-in is off), and every
                 save shows the computed profile on its approval card first. It never launches, changes or deletes a profile: load it from the profile list.
               </p>
             </ToolRow>

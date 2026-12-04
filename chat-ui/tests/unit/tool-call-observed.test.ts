@@ -11,8 +11,8 @@ import { parseToolCallsFromTurn } from '$lib/utils/tool-call-parser';
 
 const DOCUMENTS_TOOLS = [
 	{ name: 'create_document' },
-	{ name: 'read_document' },
-	{ name: 'list_documents' }
+	{ name: 'read_file' },
+	{ name: 'list_files' }
 ];
 
 const cfg = () => ({

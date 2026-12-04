@@ -65,8 +65,8 @@
 //                     catalog's, which is what describe_tool returns)
 //   recovered         the first tool was not in expectTools, and one of them
 //                     was called later; null unless firstToolExpected is false
-//   fsFirst           the first tool is a File System one (tool-metadata.mjs
-//                     store), on a task with a workspace fixture: the P3
+//   fsFirst           the first tool is a File System one (the capability's
+//                     tools), on a task with a workspace fixture: the P3
 //                     count. null on a task with no workspace fixture
 //
 // The schema check is deliberately shallow: an object, every `required` key
@@ -77,16 +77,17 @@
 // =============================================================================
 
 import { FALLBACK_ID_PREFIX } from '../../../../shared/agent-core/tool-call-parser.mjs'
-import { BUILTIN_TOOL_METADATA } from '../../../daemon/tool-metadata.mjs'
+import { BUILTIN_CAPABILITY_TOOL_NAMES } from '../../../daemon/tools-definitions.mjs'
 import { misuseOf, misuseSummary } from './misuse.mjs'
 
 /**
- * The File System family, by where the registry says a tool acts, so this
- * list cannot drift from it (tool-metadata.mjs).
+ * The File System capability's tools, from the capability map, so this list
+ * cannot drift from it. Until 2026-12-04 this was "every tool whose store is
+ * the File System folder"; the Documents and File System tools share one
+ * store since the unified-files plan (D1), so the store no longer tells them
+ * apart.
  */
-export const FILE_SYSTEM_TOOLS = new Set(Object.entries(BUILTIN_TOOL_METADATA)
-  .filter(([, m]) => m.store === BUILTIN_TOOL_METADATA.read_text_file.store)
-  .map(([name]) => name))
+export const FILE_SYSTEM_TOOLS = new Set(BUILTIN_CAPABILITY_TOOL_NAMES.file_system)
 
 /**
  * A reply saying a capability is missing (benchmarks H3,

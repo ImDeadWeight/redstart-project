@@ -17,7 +17,7 @@
 //   - a toolDefs(cfg)/callTool(name, args, cfg, ctx) provider interface so it drops
 //     into mcp-server.mjs's PROVIDERS array in place of the old fs-tool.mjs
 //
-// Tool names are the official server's own (write_file, read_text_file, ...) —
+// Tool names are the official server's own (write_file, edit_file, ...) —
 // standard names local models call far more reliably than the old bespoke fs_*
 // schema, which is the whole reason for the swap.
 // =============================================================================
@@ -27,8 +27,10 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { createStdioProcessManager } from '../../shared/mcp-stdio-process.mjs'
 import { resolveWithinRoot } from './path-scope.mjs'
-import { resolveUserRoot } from './user-scope.mjs'
+import { resolveUserRoot, USER_FILES_DIR } from './user-scope.mjs'
 import { isWellFormedConversationId, workspaceRelative } from './conversation-workspace.mjs'
+import { resolveProjectPath } from './project-paths.mjs'
+import { PROJECT_FILES_DIR } from './projects-storage.mjs'
 
 const SERVER_ID = 'filesystem'
 
@@ -69,12 +71,15 @@ const FILESYSTEM_SERVER_ENTRY = path.join(
 // create_directory stays, beyond the plan's five: upstream's write_file fails
 // under a folder that does not exist (see OTHER_ABSOLUTE_PATH_RE), so without
 // it File System could not make a folder at all.
+//
+// Four since 2026-12-04 (unified-files plan Phase 2): read_text_file and
+// list_directory went, because Documents' read_file and list_files read and
+// list the same files, and two tools per job was what made models pick wrong.
+// Reading is Nest's own; this child only writes, edits, and searches.
 export const FILESYSTEM_TOOL_NAMES = [
-  'read_text_file',
   'write_file',
   'edit_file',
   'create_directory',
-  'list_directory',
   'search_files',
 ]
 const FILESYSTEM_TOOL_NAME_SET = new Set(FILESYSTEM_TOOL_NAMES)
@@ -190,6 +195,35 @@ function notify(method, params) {
   manager.send(SERVER_ID, JSON.stringify({ jsonrpc: '2.0', method, params }))
 }
 
+/**
+ * The folder the child is rooted at: every account's folder, and nothing else.
+ *
+ * Since 2026-12-03 the capability root is the Documents folder (unified-files
+ * plan D1), which also holds Models, Databases, Notes and Repos when the
+ * defaults are used. Rooting the child there would widen the second,
+ * upstream gate to all of them. `<root>/user_files` keeps it where it was
+ * when File System had a folder of its own: accounts' files only. Our own
+ * gate (containmentError, per account) is still the narrower one.
+ */
+export function childRootFor(rootDir) {
+  const dir = path.join(path.resolve(rootDir), USER_FILES_DIR)
+  fs.mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/**
+ * Every folder the child may touch: every account's folder (childRootFor)
+ * and every project's (<root>/project_files, unified-files plan Phase 3), so
+ * an editor can write in project/<name>/. Still not Models, Databases, Notes
+ * or Repos. Which project a call reaches is decided before the child sees it
+ * (project-paths.mjs); this is only the second, upstream gate.
+ */
+export function childRootsFor(rootDir) {
+  const projects = path.join(path.resolve(rootDir), PROJECT_FILES_DIR)
+  fs.mkdirSync(projects, { recursive: true })
+  return [childRootFor(rootDir), projects]
+}
+
 async function spawnAndHandshake(rootDir) {
   if (starting) return
   starting = true
@@ -197,7 +231,7 @@ async function spawnAndHandshake(rootDir) {
     manager.stop(SERVER_ID)
     const res = manager.start(SERVER_ID, {
       command: process.execPath,
-      args: [FILESYSTEM_SERVER_ENTRY, rootDir],
+      args: [FILESYSTEM_SERVER_ENTRY, ...childRootsFor(rootDir)],
       env: { ELECTRON_RUN_AS_NODE: '1' },
       shell: false, // real executable — no cmd.exe layer needed on win32
     })
@@ -336,7 +370,11 @@ export function toAbsolutePathArgs(userRoot, args) {
 // scheme, and by extension that other accounts' folders sit alongside — an
 // invitation to go looking. Replaced with paths relative to the caller's own
 // root, which is the only frame the model has any business reasoning in.
-export function pathsToRelative(result, userRoot) {
+//
+// `prefix` is what the root is replaced with: '' for the caller's own folder,
+// "project/<name>" for a project's (unified-files Phase 3), so a search in a
+// project answers in paths the model can pass straight back.
+export function pathsToRelative(result, userRoot, prefix = '') {
   if (!result || !Array.isArray(result.content)) return result
   // Match both separator conventions: the child reports native win32 paths,
   // while some fields come back POSIX-normalised.
@@ -344,7 +382,7 @@ export function pathsToRelative(result, userRoot) {
   const escaped = variants.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   const pattern = new RegExp(`(${escaped.join('|')})[\\\\/]?`, 'gi')
   const clean = (text) => {
-    const relative = text.replace(pattern, '') || '.'
+    const relative = text.replace(pattern, prefix ? `${prefix}/` : '') || '.'
     return result.isError ? relative.replace(OTHER_ABSOLUTE_PATH_RE, "'<a folder on the server>'") : relative
   }
   return {
@@ -367,15 +405,16 @@ const OTHER_ABSOLUTE_PATH_RE = /'(?:[A-Za-z]:[\\/]|\\\\|\/)[^'\n]*'/g
 
 /**
  * @param {string} name @param {object} args
- * @param {string} [userRoot] the caller's own folder; defaults to the whole
- *   capability root, which is what the boundary suites drive directly.
+ * @param {string} [userRoot] the caller's own folder; defaults to the
+ *   child's root (every account's folder), which is what the boundary suites
+ *   drive directly.
  */
-export async function callFilesystemTool(name, args, userRoot = currentRootDir) {
+export async function callFilesystemTool(name, args, userRoot = currentRootDir && childRootFor(currentRootDir), prefix = '') {
   if (!ready) throw new Error('filesystem MCP server is not ready')
   const blocked = containmentError(userRoot, args)
   if (blocked) return blocked
   const result = await request('tools/call', { name, arguments: toAbsolutePathArgs(userRoot, args) })
-  return pathsToRelative(result, userRoot)
+  return pathsToRelative(result, userRoot, prefix)
 }
 
 // ---------------------------------------------------------------------------
@@ -419,7 +458,7 @@ const FILE_PRODUCING_TOOLS = new Set(['write_file', 'edit_file'])
 
 // The marker must start its own line and carry the path RELATIVE to the served
 // root — see documents-tool.mjs for the other end of the same contract.
-function withDownloadMarker(result, rootDir, requestedPath) {
+function withDownloadMarker(result, rootDir, requestedPath, prefix = '') {
   if (result?.isError || typeof requestedPath !== 'string' || !Array.isArray(result?.content)) return result
   let relativePath
   try {
@@ -434,28 +473,27 @@ function withDownloadMarker(result, rootDir, requestedPath) {
   if (first?.type !== 'text') return result
   return {
     ...result,
-    content: [{ ...first, text: `[FILE: ${relativePath}]\n${first.text}` }, ...result.content.slice(1)],
+    content: [{ ...first, text: `[FILE: ${prefix ? `${prefix}/` : ''}${relativePath}]\n${first.text}` }, ...result.content.slice(1)],
   }
 }
 
 const NOT_FOUND_RE = /ENOENT|no such file or directory/i
 
 /**
- * One line for a "no such file" error whose path is in this conversation's
- * workspace, or null.
+ * One line for a "no such file" error whose bare name is a file attached to
+ * this conversation, or null.
  *
- * Attachments are saved to chats/<conversationId>/ in the caller's DOCUMENTS
- * folder; these tools work on the File System folder, a different root. The
- * attachment note says so, and models reach for read_text_file and move_file
- * anyway: in the agent bench of 2026-11-11 the 4B's docs-two-sources and
- * multi-chain ended on a bare ENOENT ("the file was not attached?"), and
- * docs-rename spent its ten turns between move_file and write_file. The bare
- * error cannot tell "wrong name" from "wrong tool". This can, because it
- * looks: a path argument that is a file in the workspace, or that starts
- * with the workspace's own chats/<id>/ prefix.
+ * Attachments are saved to chats/<conversationId>/ in the caller's folder,
+ * and the user (so the model) calls them by name. In the agent bench of
+ * 2026-11-11 the 4B's docs-two-sources and multi-chain ended on a bare ENOENT
+ * ("the file was not attached?"). Until 2026-12-03 these tools worked on a
+ * different folder and this line said they could not reach the file; they
+ * work in the same folder since (unified-files plan D1), so it gives the path
+ * that does reach it. read_file and view_image resolve a bare name
+ * themselves (documents-tool.mjs); this covers edit_file and write_file.
  *
- * Names only tools that are enabled. Reads nothing but whether the file
- * exists, in the caller's own verified conversation.
+ * Reads nothing but whether the file exists, in the caller's own verified
+ * conversation.
  *
  * @param {string} errorText
  * @param {object} args the call's arguments
@@ -465,8 +503,8 @@ const NOT_FOUND_RE = /ENOENT|no such file or directory/i
  */
 export function attachmentHint(errorText, args, cfg, ctx) {
   const conversationId = ctx?.conversationId
-  const docsRoot = cfg?.documents?.enabled ? cfg.documents.outputDir : null
-  if (!NOT_FOUND_RE.test(errorText ?? '') || !docsRoot || !conversationId || !isWellFormedConversationId(conversationId)) return null
+  const root = cfg?.fileSystem?.rootDir
+  if (!NOT_FOUND_RE.test(errorText ?? '') || !root || !conversationId || !isWellFormedConversationId(conversationId)) return null
   if (!args || typeof args !== 'object') return null
 
   const prefix = `${workspaceRelative(conversationId)}/`
@@ -475,31 +513,19 @@ export function attachmentHint(errorText, args, cfg, ctx) {
     if (PATH_STRING_KEYS.has(key) && typeof value === 'string') candidates.push(value)
     else if (PATH_ARRAY_KEYS.has(key) && Array.isArray(value)) candidates.push(...value.filter((v) => typeof v === 'string'))
   }
-  let found = null
-  let usedPrefix = false
   for (const raw of candidates) {
     const given = raw.split('\\').join('/').replace(/^\.\//, '')
-    const name = given.startsWith(prefix) ? given.slice(prefix.length) : given
-    if (given.startsWith(prefix)) usedPrefix = true
-    if (!name || found) continue
+    if (!given || given.startsWith(prefix)) continue
     try {
-      const userRoot = resolveUserRoot(docsRoot, ctx?.account)
-      const full = resolveWithinRoot(userRoot, `${prefix}${name}`)
-      if (fs.existsSync(full) && fs.statSync(full).isFile()) found = name
+      const full = resolveWithinRoot(resolveUserRoot(root, ctx?.account), `${prefix}${given}`)
+      if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+        return `("${given}" is attached to this chat. Its path is ${JSON.stringify(`${prefix}${given}`)}.)`
+      }
     } catch {
       // not contained, or no such folder: not an attachment
     }
   }
-  if (!found && !usedPrefix) return null
-
-  const python = !!cfg?.python?.enabled
-  const cannot = 'The File System tools work on a different folder and cannot reach it'
-  if (found) {
-    const ways = [`read it with read_document(${JSON.stringify(found)})`]
-    if (python) ways.push('use run_python to read, rename or delete it by name')
-    return `("${found}" is a file in this conversation's workspace, where attachments are saved. ${cannot}: ${ways.join(', or ')}.)`
-  }
-  return `(${prefix} is this conversation's workspace, in the documents folder. ${cannot}${python ? ': use run_python to write, rename or delete files there by name' : ''}.)`
+  return null
 }
 
 /** The result with attachmentHint's line added to its text, when there is one. */
@@ -512,9 +538,10 @@ export function withAttachmentHint(result, args, cfg, ctx) {
   return { ...result, content: result.content.map((p) => (p === first ? { ...p, text: [p.text, hint].join('\n') } : p)) }
 }
 
-// The tools a model uses to look for files, and what each answers when it
-// found none (after pathsToRelative: an empty listing arrives as '.').
-const LOOKING_TOOLS = new Set(['search_files', 'list_directory'])
+// The tools here a model uses to look for files, and what each answers when
+// it found none (after pathsToRelative: an empty listing arrives as '.').
+// list_files lists this chat's files itself (documents-tool.mjs).
+const LOOKING_TOOLS = new Set(['search_files'])
 const FOUND_NOTHING = new Set(['', '.', '[]', 'No matches found'])
 const MAX_NAMED_ATTACHMENTS = 8
 
@@ -522,25 +549,25 @@ const MAX_NAMED_ATTACHMENTS = 8
  * The result of a search or listing that found nothing, with one line added
  * when this conversation has attached files; otherwise the result unchanged.
  *
- * attachmentHint covers a read of a file that is not here. A model that
+ * attachmentHint covers a read of a file that is not there. A model that
  * LOOKS first gets a success, "No matches found", and no error to hang a
  * hint on: in the agent bench of 2026-11-11 (results T19-49-58, docs-rename)
  * Qwen3-4B ran search_files("*.txt"), got exactly that, and told the user
  * the three attached reports could not be found. Nothing is added when the
- * search found something: the user's File System folder has its own files,
- * and a listing of them is a complete answer.
+ * search found something: a listing of the account's files is a complete
+ * answer.
  */
 export function withEmptyLookHint(name, result, cfg, ctx) {
   if (!LOOKING_TOOLS.has(name) || result?.isError || !Array.isArray(result?.content)) return result
   const first = result.content.find((p) => p?.type === 'text' && typeof p.text === 'string')
   if (!first || !FOUND_NOTHING.has(first.text.trim())) return result
   const conversationId = ctx?.conversationId
-  const docsRoot = cfg?.documents?.enabled ? cfg.documents.outputDir : null
-  if (!docsRoot || !conversationId || !isWellFormedConversationId(conversationId)) return result
+  const root = cfg?.fileSystem?.rootDir
+  if (!root || !conversationId || !isWellFormedConversationId(conversationId)) return result
 
   let names
   try {
-    const ws = resolveWithinRoot(resolveUserRoot(docsRoot, ctx?.account), workspaceRelative(conversationId))
+    const ws = resolveWithinRoot(resolveUserRoot(root, ctx?.account), workspaceRelative(conversationId))
     names = fs.readdirSync(ws, { recursive: true, withFileTypes: true })
       .filter((d) => d.isFile())
       .map((d) => path.relative(ws, path.join(d.parentPath ?? d.path, d.name)).split(path.sep).join('/'))
@@ -551,10 +578,24 @@ export function withEmptyLookHint(name, result, cfg, ctx) {
   if (names.length === 0) return result
 
   const shown = names.slice(0, MAX_NAMED_ATTACHMENTS).join(', ') + (names.length > MAX_NAMED_ATTACHMENTS ? `, and ${names.length - MAX_NAMED_ATTACHMENTS} more` : '')
-  const ways = [`read one with read_document(${JSON.stringify(names[0])})`]
-  if (cfg?.python?.enabled) ways.push('use run_python to read, rename or delete them by name')
-  const hint = `(The files attached to this conversation are not in this folder. They are in the conversation's workspace, which the File System tools cannot reach: ${shown}. To work with them, ${ways.join(', or ')}.)`
+  const hint = `(This chat's attached files are in ${JSON.stringify(`${workspaceRelative(conversationId)}/`)}: ${shown}.)`
   return { ...result, content: result.content.map((p) => (p === first ? { ...p, text: [p.text, hint].join('\n') } : p)) }
+}
+
+// The tools here that only read; the rest change files, so need an editor.
+const READ_ONLY_TOOLS = new Set(['search_files'])
+
+/**
+ * For a call whose `path` is under project/: `{ root, args, prefix }`, the
+ * project's folder and the call's arguments relative to it, or `{ error }`.
+ * null when the path is the caller's own.
+ */
+function projectFrame(name, args, rootDir, ctx) {
+  const proj = resolveProjectPath(rootDir, ctx?.account ?? null, args?.path, { write: !READ_ONLY_TOOLS.has(name), ctx: ctx ?? null })
+  if (!proj) return null
+  if (!proj.ok) return { error: proj.error }
+  if (proj.listing) return { error: 'Search inside one project: give a path such as "project/<name>". list_files {"path": "project"} shows them.' }
+  return { root: proj.root, args: { ...args, path: proj.rest || '.' }, prefix: proj.prefix }
 }
 
 // Provider interface: callTool(name, args, cfg, ctx). `ctx.account` is the
@@ -572,16 +613,27 @@ export async function callTool(name, args, cfg, ctx) {
   if (!fsCfg?.enabled || !fsCfg?.rootDir) {
     return { isError: true, content: [{ type: 'text', text: 'File system is not configured or enabled.' }] }
   }
-  let userRoot
-  try {
-    userRoot = resolveUserRoot(fsCfg.rootDir, ctx?.account, { create: true })
-  } catch (err) {
-    return { isError: true, content: [{ type: 'text', text: `Could not open your file storage: ${err.message}` }] }
+  // project/<name>/… is a project's folder (unified-files plan Phase 3).
+  // Every tool here takes one `path`; search_files only reads, the rest need
+  // an editor. The project's folder then stands in for the caller's own, so
+  // the same containment gate, path rewrite and marker apply to it.
+  const frame = projectFrame(name, args, fsCfg.rootDir, ctx)
+  if (frame?.error) return { isError: true, content: [{ type: 'text', text: frame.error }] }
+
+  let userRoot = frame?.root
+  if (!userRoot) {
+    try {
+      userRoot = resolveUserRoot(fsCfg.rootDir, ctx?.account, { create: true })
+    } catch (err) {
+      return { isError: true, content: [{ type: 'text', text: `Could not open your file storage: ${err.message}` }] }
+    }
   }
+  const callArgs = frame ? frame.args : (args ?? {})
+  const prefix = frame?.prefix ?? ''
 
   try {
-    const result = await callFilesystemTool(name, args ?? {}, userRoot)
-    if (FILE_PRODUCING_TOOLS.has(name)) return withAttachmentHint(withDownloadMarker(result, userRoot, args?.path), args, cfg, ctx)
+    const result = await callFilesystemTool(name, callArgs, userRoot, prefix)
+    if (FILE_PRODUCING_TOOLS.has(name)) return withAttachmentHint(withDownloadMarker(result, userRoot, callArgs?.path, prefix), args, cfg, ctx)
     return withEmptyLookHint(name, withAttachmentHint(result, args, cfg, ctx), cfg, ctx)
   } catch (err) {
     return withAttachmentHint({ isError: true, content: [{ type: 'text', text: `File system error: ${err.message}` }] }, args, cfg, ctx)

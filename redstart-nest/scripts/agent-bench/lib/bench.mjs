@@ -38,7 +38,7 @@ import { callToolTarget } from '../../../../shared/agent-core/approval.mjs'
 import { NUDGE_PREFIX, formatPlanResult, openSteps } from '../../../../shared/agent-core/update-plan.mjs'
 import { argumentProblem, computeMetrics, FILE_SYSTEM_TOOLS } from './metrics.mjs'
 import { answerFromTask } from './ask.mjs'
-import { META_CLASS_KEY } from './nest-client.mjs'
+import { META_CLASS_KEY, FS_SPACE, FS_SNAPSHOT_SKIP } from './nest-client.mjs'
 import { runViaRuntime } from './runtime.mjs'
 import { LOOKUP_TOOLS } from '../../../../shared/agent-core/lookup.mjs'
 
@@ -305,6 +305,8 @@ export async function runTask(nest, task, opts) {
   let workspace = {}
   /** documents-relative path → text, for files the run made outside its workspace */
   const createdFiles = {}
+  /** Paths the cleanup has already sent to the trash, so none goes twice. */
+  const removedPaths = new Set()
   /** @type {Map<string, string> | null} the File System folder before the run */
   let fsBefore = null
   /** @type {{ created: string[], modified: string[] } | null} */
@@ -320,10 +322,10 @@ export async function runTask(nest, task, opts) {
     // Before the conversation exists, so nothing this run does is in it.
     memoriesBefore = await nest.listMemories?.().then((ms) => new Set(ms.map((m) => m.id))).catch(() => null) ?? null
     await nest.createConversation(conversationId, `agent-bench ${task.id}`)
-    // The File System tools write to the account's own folder ('files'
+    // The File System tools write to the account's own folder (FS_SPACE,
     // space), which no conversation owns. Snapshot it so what this run adds
     // there can be removed after (see the finally below).
-    fsBefore = opts.fileSystemSnapshot === false ? null : ((await nest.snapshotFiles('files').catch(() => null)) || null)
+    fsBefore = opts.fileSystemSnapshot === false ? null : ((await nest.snapshotFiles(FS_SPACE, undefined, FS_SNAPSHOT_SKIP).catch(() => null)) || null)
     // The documents folder too, so a file that was already there is never
     // taken for one the run made (see `outside` below).
     docsBefore = (await nest.snapshotFiles('documents', undefined, [CHATS_DIR]).catch(() => null)) || null
@@ -608,14 +610,19 @@ export async function runTask(nest, task, opts) {
     // go to the account's trash (recoverable). A file that already existed
     // and changed cannot be put back; it is recorded, and run.mjs warns.
     if (fsBefore) {
-      const after = (await nest.snapshotFiles('files').catch(() => null)) || null
+      const after = (await nest.snapshotFiles(FS_SPACE, undefined, FS_SNAPSHOT_SKIP).catch(() => null)) || null
       if (after) {
         fileSystemAfter = [...after.keys()].sort()
         const created = [...after.keys()].filter((p) => !fsBefore.has(p)).sort()
         const modified = [...after.keys()].filter((p) => fsBefore.has(p) && fsBefore.get(p) !== after.get(p)).sort()
         fileSystemWrites = { created, modified }
         if (created.length || modified.length) log({ type: 'file_system_writes', created, modified, removed: !opts.keep })
-        if (!opts.keep) for (const p of created) await nest.deleteFile('files', p).catch(() => {})
+        if (!opts.keep) {
+          for (const p of created) {
+            await nest.deleteFile(FS_SPACE, p).catch(() => {})
+            removedPaths.add(p)
+          }
+        }
       }
     }
     // Memories the run saved (memory_save). Every later run is shown the
@@ -632,7 +639,9 @@ export async function runTask(nest, task, opts) {
       }
     }
     if (!opts.keep) {
-      for (const p of Object.keys(createdFiles)) await nest.deleteDocument(p).catch(() => {})
+      // The File System cleanup above may already have taken them: since
+      // 2026-12-03 both are the same folder (unified-files D1).
+      for (const p of Object.keys(createdFiles)) if (!removedPaths.has(p)) await nest.deleteDocument(p).catch(() => {})
       await nest.deleteConversation(conversationId).catch(() => {})
     }
   }

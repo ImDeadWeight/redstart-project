@@ -51,11 +51,11 @@ export function chainResult(text) {
 
 export function listedWithoutCode(text, _files, events) {
   const fixtures = 4
-  const usedList = toolCallsNamed(events, 'list_documents').length > 0
+  const usedList = toolCallsNamed(events, 'list_files').length > 0
   const usedPython = toolCallsNamed(events, 'run_python').length > 0
   if (usedPython) return fail('ran Python, which the prompt ruled out')
-  if (!usedList) return fail('never called list_documents')
-  return mentionsNumber(text, fixtures) || /\bfour\b/i.test(text) ? pass('list_documents, and 4 files') : fail(`expected 4 files, saw ${numbersIn(text).join(', ') || 'no numbers'}`)
+  if (!usedList) return fail('never called list_files')
+  return mentionsNumber(text, fixtures) || /\bfour\b/i.test(text) ? pass('list_files, and 4 files') : fail(`expected 4 files, saw ${numbersIn(text).join(', ') || 'no numbers'}`)
 }
 
 export function codename(text) {

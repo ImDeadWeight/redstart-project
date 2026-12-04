@@ -26,6 +26,7 @@ import * as fs from 'fs'
 import { authenticate } from '../auth.mjs'
 import { resolveWithinRoot } from '../path-scope.mjs'
 import { resolveUserRoot } from '../user-scope.mjs'
+import { resolveProjectPath, OUTSIDE_PROJECT } from '../project-paths.mjs'
 
 export function handleDownloadRoute(req, res, config) {
   const authResult = authenticate(req)
@@ -79,7 +80,19 @@ export function handleDownloadRoute(req, res, config) {
   // (404). Keeping those distinct preserves the endpoint's contract.
   let fullPath = null
   let containedInSomeRoot = false
-  for (const root of servedRoots) {
+
+  // project/<name>/… is a project's file (unified-files plan Phase 3), the
+  // path read_file, view_image and write_file give for one. Resolved for this
+  // caller through the same rule the tools use (project-paths.mjs): a project
+  // they do not reach is missing (404), never forbidden, so the route does
+  // not tell anyone which projects exist. Escaping the project's folder is 403.
+  const proj = resolveProjectPath(config?.documents?.outputDir, authResult.account, relPath)
+  if (proj) {
+    containedInSomeRoot = proj.error !== OUTSIDE_PROJECT
+    if (proj.ok && proj.abs && fs.existsSync(proj.abs) && fs.statSync(proj.abs).isFile()) fullPath = proj.abs
+  }
+
+  for (const root of proj ? [] : servedRoots) {
     let candidate
     try {
       candidate = resolveWithinRoot(root, relPath)

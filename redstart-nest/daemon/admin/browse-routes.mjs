@@ -345,7 +345,7 @@ export function listDirectory(targetPath, opts = {}) {
  * definite NO, surfaced while the admin is still looking at the picker.
  *
  * Read and write are reported separately rather than collapsed. Most
- * capability roots are written to (Documents, SQLite, Vault, the models
+ * capability roots are written to (Documents, SQLite, Git, the models
  * folder), but a read-only mount is a legitimate thing to point the File
  * System or Git capability at, so "not writable" is information for the UI
  * to warn with, not grounds for the daemon to refuse.

@@ -39,7 +39,6 @@ const dirs = {
   userData: fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-conformance-userdata-')),
   docs: fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-conformance-docs-')),
   sqlite: fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-conformance-sqlite-')),
-  vault: fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-conformance-vault-')),
   git: fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-conformance-git-')),
   fs: fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-conformance-fs-')),
 }
@@ -114,7 +113,6 @@ function disabledBase() {
     postgres: { enabled: false, connectionString: null, maxRows: 200 },
     documents: { enabled: false, outputDir: dirs.docs },
     sqlite: { enabled: false, rootDir: dirs.sqlite, maxRows: 200 },
-    vault: { enabled: false, rootDir: dirs.vault },
     git: { enabled: false, rootDir: dirs.git },
     fileSystem: { enabled: false, rootDir: dirs.fs },
     scholar: { enabled: false, venueFilter: null, saveDir: dirs.docs },
@@ -180,13 +178,6 @@ const PROVIDERS = [
     badCall: { name: 'sqlite_query', arguments: {} }, // missing database/sql
   },
   {
-    name: 'vault',
-    tools: CAPABILITY_TOOL_NAMES.vault,
-    enable: () => ({ vault: { enabled: true, rootDir: dirs.vault } }),
-    advertised: CAPABILITY_TOOL_NAMES.vault,
-    badCall: { name: 'vault_get', arguments: { path: '../../etc/passwd' } }, // traversal
-  },
-  {
     name: 'git',
     tools: CAPABILITY_TOOL_NAMES.git,
     enable: () => ({ git: { enabled: true, rootDir: dirs.git } }),
@@ -203,7 +194,7 @@ const PROVIDERS = [
     // That gap between "in the capability" and "advertised" is the permission
     // gate doing its job; test-mcp-capabilities.mjs drives both sides of it.
     advertised: CAPABILITY_TOOL_NAMES.file_system.filter((t) => t !== 'delete_file'),
-    badCall: { name: 'read_text_file', arguments: { path: '../../../etc/passwd' } }, // traversal (containment gate)
+    badCall: { name: 'edit_file', arguments: { path: '../../../etc/passwd', edits: [{ oldText: 'root', newText: 'x' }] } }, // traversal (containment gate)
     // Served by a spawned server-filesystem child — spawn + handshake before the
     // enabled-phase checks, tear the process down after.
     setup: async (cfg) => { await fsProvider.syncFilesystemProvider(cfg.fileSystem) },
@@ -313,7 +304,6 @@ async function main() {
     'web-fetch': await import('../daemon/web-fetch-tool.mjs'),
     documents: await import('../daemon/documents-tool.mjs'),
     sqlite: await import('../daemon/sqlite-tool.mjs'),
-    vault: await import('../daemon/vault-tool.mjs'),
     git: await import('../daemon/git-tool.mjs'),
     'file-system': await import('../daemon/filesystem-mcp-provider.mjs'),
     scholar: await import('../daemon/scholar-tool.mjs'),
@@ -336,9 +326,10 @@ async function main() {
   await test('a provider behaves identically with and without a ctx (identity is inert so far)', async () => {
     // Phase 3 only threads identity through; nothing consumes it yet. This pins
     // that, so the phase that starts consuming it has a clear before-picture.
-    const cfg = { ...disabledBase(), vault: { enabled: true, rootDir: dirs.vault } }
-    const withoutCtx = await providerModules.vault.callTool('vault_tags', {}, cfg)
-    const withCtx = await providerModules.vault.callTool('vault_tags', {}, cfg, {
+    // SQLite since 2026-12-04 (it was Vault, retired): shared and read-only.
+    const cfg = { ...disabledBase(), sqlite: { enabled: true, rootDir: dirs.sqlite, maxRows: 200 } }
+    const withoutCtx = await providerModules.sqlite.callTool('sqlite_list_databases', {}, cfg)
+    const withCtx = await providerModules.sqlite.callTool('sqlite_list_databases', {}, cfg, {
       account: { id: 'abc', username: 'someone' },
     })
     assert(

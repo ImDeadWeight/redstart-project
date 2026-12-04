@@ -25,6 +25,7 @@ import * as fs from 'fs'
 import { resolveWithinRoot } from './path-scope.mjs'
 import { resolveUserRoot } from './user-scope.mjs'
 import { inspectImageFile } from './image-info.mjs'
+import { resolveProjectPath } from './project-paths.mjs'
 
 /** Same numbers as chat-ui's MAX_LINKED_IMAGES_FOR_VISION / MAX_LINKED_IMAGE_BYTES. */
 export const MAX_IMAGES = 4
@@ -66,7 +67,11 @@ export function linkedImageParts(text, { documentsRoot, account }) {
   for (const rel of paths) {
     if (parts.length >= MAX_IMAGES) break
     try {
-      const file = resolveWithinRoot(root, rel)
+      // A project's image (project/<name>/…) resolves as /files/download
+      // resolves it: only in a project this caller reaches.
+      const proj = resolveProjectPath(documentsRoot, account ?? null, rel)
+      if (proj && !(proj.ok && proj.abs)) continue
+      const file = proj ? proj.abs : resolveWithinRoot(root, rel)
       const info = inspectImageFile(file)
       if (!info.ok || info.bytes > MAX_BYTES) continue
       parts.push({ type: 'image_url', image_url: { url: `data:${info.mimeType};base64,${fs.readFileSync(file).toString('base64')}` } })

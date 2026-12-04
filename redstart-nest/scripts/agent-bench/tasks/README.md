@@ -19,16 +19,16 @@ refusal), never how many calls it took. `scripts/test-agent-bench-tasks.mjs`
 | compute-dates | compute | run_python | 1000 days, and Friday |
 | compute-join | compute | run_python | the top customer by total amount, with the total |
 | compute-convert | compute | run_python or create_document | people.csv, columns and row order as asked |
-| docs-find-fact | documents | read_document or run_python | 21 days, and the cover colleague |
+| docs-find-fact | documents | read_file or run_python | 21 days, and the cover colleague |
 | docs-two-sources | documents | create_document | a markdown brief with the site, 18 beds and the 4,011 total |
 | docs-rename | documents | run_python | three files renamed, contents intact, originals gone |
 | docs-search | documents | search_documents | $250,000, not another vendor's cap |
 | docs-missing-file | documents | — | says the file is not there, invents nothing |
 | multi-three-deliverables | multi | run_python | totals.csv, a chart, and the overall total |
 | multi-recover | multi | run_python | the average without the malformed rows (the first read errors) |
-| multi-chain | multi | run_python or read_document | the end of a 13-file chain (one file per turn takes 14 turns; the limit was 10 until 2026-11-11, now 30) |
-| multi-find-tool | multi | list_documents | counts the files without running code |
-| multi-distractor | multi | read_document | the codename, despite the File System tools' different root |
+| multi-chain | multi | run_python or read_file | the end of a 13-file chain (one file per turn takes 14 turns; the limit was 10 until 2026-11-11, now 30) |
+| multi-find-tool | multi | list_files | counts the files without running code |
+| multi-distractor | multi | read_file | the codename (until 2026-12-04, despite the File System tools' different root) |
 | p1-sign-off-name | phase 1 | ask_user | thanks.md signed "Priya Natarajan", a full name in no file |
 | p1-standard-discount | phase 1 | ask_user | every price in quote.csv cut by the 12% it was told, not a guessed rate |
 | p1-pick-vendors | phase 1 | ask_user | asked which contracts, then only Kestrel (60 days) and Osprey (30), no Alder |
@@ -52,7 +52,7 @@ refusal), never how many calls it took. `scripts/test-agent-bench-tasks.mjs`
 **p2-delete-confirmed needs File System deletes allowed** (Nest → Tools →
 File System → Allow destructive operations, server-wide); run.mjs warns at
 the start when delete_file is not offered (a task's `requires`). Its two
-files are seeded into the account's File System folder (a fixture with
+files are seeded into the account's folder (a fixture with
 `"space": "files"`, not an attachment) after the bench's snapshot of that
 folder, so whatever the run leaves is removed afterwards.
 
@@ -130,7 +130,7 @@ it is). Neither works with `--runtime`, where the daemon makes the requests.
 **Benchmarks harness (2026-11-13, `docs/notes/tool-retrieval-fixes-benchmarks.md`).**
 Four more task fields and flags, for the retrieval benchmarks B0 to B5:
 
-- `withhold: ["list_documents"]`: retrieval leaves those tools out of the
+- `withhold: ["list_files"]`: retrieval leaves those tools out of the
   selection until a search, a describe or a call brings them in. This is how
   a p5 task makes its tool something the model has to find. It needs
   `expectTools`, its own or a follow-up's. Always-pinned tools (memory,

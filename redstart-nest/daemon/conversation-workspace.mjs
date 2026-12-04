@@ -12,7 +12,7 @@
 //
 // Inside the documents capability's per-account root ON PURPOSE: the file
 // explorer, /files/upload and /files/download already serve that root, and
-// read_document can open what Python wrote, with no new route and no second
+// read_file can open what Python wrote, with no new route and no second
 // containment implementation. Both path steps go through resolveUserRoot →
 // resolveWithinRoot, the one audited primitive.
 //

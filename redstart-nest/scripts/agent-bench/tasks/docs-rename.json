@@ -17,6 +17,6 @@
     }
   ],
   "approve": "all",
-  "expectTools": ["run_python", "list_documents"],
+  "expectTools": ["run_python", "list_files"],
   "check": "checks/documents.mjs#renamedReports"
 }

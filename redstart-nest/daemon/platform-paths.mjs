@@ -20,7 +20,7 @@
 //                        operates on.
 //
 //   capabilityBaseDir()  Base folder for the five folder-scoped capabilities
-//                        (documents, sqlite, vault, git, file_system — see
+//                        (documents, sqlite, git, file_system — see
 //                        ensureDefaultCapabilityFolders in tools-storage.mjs).
 //                        USER CONTENT, not Nest state. Potentially large,
 //                        optional in a config-only backup.

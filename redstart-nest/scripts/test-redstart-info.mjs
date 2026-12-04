@@ -17,8 +17,8 @@
 //   - a short summary in every result; full sections only by the query's words
 //   - a secret planted in every field a reader hands over appears in no
 //     role's output
-//   - profiles and the network for administrators only; anyone else, and
-//     auth off, told they exist
+//   - profiles and the network for administrators, and anyone with sign-in
+//     off; anyone else told they exist
 //   - a slow hardware scan or a failing reader costs its own part only
 //   - one hardware scan is shared by every reader
 //
@@ -37,6 +37,7 @@ await import('./electron-stub.mjs')
 
 const idx = await import('../daemon/document-index.mjs')
 const tool = await import('../daemon/redstart-info-tool.mjs')
+const auth = await import('../daemon/auth.mjs')
 const { classifyTool, capabilityForTool } = await import('../daemon/tools-definitions.mjs')
 const { isDeferredTool } = await import('../daemon/tool-deferral.mjs')
 
@@ -213,7 +214,7 @@ await test('🔍 offered whatever the config, belongs to no capability, so never
     assert(defs.length === 1 && defs[0].name === 'redstart_info', `config ${JSON.stringify(cfg)}`)
   }
   assert(capabilityForTool('redstart_info') === null, `belongs to ${capabilityForTool('redstart_info')}`)
-  const everything = { deferredCapabilities: ['file_system', 'git', 'sqlite', 'postgres', 'vault', 'scholar', 'assignments', 'documents', 'memory'] }
+  const everything = { deferredCapabilities: ['file_system', 'git', 'sqlite', 'postgres', 'scholar', 'assignments', 'documents', 'memory'] }
   assert(isDeferredTool('redstart_info', everything, capabilityForTool) === false, 'deferred')
   assert(classifyTool('redstart_info') === 'read', classifyTool('redstart_info'))
 })
@@ -359,8 +360,19 @@ await test('🔍 an administrator sees profiles and the network; the profile is 
   assert(!/Qwen3-8B-Q4_K_M\.gguf \(outside/.test(t), 'a model in the models folder is called outside it')
 })
 
-await test('🔍 anyone else, and auth off, get hardware and models but not profiles or the network, and are told why', async () => {
-  for (const [who, account] of [['member', MEMBER], ['auth off', null]]) {
+await test('🔍 with sign-in off, anyone sees profiles and the network (user, 2026-12-03)', async () => {
+  auth.setAuthRequired(false)
+  try {
+    const t = await asWho('tell me about this server', null)
+    for (const want of ['Launch profiles (2):', '"Chat 8B"', 'Network:']) assert(t.includes(want), `missing "${want}"`)
+    assert(!t.includes('shown to administrators only'), 'told it is admin-only')
+  } finally {
+    auth.setAuthRequired(true)
+  }
+})
+
+await test('🔍 anyone else, and no account with sign-in on, get hardware and models but not profiles or the network, and are told why', async () => {
+  for (const [who, account] of [['member', MEMBER], ['no account, sign-in on', null]]) {
     const t = await asWho('tell me about this server', account)
     assert(t.includes('Models on disk (2 chat models)'), `${who}: no models section`)
     assert(t.includes('GPU CUDA0: NVIDIA GeForce RTX 3060, 12 GB total'), `${who}: no hardware section`)

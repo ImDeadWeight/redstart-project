@@ -63,7 +63,7 @@ function randomV1Permissions() {
   if (chance(0.5)) p.fileSystem = { allowWrite: chance(0.5), allowDestructive: chance(0.5) }
   if (chance(0.3)) p.surfaces = subset(['nest-chat', 'twig'])
   if (chance(0.5)) p.admin = Object.fromEntries(subset(OLD_ADMIN).map(k => [k, true]))
-  if (chance(0.5)) { p.grants = {}; for (const c of ['sqlite', 'git', 'vault']) if (chance(0.6)) p.grants[c] = subset(FOLDERS) }
+  if (chance(0.5)) { p.grants = {}; for (const c of ['sqlite', 'git']) if (chance(0.6)) p.grants[c] = subset(FOLDERS) }
   return p
 }
 
@@ -119,7 +119,7 @@ function randomConfig() {
   return {
     disabledTools: [],
     webFetch: { enabled: true, whitelistEnabled: chance(0.5), allowedBaseUrls: activeTools.map(t => t.baseUrl), activeTools, maxFetchTokens: 8000, searchEngine: pick([{ kind: 'none' }, { kind: 'searxng', url: 'http://s/' }]) },
-    postgres: cap(), documents: cap(), sqlite: cap(), vault: cap(), git: cap(), scholar: cap(), python: cap(), memory: cap(), documentSearch: cap(), imageGeneration: cap(),
+    postgres: cap(), documents: cap(), sqlite: cap(), git: cap(), scholar: cap(), python: cap(), memory: cap(), documentSearch: cap(), imageGeneration: cap(),
     fileSystem: { enabled: chance(0.7), rootDir: '/r', allowWrite: chance(0.5), allowDestructive: chance(0.5) },
   }
 }

@@ -33,13 +33,13 @@
 
 /** The categories, in one list (the lint in test-tool-metadata.mjs). */
 export const TOOL_CATEGORIES = Object.freeze([
-  'documents',   // the documents library and the chat workspace's files
-  'files',       // the File System folder
+  'documents',   // searching inside the user's documents (search_documents)
+  'files',       // the account's files: read, list, write, view (unified-files plan)
   'code',        // running code
   'data',        // databases
   'web',         // the public web
   'research',    // academic literature
-  'notes',       // the markdown notes vault
+  'notes',       // notes (no built-in tool since Vault went, 2026-12-04; plugins may use it)
   'git',         // git repositories
   'memory',      // what the assistant remembers about the user
   'interaction', // talking to the user, planning
@@ -58,12 +58,13 @@ const CATEGORY_SET = new Set(TOOL_CATEGORIES)
 export const METADATA_LIMITS = Object.freeze({ tags: 12, tagChars: 32, useWhenChars: 200, storeChars: 80 })
 
 const S = {
-  fileSystem: 'the File System folder on the Redstart server',
+  // The account's Documents folder, which the Documents and File System
+  // tools share since 2026-12-03 (unified-files plan D1). One line for both,
+  // so an embedding never reads them as two places.
+  files: "your files on the Redstart server (this chat's attachments under chats/)",
   workspace: "this chat's workspace",
-  documents: 'the documents library (and this chat\'s attached files)',
   postgres: 'the connected Postgres database',
   sqlite: 'SQLite database files on the Redstart server',
-  vault: 'the markdown notes vault',
   git: 'git repositories on the Redstart server',
   web: 'the public web',
   literature: 'open academic literature',
@@ -77,8 +78,6 @@ const S = {
   launchProfiles: "this server's launch profiles (the launcher's saved model settings)",
 }
 
-const FS_READ_TAGS = ['file', 'open file', 'config', 'settings', 'source code', 'text file', 'log']
-
 /**
  * Built-in tools. Keep the names in step with each provider's definitions; the
  * lint fails on a built-in tool with no entry here.
@@ -90,21 +89,18 @@ export const BUILTIN_TOOL_METADATA = Object.freeze({
   web_fetch: { category: 'web', store: S.web, tags: ['url', 'link', 'web page', 'article', 'website', 'read page'], useWhen: 'the user gives a URL or a search result needs reading' },
   web_search: { category: 'web', store: S.web, tags: ['search', 'look up', 'news', 'latest', 'google', 'find online', 'wikipedia'], useWhen: 'the answer is on the web and there is no URL yet' },
 
-  // documents
-  create_document: { category: 'documents', store: S.documents, tags: ['write', 'save', 'report', 'docx', 'pdf', 'spreadsheet', 'export', 'csv'], useWhen: 'the user wants a file they can download' },
-  view_image: { category: 'documents', store: S.documents, tags: ['image', 'picture', 'photo', 'screenshot', 'chart', 'png', 'jpg', 'look at', 'see', 'describe'], useWhen: 'looking at an image file: describing it, reading text in it, checking a chart or generated picture' },
-  read_document: { category: 'documents', store: S.documents, tags: ['attachment', 'attached file', 'uploaded file', 'pdf', 'docx', 'xlsx', 'csv', 'spreadsheet', 'open'], useWhen: 'reading a file the user attached or a document in the library' },
-  list_documents: { category: 'documents', store: S.documents, tags: ['files', 'uploads', 'attachments', 'what documents'], useWhen: 'finding which documents exist' },
-  search_documents: { category: 'documents', store: S.documents, tags: ['find in documents', 'policy', 'handbook', 'look up', 'which document says'], useWhen: 'a fact is somewhere in the user\'s own documents' },
-
-  // the File System folder
-  read_text_file: { category: 'files', store: S.fileSystem, tags: FS_READ_TAGS, useWhen: 'reading a text file in the File System folder, not an attachment' },
-  write_file: { category: 'files', store: S.fileSystem, tags: ['save', 'create file', 'overwrite'], useWhen: 'writing a file in the File System folder' },
-  edit_file: { category: 'files', store: S.fileSystem, tags: ['change', 'modify', 'replace', 'patch', 'config'], useWhen: 'changing part of a file in the File System folder' },
-  create_directory: { category: 'files', store: S.fileSystem, tags: ['folder', 'mkdir', 'new folder'], useWhen: 'making a folder in the File System folder' },
-  list_directory: { category: 'files', store: S.fileSystem, tags: ['folder', 'ls', 'what files'], useWhen: 'seeing what is in a folder of the File System folder' },
-  search_files: { category: 'files', store: S.fileSystem, tags: ['find file', 'by name', 'locate', 'glob'], useWhen: 'finding a file in the File System folder by its name' },
-  delete_file: { category: 'files', store: S.fileSystem, tags: ['delete', 'remove', 'rm', 'recycle bin', 'trash'], useWhen: 'deleting a file in the File System folder' },
+  // files: one place per account since 2026-12-03 (unified-files plan D1),
+  // one tool per job in it since 2026-12-04 (Phase 2)
+  create_document: { category: 'files', store: S.files, tags: ['write', 'save', 'report', 'docx', 'pdf', 'spreadsheet', 'export', 'csv'], useWhen: 'the user wants a file they can download' },
+  read_file: { category: 'files', store: S.files, tags: ['attachment', 'attached file', 'uploaded file', 'open file', 'pdf', 'docx', 'xlsx', 'csv', 'config', 'source code', 'text file', 'log'], useWhen: 'reading a file: one the user attached, or any in your files (text, code, pdf, docx, xlsx)' },
+  list_files: { category: 'files', store: S.files, tags: ['files', 'folder', 'ls', 'what files', 'uploads', 'attachments'], useWhen: 'seeing which files exist, or what is in a folder of your files' },
+  view_image: { category: 'files', store: S.files, tags: ['image', 'picture', 'photo', 'screenshot', 'chart', 'png', 'jpg', 'look at', 'see', 'describe'], useWhen: 'looking at an image file: describing it, reading text in it, checking a chart or generated picture' },
+  search_documents: { category: 'documents', store: S.files, tags: ['find in documents', 'policy', 'handbook', 'look up', 'which document says'], useWhen: "a fact is somewhere in the user's own documents" },
+  write_file: { category: 'files', store: S.files, tags: ['save', 'create file', 'overwrite'], useWhen: 'writing a file in your files' },
+  edit_file: { category: 'files', store: S.files, tags: ['change', 'modify', 'replace', 'patch', 'config'], useWhen: 'changing part of a file in your files' },
+  create_directory: { category: 'files', store: S.files, tags: ['folder', 'mkdir', 'new folder'], useWhen: 'making a folder in your files' },
+  search_files: { category: 'files', store: S.files, tags: ['find file', 'by name', 'locate', 'glob'], useWhen: 'finding a file in your files by its name' },
+  delete_file: { category: 'files', store: S.files, tags: ['delete', 'remove', 'rm', 'recycle bin', 'trash'], useWhen: 'deleting a file in your files' },
 
   // code
   generate_image: { category: 'images', store: S.workspace, tags: ['image', 'picture', 'draw', 'paint', 'illustration', 'photo', 'generate', 'create', 'render', 'art', 'logo'], useWhen: 'the user asks for a picture to be made' },
@@ -118,11 +114,6 @@ export const BUILTIN_TOOL_METADATA = Object.freeze({
   sqlite_query: { category: 'data', store: S.sqlite, tags: ['sql', 'database', 'select', 'query', 'sqlite'], useWhen: 'reading data from a SQLite database' },
   sqlite_list_tables: { category: 'data', store: S.sqlite, tags: ['sql', 'tables', 'schema', 'sqlite'], useWhen: 'what tables a SQLite database has' },
   sqlite_describe_table: { category: 'data', store: S.sqlite, tags: ['sql', 'columns', 'schema', 'sqlite'], useWhen: 'the columns of a SQLite table' },
-
-  // notes
-  vault_search: { category: 'notes', store: S.vault, tags: ['notes', 'obsidian', 'markdown', 'my notes', 'journal'], useWhen: 'finding something in the user\'s notes' },
-  vault_get: { category: 'notes', store: S.vault, tags: ['notes', 'note', 'obsidian', 'read note'], useWhen: 'reading one note' },
-  vault_tags: { category: 'notes', store: S.vault, tags: ['notes', 'tags', 'obsidian'], useWhen: 'the tags in the notes vault' },
 
   // git
   git_list_repos: { category: 'git', store: S.git, tags: ['repo', 'repository', 'projects'], useWhen: 'which git repositories exist' },

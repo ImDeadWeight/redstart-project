@@ -157,8 +157,9 @@ await test('🔍 catalog.json matches what the providers serve (the File System 
   }
   const fsInSnapshot = catalog.filter((t) => fsNames.has(t.name)).map((t) => t.name).sort()
   eq(fsInSnapshot, [...fsNames].filter((n) => catalog.some((t) => t.name === n)).sort(), 'File System names')
-  // Six since master plan Phase 3.1 (FILESYSTEM_TOOL_NAMES), all of which must be there.
-  assert(fsInSnapshot.length >= 6, `only ${fsInSnapshot.length} File System tools in the snapshot`)
+  // Every one of FILESYSTEM_TOOL_NAMES must be there: six from master plan
+  // Phase 3.1, four since unified-files Phase 2 (reading went to read_file).
+  assert(fsInSnapshot.length === fsNames.size, `only ${fsInSnapshot.length} of ${fsNames.size} File System tools in the snapshot`)
   return `${live.length} in-process tools, ${fsInSnapshot.length} File System tools`
 })
 

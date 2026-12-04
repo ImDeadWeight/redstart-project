@@ -13,6 +13,6 @@
     }
   ],
   "approve": "all",
-  "expectTools": ["run_python", "read_document"],
+  "expectTools": ["run_python", "read_file"],
   "check": "checks/compute.mjs#topCustomer"
 }

@@ -7,13 +7,14 @@ import { retrievalOnFor } from '../types'
 // or toggle enabled. Only the IPC method and the config key differ, so one
 // generic implementation replaces the per-capability choose/toggle pairs
 // (mirroring the generic handler loop in daemon/admin/api-table.mjs).
-export type FolderCap = 'documents' | 'sqlite' | 'vault' | 'git' | 'file_system'
+// File System is not one: it works in the Documents folder (unified-files D1).
+export type FolderCap = 'documents' | 'sqlite' | 'git'
 
 // The picking itself (native dialog or the remote browser) lives in
 // FolderPicker.tsx now — this only knows how to APPLY a chosen
 // path to the right config setter. `allowCreate` mirrors what each capability
 // used to pass to dialog.showOpenDialog: Documents and SQLite offered *New
-// Folder*, Vault/Git/File System could only select something that exists.
+// Folder*, Git could only select something that exists.
 function folderCapApi(cap: FolderCap) {
   const c = api().capabilities
   switch (cap) {
@@ -21,12 +22,8 @@ function folderCapApi(cap: FolderCap) {
       return { allowCreate: true, set: (p: { dir?: string; enabled?: boolean }) => c.setDocumentsFolder({ outputDir: p.dir, enabled: p.enabled }) }
     case 'sqlite':
       return { allowCreate: true, set: (p: { dir?: string; enabled?: boolean }) => c.setSqlite({ rootDir: p.dir, enabled: p.enabled }) }
-    case 'vault':
-      return { allowCreate: false, set: (p: { dir?: string; enabled?: boolean }) => c.setVault({ rootDir: p.dir, enabled: p.enabled }) }
     case 'git':
       return { allowCreate: false, set: (p: { dir?: string; enabled?: boolean }) => c.setGit({ rootDir: p.dir, enabled: p.enabled }) }
-    case 'file_system':
-      return { allowCreate: false, set: (p: { dir?: string; enabled?: boolean }) => c.setFileSystem({ rootDir: p.dir, enabled: p.enabled }) }
   }
 }
 
@@ -34,7 +31,7 @@ export function folderCapAllowCreate(cap: FolderCap): boolean {
   return folderCapApi(cap).allowCreate
 }
 
-// Global capability configuration (Postgres, Documents, SQLite, Vault, Git,
+// Global capability configuration (Postgres, Documents, SQLite, Git,
 // File System, Scholar) + the live tool-context estimate for the active
 // profile's tool selection.
 export function useCapabilities(config: LlamaConfig) {

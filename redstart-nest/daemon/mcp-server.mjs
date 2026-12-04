@@ -20,13 +20,12 @@
 
 import * as http from 'http'
 import * as crypto from 'crypto'
-import { authenticate, getAuthRequired, surfacePermitted, roleFor, hasAdminAccess } from './auth.mjs'
+import { authenticate, getAuthRequired, surfacePermitted, roleFor, hasAssistantAdminAccess } from './auth.mjs'
 import { resolveEffectiveConfig, narrowConfig, DENY_ALL } from './permissions.mjs'
 import * as webFetchTool from './web-fetch-tool.mjs'
 import * as postgresTool from './postgres-tool.mjs'
 import * as documentsTool from './documents-tool.mjs'
 import * as sqliteTool from './sqlite-tool.mjs'
-import * as vaultTool from './vault-tool.mjs'
 import * as gitTool from './git-tool.mjs'
 import * as filesystemProvider from './filesystem-mcp-provider.mjs'
 import * as fsDeleteTool from './fs-delete-tool.mjs'
@@ -79,7 +78,7 @@ import { unknownToolText } from '../../shared/agent-core/teaching.mjs'
 // searchToolsProvider is LAST, and deliberately: it is the only provider whose
 // job is to describe the others, so it must never shadow one of them on a name
 // collision, and its own tool must never appear in the catalog it searches.
-const BUILTIN_PROVIDERS = [webFetchTool, postgresTool, documentsTool, sqliteTool, vaultTool, gitTool, filesystemProvider, fsDeleteTool, scholarTool, pythonTool, imageGenTool, memoryTool, documentSearchTool, skillsTool, artifactsTool, assignmentsTool, notebookTool, redstartInfoTool, launchProfileTool, interactionTools, searchToolsProvider]
+const BUILTIN_PROVIDERS = [webFetchTool, postgresTool, documentsTool, sqliteTool, gitTool, filesystemProvider, fsDeleteTool, scholarTool, pythonTool, imageGenTool, memoryTool, documentSearchTool, skillsTool, artifactsTool, assignmentsTool, notebookTool, redstartInfoTool, launchProfileTool, interactionTools, searchToolsProvider]
 
 // Resolved per call, never captured in a const: a plugin installed or removed
 // while Nest is running must take effect without a restart. Built-ins come
@@ -351,9 +350,9 @@ function configFor(account) {
       ? narrowConfig(activeToolsConfig, DENY_ALL)
       : activeToolsConfig
   // Launch profiles are an administrator's (redstart-info plan piece 4): no
-  // role grants them, so they are switched off here for everyone else, auth
-  // off included (nobody is an administrator then). The tool checks again.
-  if (cfg?.launchProfiles?.enabled && !hasAdminAccess(account)) {
+  // role grants them, so they are switched off here for everyone else. With
+  // sign-in off they are on: there is nobody else. The tool checks again.
+  if (cfg?.launchProfiles?.enabled && !hasAssistantAdminAccess(account)) {
     return { ...cfg, launchProfiles: { ...cfg.launchProfiles, enabled: false } }
   }
   return cfg

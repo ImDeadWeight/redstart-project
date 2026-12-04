@@ -8,7 +8,7 @@
  *
  *   [file: chats/c1/fig-1.png, image/png, 41 KB]
  *
- * - The model reads the line: a path it can pass to read_document, a type and
+ * - The model reads the line: a path it can pass to read_file, a type and
  *   a size, and never the bytes (vision models are handed the image
  *   separately, at request time, by agentic-tool-exec).
  * - The UI parses the line back and draws the file: an image inline, a CSV as

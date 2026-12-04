@@ -1,5 +1,5 @@
 // =============================================================================
-// create_document / read_document — formats, tables, the download marker
+// create_document / read_file — formats, tables, the download marker
 // =============================================================================
 // Moved from chat-ui's tests/unit/documents-formats.test.ts and
 // documents-tables.test.ts (master plan Phase 7b, app-boundaries step 2).
@@ -102,7 +102,7 @@ for (const [format, filename, content] of verbatim) {
   })
 }
 
-await test('read_document on an unreadable type says what to do instead', async () => {
+await test('read_file on an unreadable type says what to do instead', async () => {
   const { unsupportedTypeHint } = tool
   assert(/open it with view_image \{"path": "pics\/a\.PNG"\}/.test(unsupportedTypeHint('pics/a.PNG')), unsupportedTypeHint('pics/a.PNG'))
   assert(/do not try it again/.test(unsupportedTypeHint('a.bin')), unsupportedTypeHint('a.bin'))
@@ -165,11 +165,11 @@ await test('rejects .mjs rather than silently writing it as .js', async () => {
 })
 
 // ---------------------------------------------------------------------------
-console.log('\n-- read_document / list_documents — new types --')
+console.log('\n-- read_file / list_files — new types --')
 
 await test('reads back a json file it just wrote', async () => {
   await callDocumentTool('create_document', { title: 'Roundtrip', content: '{"ctx": 32768}', format: 'json' })
-  const read = await callDocumentTool('read_document', { path: 'roundtrip.json' })
+  const read = await callDocumentTool('read_file', { path: 'roundtrip.json' })
   assert(!read.isError, `isError: ${read.content?.[0]?.text}`)
   assert(read.content[0].text.includes('32768'), 'read text lacks 32768')
 })
@@ -178,7 +178,7 @@ await test('lists the new file types alongside the old ones', async () => {
   for (const [title, format] of [['Script', 'powershell'], ['Data', 'csv'], ['Page', 'html'], ['Config', 'json']]) {
     await callDocumentTool('create_document', { title, content: 'x', format })
   }
-  const listed = (await callDocumentTool('list_documents', {})).content[0].text
+  const listed = (await callDocumentTool('list_files', {})).content[0].text
   for (const name of ['script.ps1', 'data.csv', 'page.html', 'config.json']) {
     assert(listed.includes(name), `list lacks ${name}`)
   }

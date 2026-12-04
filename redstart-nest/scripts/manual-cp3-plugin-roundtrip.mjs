@@ -80,7 +80,6 @@ async function main() {
     postgres: { enabled: false },
     documents: { enabled: false },
     sqlite: { enabled: false },
-    vault: { enabled: false },
     git: { enabled: false },
     fileSystem: { enabled: false },
     scholar: { enabled: false },

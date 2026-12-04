@@ -34,7 +34,7 @@ Nest, Twig and Blueprints share the same [SvelteKit](https://kit.svelte.dev/) fr
   ├─ Gateway     :19080 (LAN in network mode) ├─ Scans LAN on port 8765
   │   └─ Injects Redstart context      ├─ Finds Redstart Nest automatically
   ├─ llama-server :19081 (localhost)   └─ Connects to http://IP:19080
-  ├─ MCP server   :19082 (web, Documents, Python, Image generation, document search, Memory, File System, SQLite, Postgres, Vault, Git, Scholar, plugins)
+  ├─ MCP server   :19082 (web, Documents, Python, Image generation, document search, Memory, File System, SQLite, Postgres, Git, Scholar, plugins)
   ├─ Admin plane :19083 (the launcher UI in a browser — owner only, loopback by default)
   └─ Beacon      :8765
 ```
@@ -197,7 +197,7 @@ MCP says how a tool is called, not where it runs, so Redstart has tool hosts on 
 |---|---|
 | 19080 | Gateway — all clients connect here (default, configurable in Redstart Nest). Bound to `127.0.0.1` unless network mode is on |
 | 19081 | llama-server — internal only, bound to `127.0.0.1` in both modes; never reachable from LAN |
-| 19082 | MCP server — built-in tool endpoint (web_fetch, web_search, Documents, run_python, search_documents, Memory, Artifacts, File System, SQLite, Postgres, Vault, Git, Scholar, skills) plus any installed [plugins](capabilities.md#plugins). Bound to `127.0.0.1` unless network mode is on |
+| 19082 | MCP server — built-in tool endpoint (web_fetch, web_search, Documents, run_python, search_documents, Memory, Artifacts, File System, SQLite, Postgres, Git, Scholar, skills) plus any installed [plugins](capabilities.md#plugins). Bound to `127.0.0.1` unless network mode is on |
 | 19083 | Admin listener — the control plane. Fixed, not configurable, and up whenever Redstart Nest is, whether or not a model is running. Bound to `127.0.0.1` unless `adminBindHost` says otherwise. See [The control plane](security.md#the-control-plane) |
 | 19084 | Embedding server — a second, small llama-server used for tool and document search ranking. Bound to `127.0.0.1` only |
 | 19085 | Artifact content listener — serves sandboxed artifact pages by view token only, on an origin of its own so their scripts can never reach the chat app's login. Fixed, up whenever Nest is, and bound wherever the gateway is (loopback while Caddy fronts Nest). See [Artifacts](security.md#artifacts) |

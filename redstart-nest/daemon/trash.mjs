@@ -26,7 +26,7 @@
 //
 // INVARIANT: nothing here destroys data. A delete that cannot be made
 // recoverable FAILS and leaves the file where it was; it never falls through to
-// a permanent removal. `.trash` is already in the vault provider's SKIP_DIRS, so
+// a permanent removal. `.trash` was in the (retired) vault provider's SKIP_DIRS, so
 // trashed files do not come back as search results.
 // =============================================================================
 

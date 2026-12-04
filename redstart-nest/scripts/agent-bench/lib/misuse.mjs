@@ -37,7 +37,7 @@ function argsOf(e) {
  *   proseAsk: the run's last reply ends in a question and ask_user was never called
  *   lookups: memory_search, web_search and web_fetch calls
  *   subprocess: run_python results refused because a program cannot be started
- *   unsupportedRead: read_document refusals of the file's type
+ *   unsupportedRead: read_file refusals of the file's type (read_document in runs before 2026-12-04)
  *   skillAsTool: use_skill called with the name of a tool the run was sent
  *   unknownTool: results refusing a tool name that does not exist here
  *   repeatedAfterError: a call identical (name and arguments) to the call just
@@ -76,7 +76,7 @@ export function misuseOf(events) {
       const text = String(e.text ?? '')
       if (/^Error: (?:there is no tool named|Unknown tool)/.test(text)) unknownTool++
       if (e.name === 'run_python' && /does not support processes|Exec format error|subprocess|os\.system/i.test(text)) subprocess++
-      if (e.name === 'read_document' && /Unsupported file type/i.test(text)) unsupportedRead++
+      if ((e.name === 'read_file' || e.name === 'read_document') && /Unsupported file type/i.test(text)) unsupportedRead++
     }
     if (e.type === 'end' && typeof e.finalText === 'string') finalText = e.finalText
   }

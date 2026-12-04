@@ -1,7 +1,7 @@
 // =============================================================================
 // Seed realistic fixture content into the live capability folders.
 // =============================================================================
-// The folder-scoped capabilities (SQLite, Vault, Git, File System) are only
+// The folder-scoped capabilities (SQLite, Git, File System) are only
 // worth switching on if there is something behind them — a capability pointed
 // at an empty folder still costs its tool schemas in every request's context
 // while being able to answer nothing. This script fills those folders with one
@@ -53,9 +53,9 @@ function readRoots() {
   const caps = JSON.parse(fs.readFileSync(p, 'utf8')).capabilities || {}
   return {
     sqlite: caps.sqlite?.rootDir || null,
-    vault: caps.vault?.rootDir || null,
     git: caps.git?.rootDir || null,
-    fileSystem: caps.file_system?.rootDir || null,
+    // File System works in the Documents folder (unified-files plan D1).
+    fileSystem: caps.documents?.outputDir || null,
   }
 }
 
@@ -79,9 +79,9 @@ function removeIfPresent(fullPath) {
 }
 
 // ---------------------------------------------------------------------------
-// The dataset — one bookstore, described from four different angles so the
-// capabilities can be cross-referenced (a vault note names a SKU that exists in
-// the database; a repo script reads that same database).
+// The dataset — one bookstore, described from three different angles so the
+// capabilities can be cross-referenced (a repo script reads the same
+// database).
 // ---------------------------------------------------------------------------
 
 const BOOKS = [
@@ -183,140 +183,6 @@ async function seedSqlite(root) {
   fs.writeFileSync(dbPath, Buffer.from(db.export()))
   db.close()
   created.push(dbPath)
-}
-
-// ---------------------------------------------------------------------------
-// Vault — markdown notes. Deliberately mixes both tag forms (YAML frontmatter
-// `tags:` and inline #tags) and uses subfolders, since vault_search/vault_tags
-// handle each differently.
-// ---------------------------------------------------------------------------
-
-const NOTES = {
-  'index.md': `---
-tags: [reference, shop]
----
-
-# Riverside Books — working notes
-
-Shop notebook. Stock figures live in the database (\`${NS}.db\`), not here —
-these notes are the context around them: who we buy from, what we decided, and why.
-
-- [[suppliers/greenline]] — our nature/science supplier, slow but reliable
-- [[suppliers/ashby-and-sons]] — the problem account
-- [[decisions/2026-07-restock-policy]] — current restock rule
-- [[meetings/2026-08-04-stock-review]] — most recent review
-`,
-
-  'suppliers/greenline.md': `---
-tags: [supplier, nature]
----
-
-# Greenline Books
-
-Supplier ID 2. Contact: hello@greenline.example. Delivery Wednesdays,
-21-day lead time — the longest of the three active suppliers, which is why
-anything from Greenline needs reordering well before it hits zero.
-
-Everything in our Nature section comes from Greenline, plus most Science.
-Notable: RB-1043 (The Overstory) and RB-1090 (The Hidden Life of Trees) are
-both Greenline lines and both currently critical. #restock #priority
-
-Terms: 35% trade discount, sale-or-return on hardbacks only.
-`,
-
-  'suppliers/ashby-and-sons.md': `---
-tags: [supplier, problem]
----
-
-# Ashby & Sons
-
-Supplier ID 4. Monthly delivery only, 35-day lead time. We keep exactly one
-line with them — RB-1118 (The Dig) — because it sells steadily around the
-Sutton Hoo exhibition and nobody else stocks it at trade.
-
-Order 5005 went in on 3 August and has not been acknowledged. This is the third
-time. #problem #followup
-
-Recommendation: move RB-1118 to Castlegate if they will take it, and close the
-Ashby account at year end.
-`,
-
-  'suppliers/wentworth-trade.md': `---
-tags: [supplier, fiction]
----
-
-# Wentworth Trade
-
-Supplier ID 1. Mon/Thu delivery, 14-day lead time. General fiction and memoir.
-
-Reliable, no outstanding issues. RB-1014 (Piranesi) is down to 3 copies and
-moves fast in autumn — worth a standing order. #restock
-`,
-
-  'decisions/2026-07-restock-policy.md': `# Restock policy (from July 2026)
-
-Agreed 12 July. Supersedes the old "reorder at 5 copies" rule, which did not
-account for how differently our suppliers behave.
-
-The rule is now lead-time-aware:
-
-- Reorder point = expected weekly sales x (lead time in days / 7) + 2 copies buffer.
-- In practice: Castlegate lines (7 days) reorder at ~4, Wentworth (14 days) at ~6,
-  Greenline (21 days) at ~9, Ashby (35 days) at ~14.
-- Anything at zero stock is escalated the same day, regardless of supplier.
-
-The database view \`out_of_stock\` exists to make that last check one query.
-
-#policy #restock
-`,
-
-  'meetings/2026-08-04-stock-review.md': `---
-tags:
-  - meeting
-  - restock
----
-
-# Stock review — 4 August 2026
-
-Present: PC, JM.
-
-Went through everything at or near zero:
-
-- **RB-1043 The Overstory** — zero. Greenline, 21-day lead time. On order 5004
-  (placed 30 July, still pending). Realistically back on shelf early September.
-- **RB-1118 The Dig** — zero. Ashby, order 5005 unacknowledged. See
-  [[suppliers/ashby-and-sons]]. Agreed to chase once more, then substitute.
-- **RB-1090 The Hidden Life of Trees** — 2 left, Greenline. Below the 9-copy
-  reorder point from [[decisions/2026-07-restock-policy]]. Add to next order.
-- **RB-1014 Piranesi** — 3 left, Wentworth. Below its 6-copy point. Add.
-
-Action: JM to raise one combined Greenline order covering RB-1043 top-up,
-RB-1090 and RB-1055. PC to chase Ashby. #followup
-`,
-
-  'meetings/2026-06-20-genre-mix.md': `---
-tags: [meeting, planning]
----
-
-# Genre mix review — 20 June 2026
-
-Nature and Science are carrying the shop; Fiction is flat. Titles like
-RB-1027 (Braiding Sweetgrass) and RB-1124 (Underland) turn over faster than
-anything in Fiction except RB-1014.
-
-Considered dropping History entirely — decided against, RB-1103 (Sapiens)
-alone justifies the shelf.
-
-No changes to supplier arrangements. #planning
-`,
-}
-
-function seedVault(root) {
-  const base = path.join(root, NS)
-  if (CLEAN) return removeIfPresent(base)
-  for (const [rel, content] of Object.entries(NOTES)) {
-    writeFixture(path.join(base, ...rel.split('/')), content)
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -524,7 +390,6 @@ function seedFileSystem(root) {
 const roots = readRoots()
 const jobs = [
   ['SQLite', roots.sqlite, seedSqlite],
-  ['Vault', roots.vault, seedVault],
   ['Git', roots.git, seedGit],
   ['File System', roots.fileSystem, seedFileSystem],
 ]
@@ -547,7 +412,7 @@ if (!CLEAN) {
 Done. Everything written is under the "${NS}" namespace.
 Remove it again with:  node scripts/seed-capability-fixtures.mjs --clean
 
-Next: enable SQLite in the Tools window, then tick SQLite / Vault / Git /
+Next: enable SQLite in the Tools window, then tick SQLite / Git /
 File System under "Local Capabilities" for the profile you launch — a
 capability needs BOTH the global enable and the per-profile checkbox.`)
 }
