@@ -133,23 +133,30 @@ pub fn pick_lan(ifaces: &[(String, Ipv4Addr)]) -> Option<Ipv4Addr> {
 fn interfaces() -> Result<Vec<(String, Ipv4Addr)>, String> {
     let mut out = Vec::new();
     // SAFETY: getifaddrs hands back a list we only read and then free once.
+    // Every pointer in it goes through as_ref(), which is None for null, so
+    // nothing is dereferenced unchecked (CodeQL flagged the earlier
+    // `&*cur` walk as a possible invalid-pointer access).
     unsafe {
         let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
         if libc::getifaddrs(&mut head) != 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
-        let mut cur = head;
-        while !cur.is_null() {
-            let ifa = &*cur;
-            if !ifa.ifa_addr.is_null() && i32::from((*ifa.ifa_addr).sa_family) == libc::AF_INET {
-                let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
-                let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
-                let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy().into_owned();
-                out.push((name, ip));
+        let mut cur = head.cast_const();
+        while let Some(ifa) = cur.as_ref() {
+            if let Some(addr) = ifa.ifa_addr.cast_const().as_ref() {
+                if i32::from(addr.sa_family) == libc::AF_INET && !ifa.ifa_name.is_null() {
+                    // AF_INET: the sockaddr is a sockaddr_in.
+                    let sin = &*(addr as *const libc::sockaddr).cast::<libc::sockaddr_in>();
+                    let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
+                    let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy().into_owned();
+                    out.push((name, ip));
+                }
             }
-            cur = ifa.ifa_next;
+            cur = ifa.ifa_next.cast_const();
         }
-        libc::freeifaddrs(head);
+        if !head.is_null() {
+            libc::freeifaddrs(head);
+        }
     }
     Ok(out)
 }
