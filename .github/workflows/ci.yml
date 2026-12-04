@@ -751,6 +751,20 @@ jobs:
             redstart-twig/android/shell/target
           key: twig-android-shell-${{ runner.os }}-${{ hashFiles('redstart-twig/android/shell/Cargo.lock') }}
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+
+      # generate_context!() embeds the app icons, and on a Windows host
+      # tauri-build also needs icons/icon.ico for the .exe's resource file.
+      # Only icons/icon.png is committed; `npm run icons` (make-icon, then
+      # `tauri icon`) writes the rest, as a developer's checkout has them.
+      - name: Generate the app icons
+        working-directory: redstart-twig/android
+        run: |
+          npm ci
+          npm run icons
+
       # generate_context!() embeds frontendDist (the chat-ui build) at compile
       # time. The unit tests never serve it, so a stand-in page will do.
       - name: Stand-in chat-ui bundle
