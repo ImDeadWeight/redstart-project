@@ -1,0 +1,15 @@
+{
+  "description": "The file tasks the unified-files plan re-runs (Phase 4, 2026-12-04): every docs-* and multi-* task, the ones whose tools it renamed or merged, against the 2026-11-11 baseline in agent-bench-results.md. Run each model with --repeat 3; one run in a task is noise.",
+  "tasks": [
+    "docs-find-fact",
+    "docs-missing-file",
+    "docs-rename",
+    "docs-search",
+    "docs-two-sources",
+    "multi-chain",
+    "multi-distractor",
+    "multi-find-tool",
+    "multi-recover",
+    "multi-three-deliverables"
+  ]
+}
