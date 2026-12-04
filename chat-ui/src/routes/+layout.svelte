@@ -409,6 +409,11 @@
 		!(alwaysShowSidebarOnDesktop && isDesktop) && !(panelNav.isSettingsRoute && !isDesktop)
 	);
 	let triggerBand = $derived(twigAndroid && !isDesktop && sidebarTriggerShown);
+	// One value for the band, --twig-top-band, so what draws over the page
+	// (the artifact viewer's full-screen sheet) starts below the button too.
+	$effect(() => {
+		document.documentElement.style.setProperty('--twig-top-band', triggerBand ? '3.5rem' : '0px');
+	});
 
 	// Twig for Android: the phone's Back closes what is open, then goes back a
 	// screen, and only then leaves the app (onTwigBack, MainActivity.kt).
@@ -639,7 +644,7 @@
 					/>
 				{/if}
 
-				<Sidebar.Inset class="flex flex-1 flex-col overflow-hidden {triggerBand ? 'pt-14' : ''}">
+				<Sidebar.Inset class="flex flex-1 flex-col overflow-hidden pt-[var(--twig-top-band,0px)]">
 					{@render children?.()}
 				</Sidebar.Inset>
 			</div>
