@@ -269,6 +269,17 @@ export function twigPlatform(): 'windows' | 'macos' | 'android' | null {
 }
 
 /**
+ * Whether the composer may focus itself. On a phone, focus opens the
+ * keyboard, which covers half the screen, so Twig for Android focuses it only
+ * when the person asked for a new chat (`newChat`: the navigation carried
+ * `?new_chat`), not on app start, on opening a chat or when a reply ends.
+ * Everywhere else it keeps focusing as before.
+ */
+export function composerMayFocus(newChat = false): boolean {
+	return newChat || twigPlatform() !== 'android';
+}
+
+/**
  * An overlay the page draws over itself that Escape closes: bits-ui's
  * dialogs, sheets, menus, popovers and selects all mark their open content.
  */

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+	composerMayFocus,
 	inTwig,
 	twigArtifactsApi,
 	twigFsApi,
@@ -65,5 +66,21 @@ describe('bridge helpers', () => {
 		install({ platform: 'android', network });
 		expect(twigNetworkApi()).toBe(network);
 		for (const helper of desktopOnly) expect(helper()).toBeNull();
+	});
+});
+
+describe('composerMayFocus', () => {
+	it('a browser and desktop Twig focus the composer as before', () => {
+		install(null);
+		expect(composerMayFocus()).toBe(true);
+		install({ shell: { platform: 'windows' }, network: {} });
+		expect(composerMayFocus()).toBe(true);
+	});
+
+	it('Android focuses it only for a New chat, so the keyboard stays down otherwise', () => {
+		install({ platform: 'android', network: {} });
+		expect(composerMayFocus()).toBe(false);
+		expect(composerMayFocus(false)).toBe(false);
+		expect(composerMayFocus(true)).toBe(true);
 	});
 });
