@@ -1,3 +1,4 @@
+import { toast } from 'svelte-sonner';
 import { twigFilesApi } from './twig';
 
 /**
@@ -12,7 +13,11 @@ import { twigFilesApi } from './twig';
 export async function saveFile(blob: Blob, name: string): Promise<void> {
 	const files = twigFilesApi();
 	if (files) {
-		await files.save({ name, mime: blob.type || 'application/octet-stream', data: await toBase64(blob) });
+		const saved = await files.save({ name, mime: blob.type || 'application/octet-stream', data: await toBase64(blob) });
+		// A browser shows its own download notice; Android's WebView shows
+		// nothing, so the file would land in Downloads without a word. Named as
+		// Android saved it (" (1)" when the name was taken).
+		toast.success(`Saved to Downloads: ${saved?.name || name}`);
 		return;
 	}
 	const url = URL.createObjectURL(blob);

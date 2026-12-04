@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backStep, type BackContext } from '$lib/utils/twig';
 import { saveFile, toBase64 } from '$lib/utils/save-file';
+import { toast } from 'svelte-sonner';
+
+vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn() } }));
 
 /**
  * Twig for Android (twig-android 4): the phone's Back gesture and downloads.
@@ -70,6 +73,13 @@ describe('saveFile', () => {
 		vi.stubGlobal('window', { redstartTwigAPI: { platform: 'android', files: { save } } });
 		await saveFile(new Blob(['{}'], { type: 'application/json' }), 'x.json');
 		expect(save).toHaveBeenCalledWith({ name: 'x.json', mime: 'application/json', data: btoa('{}') });
+	});
+
+	it('on Android it says where the file went, by the name Android gave it', async () => {
+		const save = vi.fn().mockResolvedValue({ name: 'x (1).json' });
+		vi.stubGlobal('window', { redstartTwigAPI: { platform: 'android', files: { save } } });
+		await saveFile(new Blob(['{}']), 'x.json');
+		expect(toast.success).toHaveBeenLastCalledWith('Saved to Downloads: x (1).json');
 	});
 
 	it('an untyped blob is sent as octet-stream', async () => {
