@@ -14,7 +14,7 @@ to start if they overlap:
 | Directory | Holds | Desktop (Windows) | Headless daemon |
 |---|---|---|---|
 | **config** | Nest's own state — accounts, roles, tools, plugins, profiles, settings, logs, the secret key | `%APPDATA%\redstart\` | `<nest dir>/config` |
-| **capability base** | User content for the five folder-scoped capabilities (Documents, SQLite, Vault, Git, File System) | `Documents\Redstart\` (macOS: `~/Redstart/`, unless `~/Documents/Redstart/` already exists) | `<nest dir>/data` |
+| **capability base** | User content for the four folder-scoped capabilities (Documents, SQLite, Vault, Git; File System works in the Documents folder) | `Documents\Redstart\` (macOS: `~/Redstart/`, unless `~/Documents/Redstart/` already exists) | `<nest dir>/data` |
 
 The split is not tidiness. A last-resort reset — stop the daemon, delete
 `accounts.json`, re-bootstrap — operates on the config tree, and it must never be
@@ -126,7 +126,7 @@ Two consequences worth being explicit about:
     "sqlite":      { "enabled": false, "rootDir": "...", "maxRows": 200, "maxFileBytes": 209715200 },
     "vault":       { "enabled": false, "rootDir": "..." },
     "git":         { "enabled": false, "rootDir": "..." },
-    "file_system": { "enabled": false, "rootDir": "...", "allowWrite": true, "allowDestructive": false },
+    "file_system": { "enabled": false, "allowWrite": true, "allowDestructive": false },
     "scholar":     { "enabled": false, "venueFilter": null },
     "python":      { "enabled": false, "maxKernels": 2, "timeoutS": 30, "workspaceCapMb": 200, "accountCapMb": 2048 },
     "memory":      { "enabled": false, "promptBudgetChars": 1200 },
@@ -136,6 +136,8 @@ Two consequences worth being explicit about:
   "deferral": { "git": false }
 }
 ```
+
+`file_system` has no folder: its tools work in each account's part of the Documents folder (`documents.outputDir`), and it is off while that is unset. A `rootDir` stored by an older Nest is ignored. Nothing is moved for you: files in an old `Workspace/user_files/<account>/` folder stay there until moved into `<Documents>/user_files/<account>/` by hand.
 
 `deferral` overrides which capabilities are catalog-only: a deferred capability's tools are left out of the model's tool list and reached through `search_tools` and `call_tool` instead. It is keyed by capability or plugin id; an absent id takes the default, which is deferred for File System, Git, SQLite, Postgres, Vault, Scholar and every plugin. It takes effect only when the profile's `tools.retrieval.mode` is `catalog`. Set it in the Tools page (Catalog-only tools).
 
