@@ -103,7 +103,7 @@ Assembled in this order. Every block is optional except `identity` and `session`
 | 9 | `preferences` | user | snapshot | Tone and formatting only. **Not emitted yet.** |
 | 10 | `session` | runtime | per-request | Date, username, role. |
 | — | *precedence clause* | code | static | §4. Everything below is user-tier. |
-| 11 | `project` | user | per-chat | The chat's project name, and its instructions when it has any (followed, within the guidelines). |
+| 11 | `project` | user | per-chat | The chat's project name, where its shared files are (`project/<name>/`, when `read_file` is offered), and its instructions when it has any (followed, within the guidelines). |
 | 12 | `memories` | user | per-chat | The account's memories by kind (below). |
 | 13 | `project_memories` | user | per-chat | The project's memories, split the same way, on their own budget. |
 | 14 | `skills` | user | per-chat | The skills (workflows) the account can load with `use_skill`, one line each: name and description. User-tier because the user or their organization wrote them. |
