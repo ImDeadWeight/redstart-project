@@ -2,6 +2,7 @@ import { browser } from '$app/environment';
 import { writable } from 'svelte/store';
 import { versionStore } from '$lib/stores/version.svelte';
 import { BUILD_VERSION_LOCALSTORAGE_KEY } from '$lib/constants/storage';
+import { inTwig } from '$lib/utils/twig';
 
 /**
  * Build-version update detection — deliberately WITHOUT a service worker.
@@ -46,7 +47,12 @@ export function usePwa() {
 
 		try {
 			const storedVersion = localStorage.getItem(BUILD_VERSION_LOCALSTORAGE_KEY);
-			needRefreshByStorage = !!storedVersion && storedVersion !== currentVersion;
+			// Never in Twig: its page is the bundle inside the app, so a new
+			// version here means the app itself was updated and this page IS
+			// the new build. "Reload to update" would reload the same thing
+			// (seen on Android after every install). A browser can be showing
+			// a cached page older than the server's, which is what this is for.
+			needRefreshByStorage = !inTwig() && !!storedVersion && storedVersion !== currentVersion;
 			localStorage.setItem(BUILD_VERSION_LOCALSTORAGE_KEY, currentVersion);
 		} catch {
 			needRefreshByStorage = false;
