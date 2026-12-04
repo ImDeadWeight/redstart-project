@@ -47,7 +47,7 @@ This is an honest work-in-progress. The project started as a personal home tool 
 - [x] Built-in MCP server — provider-driven, in-process or supervised stdio children, whitelist enforced at the server level
 - [x] Centralized MCP management — configured once in Nest, auto-discovered by every client; per-device config removed
 - [x] Source groups, custom sources, and external MCP servers on other devices
-- [x] Eleven local capabilities — Postgres, SQLite, Vault, Git, Documents, File System, Python, Image generation, Document search, Memory, Scholar
+- [x] Eleven local capabilities — Postgres, SQLite, Vault, Git, Documents, File System, Python, Image generation, Knowledge search, Memory, Scholar
 - [x] **Vision** — a vision model's projector (`mmproj`) is downloaded with it and loaded with `--mmproj`, so attached images, `view_image` and images in tool results reach the model
 - [x] **Image generation** — `generate_image` with an image model you choose (FLUX.1, SDXL, SD 1.x families) on stable-diffusion.cpp, downloaded on first use; the chat model pauses while a picture is made and reloads by itself. Its own Images page in Nest
 - [x] **HTTPS on the LAN** (opt-in) — a bundled Caddy with a real Let's Encrypt certificate, by DNS-01, for an Automatic name from Redstart's name service or your own DuckDNS/deSEC name; nothing on the internet connects in
@@ -107,7 +107,7 @@ The long-term goal: a purpose-built machine that sits in the office and runs the
 - [x] Web-based admin UI — **shipped**, as the same React launcher served over the control plane rather than a second UI written twice
 - [~] Linux support — a Docker image (cpu, cuda) published with each release, verified under WSL2 and on a CPU VM. Still to do: image generation on a GPU (build stable-diffusion.cpp ourselves: CUDA, plus Vulkan on an older glibc), arm64, a bring-your-own-proxy recipe (needs a way to set the admin bind address in a bridged container), and the systemd service path
 - [x] Auto-start on boot — start-at-login on the desktop, and the service units in `deploy/` for a box nobody logs into
-- [x] Document querying (RAG) — **shipped** as Document search: hybrid word and embedding search over each account's own files with cited sources, plus an admin-chosen Shared Documents folder for policy manuals and reference material, narrowed per role
+- [x] Document querying (RAG) — **shipped** as Document search (Knowledge search since 2026-12-04): hybrid word and embedding search over each account's own files with cited sources, plus an admin-chosen Shared Documents folder for policy manuals and reference material, narrowed per role
 - [ ] iOS client (Redstart Twig for iPhone)
 - [~] Model library management — browsing Hugging Face, downloading and switching models works in the launcher's Model page, and so from any device through the admin panel, but only for the Owner. Nothing in the chat UI lets anyone else choose a model
 

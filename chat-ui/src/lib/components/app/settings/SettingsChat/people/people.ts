@@ -121,7 +121,7 @@ export const CAPABILITY_LABELS: Record<string, string> = {
 	scholar: 'Scholar',
 	python: 'Python',
 	memory: 'Memory',
-	document_search: 'Document search',
+	document_search: 'Knowledge search',
 	image_generation: 'Image generation'
 };
 

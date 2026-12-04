@@ -23,7 +23,7 @@ Redstart is a LAN appliance, not an internet-facing service. **Do not expose the
 - [Running model-written code (run_python)](#running-model-written-code-run_python)
 - [Image generation](#image-generation)
 - [Resource grants](#resource-grants)
-- [Document search](#document-search)
+- [Knowledge search](#knowledge-search)
 - [Memory](#memory)
 - [Workflows](#workflows)
 - [Projects](#projects)
@@ -228,7 +228,7 @@ A role can give:
 
 | | |
 |---|---|
-| **Local capabilities** | All of them, or some of Postgres, Documents, SQLite, Vault, Git, File System, Python, Document search, Memory, Scholar, Image generation and each installed plugin. A capability no role gives is disabled *and* its tool names are banned — two independent mechanisms, so neither is a single point of failure. |
+| **Local capabilities** | All of them, or some of Postgres, Documents, SQLite, Vault, Git, File System, Python, Knowledge search, Memory, Scholar, Image generation and each installed plugin. A capability no role gives is disabled *and* its tool names are banned — two independent mechanisms, so neither is a single point of failure. |
 | **Folders** | For Vault, Git, SQLite and Shared Documents: every folder, or some of the shared folder's subfolders (see [Resource grants](#resource-grants)). |
 | **Web sources** | All of them or some; the general web search engine; fetching off-whitelist when the profile's whitelist is off. A role may cap fetch size; the most generous of an account's caps applies. Naming sources forces the whitelist on, since otherwise `web_fetch` still takes any URL. |
 | **File-system policy** | Writing and deleting files. Applies to Redstart's own file tools *and* the web file explorer. |
@@ -419,7 +419,7 @@ Vault, Git, SQLite and Shared Documents each read one folder the administrator c
 
 The tools serve only granted folders. Listing (`sqlite_list_databases`, `git_list_repos`, `vault_search`, `vault_tags`) walks the granted folders and nothing else, so the names of the others never appear; opening a database, a repository or a note elsewhere is refused with the same words as a path outside the folder altogether. A symlink inside a granted folder is judged by where it points. Each refusal is a line in the decision log (`policy.jsonl`): the capability and the account, never the path. Saving or deleting a role is logged there too. The assistant is told a store is "shared, limited to the folders this account's role may use" when it is, and is never told the folder names.
 
-## Document search
+## Knowledge search
 
 `search_documents` searches the text of **your own** documents: everything in your Documents folder, including conversation workspaces and files you attached. It can't reach another account's files. Its index is built from your folder only, every passage is stored under your account's scope, and a search reads only that scope. If the administrator has chosen a **Shared Documents** folder (Tools page, Document search card), it also searches that, read-only, but only the folders of it your role grants: a role with no Shared Documents limit gets the whole folder, a role limited to some folders gets those, and a role limited to none gets nothing from it. The shared folder is indexed once, for everyone, and each search keeps only the passages under your granted folders, so a revoked grant stops matching at once. A shared passage is cited as "Shared:", never mixed up with your own files, and has no download link. The index (`<config>/document-index.sqlite`) holds extracted text and vectors for every account in one file, so the box's administrator can read it, as with the files themselves. Deleting a file removes it from the index on your next search, and files in the recycle bin or `.trash/` are never indexed. Nothing leaves the machine: extraction is on-device, and ranking uses the local embedding model or plain word matching.
 

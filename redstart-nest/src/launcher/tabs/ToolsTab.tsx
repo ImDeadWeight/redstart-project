@@ -542,23 +542,23 @@ export function ToolsTab({ config, toolsCatalog, caps, plugins, onOpenImages }: 
               <ImageGenerationCard documentsConfigured={docsDir} onOpenImages={onOpenImages} />
             </ToolRow>
 
-            <ToolRow name="Document search" short="Find answers in people&rsquo;s own files, with sources"
+            <ToolRow name="Knowledge search" short="Answer questions from handbooks, policies and other reference files, with sources"
               status={statusOf(isActive('document_search'), docsDir, 'Needs Documents')} on={isActive('document_search')}
               onToggle={() => toggleTool('document_search')}
               open={openId === 'document_search'} onOpen={() => openRow('document_search')}>
               <div className="space-y-3">
-                {!docsDir && <p className="text-[13px] text-amber-300">Choose a Documents folder first: this searches each person&rsquo;s files there.</p>}
+                {!docsDir && <p className="text-[13px] text-amber-300">Choose a Documents folder first: this also searches each person&rsquo;s files there.</p>}
                 {/* Shared Documents (master plan 6.2): one folder every account
                     searches too, read-only, limited per role on the Roles page. */}
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-sm text-zinc-300">Shared folder</span>
+                  <span className="text-sm text-zinc-300">Shared reference folder</span>
                   <code className="min-w-0 flex-1 break-all text-[13px] text-zinc-400">
                     {capabilityConfig?.shared_documents?.rootDir || 'None: only each person\'s own files are searched'}
                   </code>
                   <FolderPicker
                     mode="directory"
                     allowCreate={false}
-                    title="Choose the shared documents folder"
+                    title="Choose the shared reference folder"
                     startPath={capabilityConfig?.shared_documents?.rootDir ?? undefined}
                     onPick={async (picked) => { await api().capabilities.setSharedDocuments({ rootDir: picked }); await caps.loadCapabilities() }}
                     className={btnCls.secondary}>
@@ -573,9 +573,14 @@ export function ToolsTab({ config, toolsCatalog, caps, plugins, onOpenImages }: 
                   )}
                 </div>
                 <p className="text-[13px] leading-relaxed text-zinc-500">
-                  Finds the passages in a person&rsquo;s own files (uploads, attachments, workspaces, created documents) that answer a question, and cites them.
-                  The shared folder is read-only and cited as &ldquo;Shared:&rdquo;; a role can limit an account to some of its folders (Settings → Roles).
-                  Nothing leaves this computer. Ranking uses the embedding model when it runs, and word matching otherwise.
+                  For reference material the assistant should look things up in, rather than open one file at a time: handbooks, policies, procedures,
+                  manuals, contracts, notes. It finds the passages that answer a question and names the file each came from. Documents is for opening,
+                  listing and making particular files; this is for finding an answer when nobody knows which file has it.
+                </p>
+                <p className="text-[13px] leading-relaxed text-zinc-500">
+                  Put material everyone should be able to ask about (an employee handbook, company policies) in the shared folder. It is read-only, cited
+                  as &ldquo;Shared:&rdquo;, and a role can limit an account to some of its folders (Settings → Roles). It also searches each person&rsquo;s
+                  own files, and a project&rsquo;s files first in that project&rsquo;s chats. Nothing leaves this computer.
                 </p>
               </div>
             </ToolRow>

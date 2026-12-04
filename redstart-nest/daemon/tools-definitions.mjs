@@ -147,9 +147,9 @@ export const BUILTIN_CAPABILITIES = [
   },
   {
     id: 'document_search',
-    name: 'Document search',
+    name: 'Knowledge search',
     kind: 'capability',
-    description: 'Lets the assistant search the text of the documents each user owns (uploads, attachments, conversation workspaces, created documents) and cite the passages it used. Needs Documents configured; ranks by meaning when the embedding model runs, by words otherwise',
+    description: 'Lets the assistant answer questions from reference material (handbooks, policies, manuals, notes) by searching the text of each user\'s own files and the shared reference folder, and cite the passages it used. Needs Documents configured; ranks by meaning when the embedding model runs, by words otherwise',
   },
   {
     id: 'memory',
