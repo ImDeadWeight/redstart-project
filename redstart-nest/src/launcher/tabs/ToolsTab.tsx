@@ -32,10 +32,6 @@ const FOLDER_CARDS: FolderCardDef[] = [
     description: 'Creates documents in this folder and reads documents and spreadsheets (.pdf, .docx, .txt, .md, .xlsx, .csv) placed in it. Each account has its own space inside it. All extraction happens on this computer.',
   },
   {
-    cap: 'file_system', title: 'File System', short: 'Read and edit files in a folder', emptyText: 'No folder chosen',
-    description: 'Reads and writes files within the chosen folder: configs, scripts, project files. Paths are contained to it, and every change waits for the person\'s approval.',
-  },
-  {
     cap: 'sqlite', title: 'SQLite', short: 'Query database files, read-only', emptyText: 'No folder chosen',
     description: 'Read-only queries against .sqlite and .db files in the chosen folder. The files are never opened for writing.',
   },
@@ -73,10 +69,11 @@ function isCapabilityReady(cc: CapabilityConfig, id: string): boolean {
     case 'python': return !!cc.documents.outputDir && cc.python.runtimeInstalled && cc.python.sandboxAvailable
     // The card says what is missing (model, engine); here only the folder.
     case 'image_generation': return !!cc.documents.outputDir
+    // File System works in the Documents folder (unified-files D1).
+    case 'file_system': return !!cc.documents.outputDir
     case 'sqlite':
     case 'vault':
-    case 'git':
-    case 'file_system': return !!cc[id].rootDir
+    case 'git': return !!cc[id].rootDir
     default: return true
   }
 }
@@ -140,7 +137,6 @@ function FolderSettings({ caps, cap, title, emptyText, description }: {
   description: string
 }) {
   const dir = capDir(caps, cap)
-  const fs = caps.capabilityConfig?.file_system
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -157,10 +153,22 @@ function FolderSettings({ caps, cap, title, emptyText, description }: {
         </FolderPicker>
       </div>
 
-      {/* File System is the one read/write capability, so it carries a
-          server-enforced permission policy. */}
-      {cap === 'file_system' && dir && fs && (
-        <div className="space-y-3 border-t border-zinc-800 pt-3">
+      <p className="text-[13px] leading-relaxed text-zinc-500">{description}</p>
+    </div>
+  )
+}
+
+// File System has no folder of its own since 2026-12-03 (unified-files plan
+// D1): it reads and edits each account's own Documents folder, the files
+// read_document, attachments and run_python see. What is left to set is its
+// server-enforced permission policy.
+function FileSystemSettings({ caps }: { caps: ReturnType<typeof useCapabilities> }) {
+  const fs = caps.capabilityConfig?.file_system
+  const docs = caps.capabilityConfig?.documents.outputDir
+  return (
+    <div className="space-y-3">
+      {fs && docs && (
+        <div className="space-y-3">
           <label className="flex items-start justify-between gap-4">
             <span className="min-w-0">
               <span className="block text-sm text-zinc-200">Allow writes</span>
@@ -178,7 +186,11 @@ function FolderSettings({ caps, cap, title, emptyText, description }: {
         </div>
       )}
 
-      <p className="text-[13px] leading-relaxed text-zinc-500">{description}</p>
+      <p className="text-[13px] leading-relaxed text-zinc-500">
+        {docs
+          ? 'Reads, writes and edits files in each account’s own Documents folder: the same files the Documents tools, attachments and Python see. Paths are contained to the account’s folder, and every change waits for the person’s approval.'
+          : 'Works in the Documents folder. Choose that folder under Documents first.'}
+      </p>
     </div>
   )
 }
@@ -506,6 +518,13 @@ export function ToolsTab({ config, toolsCatalog, caps, plugins, onOpenImages }: 
                 <FolderSettings caps={caps} {...card} />
               </ToolRow>
             ))}
+
+            <ToolRow name="File System" short="Write and edit files in each account's Documents folder"
+              status={statusOf(isActive('file_system'), docsDir, 'Needs Documents')} on={isActive('file_system')}
+              onToggle={() => toggleTool('file_system')}
+              open={openId === 'file_system'} onOpen={() => openRow('file_system')}>
+              <FileSystemSettings caps={caps} />
+            </ToolRow>
 
             <ToolRow name="Python" short="Run calculations and make charts"
               status={statusOf(isActive('python'), !pyBlocker, 'Not ready')} on={isActive('python')}

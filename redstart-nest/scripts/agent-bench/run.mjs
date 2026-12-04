@@ -57,7 +57,7 @@ import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { connectNest, FILES_SNAPSHOT_LIMIT } from './lib/nest-client.mjs'
+import { connectNest, FILES_SNAPSHOT_LIMIT, FS_SPACE, FS_SNAPSHOT_SKIP } from './lib/nest-client.mjs'
 import { findTaskFiles, loadTask } from './lib/task-file.mjs'
 import { runTask, maxReplyTokens, toLlmTools, parseExpectRetrieval, probeRetrievalConfig, retrievalConfigMismatch } from './lib/bench.mjs'
 import { summarize } from './lib/metrics.mjs'
@@ -632,7 +632,7 @@ export async function main(argv, io = {}) {
   // One probe of the File System folder: too big to snapshot before every
   // task means no cleanup there, said once.
   let fileSystemSnapshot = true
-  if ((await nest.snapshotFiles('files').catch(() => null)) === false) {
+  if ((await nest.snapshotFiles(FS_SPACE, undefined, FS_SNAPSHOT_SKIP).catch(() => null)) === false) {
     fileSystemSnapshot = false
     const w = `warning: this account's File System folder holds more than ${FILES_SNAPSHOT_LIMIT} entries, so files a model writes there will not be cleaned up after each task. Use a dedicated bench account.`
     warnings.push(w)

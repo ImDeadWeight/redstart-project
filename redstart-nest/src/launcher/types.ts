@@ -233,7 +233,8 @@ export type CapabilityConfig = {
   sqlite: { enabled: boolean; rootDir: string | null; maxRows: number }
   vault: { enabled: boolean; rootDir: string | null }
   git: { enabled: boolean; rootDir: string | null }
-  file_system: { enabled: boolean; rootDir: string | null; allowWrite: boolean; allowDestructive: boolean }
+  // No folder: File System works in the Documents folder (unified-files D1).
+  file_system: { enabled: boolean; allowWrite: boolean; allowDestructive: boolean }
   scholar: { enabled: boolean; venueFilter: string | null }
   web_search: { searxngUrl: string | null; hasBraveApiKey: boolean }
   python: PythonCapabilityStatus

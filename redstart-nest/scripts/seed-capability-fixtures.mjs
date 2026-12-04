@@ -55,7 +55,8 @@ function readRoots() {
     sqlite: caps.sqlite?.rootDir || null,
     vault: caps.vault?.rootDir || null,
     git: caps.git?.rootDir || null,
-    fileSystem: caps.file_system?.rootDir || null,
+    // File System works in the Documents folder (unified-files plan D1).
+    fileSystem: caps.documents?.outputDir || null,
   }
 }
 

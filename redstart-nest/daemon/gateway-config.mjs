@@ -158,7 +158,9 @@ export function buildGatewayConfig(llamaConfig) {
   const sqliteWanted = toolIdSet.has('sqlite') && !!capabilities.sqlite.rootDir
   const vaultWanted = toolIdSet.has('vault') && !!capabilities.vault.rootDir
   const gitWanted = toolIdSet.has('git') && !!capabilities.git.rootDir
-  const fileSystemWanted = toolIdSet.has('file_system') && !!capabilities.file_system.rootDir
+  // File System works in each account's Documents folder (unified-files plan
+  // D1, 2026-12-03): no folder of its own, so it needs Documents' folder.
+  const fileSystemWanted = toolIdSet.has('file_system') && !!capabilities.documents.outputDir
   const scholarWanted = toolIdSet.has('scholar')
   // Python needs Documents configured (its workspace lives there, plan §2) and
   // the runtime installed. The runtime check is a cheap existence test here;
@@ -218,9 +220,15 @@ export function buildGatewayConfig(llamaConfig) {
     // /files/download endpoint both read cfg.fileSystem (matching the webFetch
     // convention). Emitting snake_case here silently disabled the whole
     // capability in production (tools never advertised, calls rejected).
+    //
+    // rootDir is the DOCUMENTS folder (unified-files plan D1): an account's
+    // files are one tree, so attachments, created documents, run_python's
+    // output and the files these tools write are all reachable from either
+    // family of tools. Until 2026-12-03 File System had its own folder, and
+    // models kept looking for an attachment in the wrong one.
     fileSystem: {
       enabled: fileSystemWanted,
-      rootDir: capabilities.file_system.rootDir,
+      rootDir: capabilities.documents.outputDir,
       // Permission policy consumed by the MCP tools/call gate. Default posture:
       // writes on, deletes off (see DEFAULT_CAPABILITIES.file_system).
       allowWrite: capabilities.file_system.allowWrite !== false,

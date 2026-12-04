@@ -1051,7 +1051,11 @@ async function main() {
     const { expandDisabledToolIds } = await import('../daemon/tools-definitions.mjs')
     const storageFs = await import('../daemon/tools-storage.mjs')
     const fsProvider = await import('../daemon/filesystem-mcp-provider.mjs')
-    storageFs.setCapabilityConfig('file_system', { enabled: true, rootDir: tmpFsDir })
+    // File System has no folder of its own (unified-files plan D1): it works
+    // in the Documents folder, so the suite's File System folder is set as
+    // Documents'. A rootDir sent for File System is ignored.
+    storageFs.setCapabilityConfig('file_system', { enabled: true })
+    storageFs.setCapabilityConfig('documents', { outputDir: tmpFsDir })
     fs.writeFileSync(path.join(scopedFsDir, 'note.txt'), 'hello world')
     const fsProfile = { tools: { enabled: true, activeToolIds: ['file_system'] } }
 
@@ -1061,6 +1065,21 @@ async function main() {
       // key, the Postgres connection string), and CI logs are public.
       assert(cfg.fileSystem?.enabled === true, 'expected cfg.fileSystem.enabled true (and no snake_case file_system key)')
       assert(cfg.file_system === undefined, 'must not emit snake_case file_system — the provider reads cfg.fileSystem')
+    })
+
+    await test('🔍 File System works in the Documents folder, and has no folder of its own (unified-files D1)', async () => {
+      assert(buildGatewayConfig(fsProfile).fileSystem.rootDir === tmpFsDir, 'fileSystem.rootDir is not the Documents folder')
+      storageFs.setCapabilityConfig('file_system', { rootDir: path.join(tmpFsDir, 'elsewhere') })
+      assert(buildGatewayConfig(fsProfile).fileSystem.rootDir === tmpFsDir, 'a stored File System rootDir still counts')
+      storageFs.setCapabilityConfig('documents', { outputDir: null })
+      assert(buildGatewayConfig(fsProfile).fileSystem.enabled === false, 'File System is on with no Documents folder')
+      storageFs.setCapabilityConfig('documents', { outputDir: tmpFsDir })
+    })
+
+    await test('🔍 the upstream server is rooted at every account\'s folder, not the whole Documents root', async () => {
+      // Documents holds Models, Databases, Notes and Repos by default: the
+      // second (upstream) gate must not widen to them.
+      assert(fsProvider.childRootFor(tmpFsDir) === path.join(path.resolve(tmpFsDir), 'user_files'), 'child root is not <root>/user_files')
     })
 
     // A profile saved before webAccessEnabled existed has no such key, and must

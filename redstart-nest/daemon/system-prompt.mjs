@@ -753,8 +753,8 @@ export function isLocalUrl(url) {
  */
 const LOCAL_STORES = [
   { label: 'a Postgres database', enabled: c => !!c?.postgres?.enabled, perAccount: false },
-  { label: 'a documents folder', enabled: c => !!c?.documents?.enabled, perAccount: true },
-  { label: 'a file-system folder', enabled: c => !!c?.fileSystem?.rootDir, perAccount: true },
+  // File System works in the same folder since 2026-12-03 (unified-files D1).
+  { label: 'a documents folder', enabled: c => !!c?.documents?.enabled || !!c?.fileSystem?.enabled, perAccount: true },
   { label: 'SQLite database files', enabled: c => !!c?.sqlite?.enabled, perAccount: false, grants: c => c?.sqlite?.grants },
   { label: 'a vault of markdown notes', enabled: c => !!c?.vault?.enabled, perAccount: false, grants: c => c?.vault?.grants },
   { label: 'git repositories', enabled: c => !!c?.git?.enabled, perAccount: false, grants: c => c?.git?.grants },

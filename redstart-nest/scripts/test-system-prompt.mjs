@@ -537,12 +537,19 @@ await test('🔒 per-account stores are named as private, shared ones as shared'
     now: NOW,
   })
   assert(/Private to this account: [^.]*documents folder/.test(prompt), 'the documents folder is not claimed as private')
-  assert(/Private to this account: [^.]*file-system folder/.test(prompt), 'the file-system folder is not claimed as private')
+  // File System works in the documents folder since 2026-12-03 (unified-files
+  // D1): one store, named once, never a second "file-system folder".
+  assert(!/file-system folder/.test(prompt), 'a separate file-system folder is still named')
+  const fsOnly = composePrompt({
+    config: { documents: { enabled: false }, fileSystem: { enabled: true, rootDir: '/srv/files' } },
+    hasTools: true, toolNames: ['read_text_file'], account: { username: 'pat', role: 'owner' }, now: NOW,
+  }).prompt
+  assert(/Private to this account: [^.]*documents folder/.test(fsOnly), 'with only File System on, its folder is not claimed as private')
   assert(/Shared by every user: [^.]*Postgres/.test(prompt), 'Postgres is not disclosed as shared')
   assert(/Shared by every user: [^.]*git repositories/.test(prompt), 'git is not disclosed as shared')
   // The claim that would be worst to get backwards.
   assert(!/Private to this account: [^.]*Postgres/.test(prompt), 'claimed privacy for a store every account can read')
-  return 'documents + files private, Postgres + git shared'
+  return 'documents private (File System included), Postgres + git shared'
 })
 
 await test('🔒 a shared store a role narrows to folders is "shared, partly", and no folder name reaches the prompt (master plan 6.1)', async () => {

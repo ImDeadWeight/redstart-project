@@ -78,9 +78,9 @@ export function getCapabilitiesConfig() {
       enabled: caps.git.enabled,
       rootDir: caps.git.rootDir,
     },
+    // No folder: File System works in the Documents folder (unified-files D1).
     file_system: {
       enabled: caps.file_system.enabled,
-      rootDir: caps.file_system.rootDir,
       // Permission policy — writes on by default, deletes off (see
       // DEFAULT_CAPABILITIES). Surfaced so the UI can show/toggle them.
       allowWrite: caps.file_system.allowWrite !== false,
@@ -314,7 +314,9 @@ export function setFolderScopedCapability(cap, config, { refreshLiveToolsConfig 
   const { rootDir, enabled, allowWrite, allowDestructive } = config
   const patch = {}
   if (typeof enabled === 'boolean') patch.enabled = enabled
-  if (rootDir) patch.rootDir = rootDir
+  // File System has no folder of its own (unified-files plan D1): a rootDir
+  // sent for it is ignored.
+  if (rootDir && cap !== 'file_system') patch.rootDir = rootDir
   // File System carries a write/destructive permission policy; vault/git do
   // not, so only thread these through for that capability.
   if (cap === 'file_system') {

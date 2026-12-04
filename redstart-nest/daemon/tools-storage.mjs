@@ -131,7 +131,10 @@ const DEFAULT_CAPABILITIES = {
   // 'destructive'-class file_system tool exists today — allowDestructive is
   // reserved, not yet load-bearing. Enforced server-side at the MCP tools/call
   // chokepoint (see mcp-server.mjs + tools-definitions classify).
-  file_system: { enabled: false, rootDir: null, allowWrite: true, allowDestructive: false },
+  //
+  // No folder of its own since 2026-12-03 (unified-files plan D1): it works in
+  // each account's Documents folder. A rootDir stored before then is ignored.
+  file_system: { enabled: false, allowWrite: true, allowDestructive: false },
   scholar:     { enabled: false, venueFilter: null },
   // run_python (chat-tooling Phase 1). No folder of its own: it works in the
   // Documents capability's per-account chats/ tree. The runtime is not
@@ -176,7 +179,6 @@ const DEFAULT_FOLDER_NAMES = {
   sqlite:      { field: 'rootDir',   folder: 'Databases' },
   vault:       { field: 'rootDir',   folder: 'Notes' },
   git:         { field: 'rootDir',   folder: 'Repos' },
-  file_system: { field: 'rootDir',   folder: 'Workspace' },
 }
 
 // Pre-provisions default folders for folder-scoped capabilities so enabling

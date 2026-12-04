@@ -628,7 +628,7 @@ export function startGateway(publicPort, config, { bindHost = '127.0.0.1' } = {}
 
       // Serve files created by the File System capability (write_file, etc.)
       // Auth + path containment enforced — the resolved path must stay within the
-      // configured fileSystem.rootDir, same as the MCP provider.
+      // caller's own folder of the Documents root, same as the MCP provider.
       if (req.method === 'GET' && urlPath === '/files/download') {
         return handleDownloadRoute(req, res, effectiveConfig)
       }

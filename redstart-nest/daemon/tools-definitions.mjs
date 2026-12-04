@@ -131,7 +131,7 @@ export const BUILTIN_CAPABILITIES = [
     id: 'file_system',
     name: 'File System',
     kind: 'capability',
-    description: 'Read and write files within a configured local folder — read configs, write scripts, edit project files, create documents. Paths are contained to the chosen root.',
+    description: "Read, write and edit files in each account's own Documents folder, the same files the Documents tools and run_python see: configs, scripts, project files. Paths are contained to the account's folder. Needs Documents configured.",
   },
   {
     id: 'python',

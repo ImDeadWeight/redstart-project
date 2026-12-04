@@ -7,7 +7,8 @@ import { retrievalOnFor } from '../types'
 // or toggle enabled. Only the IPC method and the config key differ, so one
 // generic implementation replaces the per-capability choose/toggle pairs
 // (mirroring the generic handler loop in daemon/admin/api-table.mjs).
-export type FolderCap = 'documents' | 'sqlite' | 'vault' | 'git' | 'file_system'
+// File System is not one: it works in the Documents folder (unified-files D1).
+export type FolderCap = 'documents' | 'sqlite' | 'vault' | 'git'
 
 // The picking itself (native dialog or the remote browser) lives in
 // FolderPicker.tsx now — this only knows how to APPLY a chosen
@@ -25,8 +26,6 @@ function folderCapApi(cap: FolderCap) {
       return { allowCreate: false, set: (p: { dir?: string; enabled?: boolean }) => c.setVault({ rootDir: p.dir, enabled: p.enabled }) }
     case 'git':
       return { allowCreate: false, set: (p: { dir?: string; enabled?: boolean }) => c.setGit({ rootDir: p.dir, enabled: p.enabled }) }
-    case 'file_system':
-      return { allowCreate: false, set: (p: { dir?: string; enabled?: boolean }) => c.setFileSystem({ rootDir: p.dir, enabled: p.enabled }) }
   }
 }
 

@@ -291,8 +291,11 @@ function startFakeNest(gatewayPort) {
       await readBody(req)
       return json(res, 201, {})
     }
-    if (req.method === 'POST' && url.pathname === '/files/upload' && url.searchParams.get('space') === 'files') {
-      // A files-space fixture (p2-delete-confirmed): the File System folder.
+    if (req.method === 'POST' && url.pathname === '/files/upload' && url.searchParams.get('space') === 'documents' && !(url.searchParams.get('path') ?? '').startsWith('chats')) {
+      // A files-space fixture (p2-delete-confirmed): the account's own folder,
+      // outside chats/. File System works in Documents since 2026-12-03
+      // (unified-files D1), so these are Documents paths; fsFiles keeps them
+      // apart only so the tests can see what the File System side did.
       const dir = url.searchParams.get('path')
       const key = dir && dir !== '.' ? dir + '/' + url.searchParams.get('name') : url.searchParams.get('name')
       state.fsFiles.set(key, { content: (await readBody(req)).toString(), modified: new Date().toISOString() })
@@ -311,22 +314,9 @@ function startFakeNest(gatewayPort) {
       return json(res, 201, {})
     }
     if (req.method === 'GET' && url.pathname === '/auth/me') return json(res, 200, state.whoami)
-    if (req.method === 'GET' && url.pathname === '/files/list' && url.searchParams.get('space') === 'files') {
-      const dir = url.searchParams.get('path')
-      const prefix = dir === '.' ? '' : `${dir}/`
-      const entries = new Map()
-      for (const [k, v] of state.fsFiles) {
-        if (!k.startsWith(prefix)) continue
-        const rest = k.slice(prefix.length)
-        const first = rest.split('/')[0]
-        if (rest.includes('/')) entries.set(first, { name: first, path: `${prefix}${first}`, type: 'folder', size: null })
-        else entries.set(first, { name: first, path: k, type: 'file', size: v.content.length, modified: v.modified })
-      }
-      return json(res, 200, { space: 'files', path: dir, entries: [...entries.values()] })
-    }
     if (req.method === 'POST' && url.pathname === '/files/delete') {
       const body = JSON.parse((await readBody(req)).toString())
-      if (body.space === 'files') {
+      if (body.space === 'documents' && state.fsFiles.has(body.path)) {
         state.fsDeletes.push(body.path)
         state.fsFiles.delete(body.path)
         return json(res, 200, {})
@@ -346,6 +336,13 @@ function startFakeNest(gatewayPort) {
         const first = rest.split('/')[0]
         if (rest.includes('/')) entries.set(first, { name: first, path: `${prefix}${first}`, type: 'folder', size: null })
         else entries.set(first, { name: first, path: k, type: 'file', size: v.length, modified: '2026-01-01T00:00:00.000Z' })
+      }
+      for (const [k, v] of state.fsFiles) {
+        if (!k.startsWith(prefix)) continue
+        const rest = k.slice(prefix.length)
+        const first = rest.split('/')[0]
+        if (rest.includes('/')) entries.set(first, { name: first, path: `${prefix}${first}`, type: 'folder', size: null })
+        else entries.set(first, { name: first, path: k, type: 'file', size: v.content.length, modified: v.modified })
       }
       return json(res, 200, { space: 'documents', path: dir, entries: [...entries.values()] })
     }

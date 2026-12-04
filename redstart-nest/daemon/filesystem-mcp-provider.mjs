@@ -27,7 +27,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { createStdioProcessManager } from '../../shared/mcp-stdio-process.mjs'
 import { resolveWithinRoot } from './path-scope.mjs'
-import { resolveUserRoot } from './user-scope.mjs'
+import { resolveUserRoot, USER_FILES_DIR } from './user-scope.mjs'
 import { isWellFormedConversationId, workspaceRelative } from './conversation-workspace.mjs'
 
 const SERVER_ID = 'filesystem'
@@ -190,6 +190,22 @@ function notify(method, params) {
   manager.send(SERVER_ID, JSON.stringify({ jsonrpc: '2.0', method, params }))
 }
 
+/**
+ * The folder the child is rooted at: every account's folder, and nothing else.
+ *
+ * Since 2026-12-03 the capability root is the Documents folder (unified-files
+ * plan D1), which also holds Models, Databases, Notes and Repos when the
+ * defaults are used. Rooting the child there would widen the second,
+ * upstream gate to all of them. `<root>/user_files` keeps it where it was
+ * when File System had a folder of its own: accounts' files only. Our own
+ * gate (containmentError, per account) is still the narrower one.
+ */
+export function childRootFor(rootDir) {
+  const dir = path.join(path.resolve(rootDir), USER_FILES_DIR)
+  fs.mkdirSync(dir, { recursive: true })
+  return dir
+}
+
 async function spawnAndHandshake(rootDir) {
   if (starting) return
   starting = true
@@ -197,7 +213,7 @@ async function spawnAndHandshake(rootDir) {
     manager.stop(SERVER_ID)
     const res = manager.start(SERVER_ID, {
       command: process.execPath,
-      args: [FILESYSTEM_SERVER_ENTRY, rootDir],
+      args: [FILESYSTEM_SERVER_ENTRY, childRootFor(rootDir)],
       env: { ELECTRON_RUN_AS_NODE: '1' },
       shell: false, // real executable — no cmd.exe layer needed on win32
     })
@@ -367,10 +383,11 @@ const OTHER_ABSOLUTE_PATH_RE = /'(?:[A-Za-z]:[\\/]|\\\\|\/)[^'\n]*'/g
 
 /**
  * @param {string} name @param {object} args
- * @param {string} [userRoot] the caller's own folder; defaults to the whole
- *   capability root, which is what the boundary suites drive directly.
+ * @param {string} [userRoot] the caller's own folder; defaults to the
+ *   child's root (every account's folder), which is what the boundary suites
+ *   drive directly.
  */
-export async function callFilesystemTool(name, args, userRoot = currentRootDir) {
+export async function callFilesystemTool(name, args, userRoot = currentRootDir && childRootFor(currentRootDir)) {
   if (!ready) throw new Error('filesystem MCP server is not ready')
   const blocked = containmentError(userRoot, args)
   if (blocked) return blocked
