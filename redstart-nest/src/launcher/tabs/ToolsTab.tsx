@@ -620,7 +620,7 @@ export function ToolsTab({ config, toolsCatalog, caps, plugins, onOpenImages }: 
               open={openId === 'launch_profiles'} onOpen={() => openRow('launch_profiles')}>
               <p className="text-[13px] leading-relaxed text-zinc-500">
                 Ask the assistant for a profile (&ldquo;make me a profile for long documents with this model&rdquo;) and it proposes one. Nest works out the
-                context that fits this machine&rsquo;s memory from the model file itself; the assistant never picks the numbers. Administrators only, and every
+                context that fits this machine&rsquo;s memory from the model file itself; the assistant never picks the numbers. Administrators only (anyone while sign-in is off), and every
                 save shows the computed profile on its approval card first. It never launches, changes or deletes a profile: load it from the profile list.
               </p>
             </ToolRow>
