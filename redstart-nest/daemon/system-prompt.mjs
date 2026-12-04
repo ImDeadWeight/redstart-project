@@ -737,7 +737,7 @@ export function isLocalUrl(url) {
  *
  * `perAccount` mirrors which providers call resolveUserRoot(): documents and
  * the file system resolve every path inside the caller's own folder, while
- * Postgres, SQLite, Vault and Git are shared reference material and are the
+ * Postgres, SQLite and Git are shared reference material and are the
  * same for every account — each of those providers says so in its own callTool
  * comment. Keep this column in step with them; it is a privacy claim, and a
  * wrong one is worse than none.
@@ -753,7 +753,6 @@ const LOCAL_STORES = [
   // File System works in the same folder since 2026-12-03 (unified-files D1).
   { label: 'a documents folder', enabled: c => !!c?.documents?.enabled || !!c?.fileSystem?.enabled, perAccount: true },
   { label: 'SQLite database files', enabled: c => !!c?.sqlite?.enabled, perAccount: false, grants: c => c?.sqlite?.grants },
-  { label: 'a vault of markdown notes', enabled: c => !!c?.vault?.enabled, perAccount: false, grants: c => c?.vault?.grants },
   { label: 'git repositories', enabled: c => !!c?.git?.enabled, perAccount: false, grants: c => c?.git?.grants },
   // Shared Documents (master plan 6.2): searched by search_documents beside
   // each account's own files; shared, or shared partly when a role narrows it.
@@ -895,7 +894,7 @@ function buildLocality(clientToolNames) {
  *
  * TWO FACTS, and the second is the one that is easy to get wrong. Documents and
  * the file system resolve inside the caller's own folder; Postgres, SQLite,
- * Vault and Git are shared by everyone. Claiming privacy for the shared ones
+ * and Git are shared by everyone. Claiming privacy for the shared ones
  * would be the worst kind of error this file can make.
  *
  * And per-account storage needs an account. resolveUserScope(null) maps every

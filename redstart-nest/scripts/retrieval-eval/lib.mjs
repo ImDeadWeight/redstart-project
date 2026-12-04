@@ -54,7 +54,6 @@ export function fullCatalogConfig(fsRoot) {
     postgres: { enabled: true },
     documents: { enabled: true },
     sqlite: { enabled: true },
-    vault: { enabled: true },
     git: { enabled: true },
     fileSystem: { enabled: true, rootDir: fsRoot, allowWrites: true, allowDestructive: true },
     scholar: { enabled: true, venueFilter: null },

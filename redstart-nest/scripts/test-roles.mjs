@@ -98,7 +98,6 @@ function randomConfig() {
     postgres: cap(),
     documents: cap(),
     sqlite: cap(),
-    vault: cap(),
     git: cap(),
     scholar: cap(),
     python: cap(),
@@ -130,7 +129,7 @@ function randomPermissions() {
   if (chance(0.3)) p.admin = {}
   if (chance(0.5)) {
     p.grants = {}
-    for (const cap of ['sqlite', 'git', 'vault']) {
+    for (const cap of ['sqlite', 'git']) {
       if (chance(0.6)) p.grants[cap] = subset(['a', 'a/x', 'a/w', 'b', 'c/y', 'd'])
     }
   }
@@ -148,7 +147,7 @@ function grantCovers(list, f) {
  * on any field roles can touch? Returns a reason string, or null when fine.
  */
 function widenedAnywhere(base, narrowed) {
-  const capKeys = ['postgres', 'documents', 'sqlite', 'vault', 'git', 'scholar', 'python', 'memory', 'documentSearch', 'fileSystem']
+  const capKeys = ['postgres', 'documents', 'sqlite', 'git', 'scholar', 'python', 'memory', 'documentSearch', 'fileSystem']
   for (const key of capKeys) {
     if (!base[key]) continue
     if (narrowed[key].enabled === true && base[key].enabled !== true) {
@@ -158,7 +157,7 @@ function widenedAnywhere(base, narrowed) {
 
   // A grant list may only narrow: every folder after must be inside one
   // before, and a list may never become "everything" again.
-  for (const key of ['sqlite', 'git', 'vault']) {
+  for (const key of ['sqlite', 'git']) {
     if (!base[key]) continue
     const before = base[key].grants
     const after = narrowed[key].grants
@@ -244,11 +243,11 @@ await test('narrowing is idempotent — applying the same role twice changes not
 })
 
 await test('🔒 grants: an EMPTY folder list narrows to nothing, never to everything; absent inherits (master plan 6.1)', async () => {
-  const base = { sqlite: { enabled: true, rootDir: 'C:/db' }, git: { enabled: true, grants: ['a', 'b'] }, vault: { enabled: true } }
+  const base = { sqlite: { enabled: true, rootDir: 'C:/db' }, git: { enabled: true, grants: ['a', 'b'] }, documentSearch: { enabled: true } }
   const none = narrowConfig(base, { grants: { sqlite: [], git: [] } })
   assert(Array.isArray(none.sqlite.grants) && none.sqlite.grants.length === 0, `sqlite: ${JSON.stringify(none.sqlite.grants)}`)
   assert(Array.isArray(none.git.grants) && none.git.grants.length === 0, `git: ${JSON.stringify(none.git.grants)}`)
-  assert(!('grants' in none.vault), 'an absent vault entry wrote a grants field')
+  assert(!('sharedGrants' in none.documentSearch), 'an absent shared-folder entry wrote a grants field')
   const narrowed = narrowConfig(base, { grants: { git: ['a/x', 'c'], sqlite: ['reports'] } })
   assert(JSON.stringify(narrowed.git.grants) === '["a/x"]', `intersection: ${JSON.stringify(narrowed.git.grants)}`)
   assert(JSON.stringify(narrowed.sqlite.grants) === '["reports"]', `sqlite: ${JSON.stringify(narrowed.sqlite.grants)}`)
@@ -505,7 +504,7 @@ function randomAdditiveRole() {
   if (chance(0.4)) p.admin = Object.fromEntries(subset(ADMIN_PERMISSIONS).map(k => [k, true]))
   if (chance(0.5)) {
     p.grants = {}
-    for (const cap of ['sqlite', 'git', 'vault']) if (chance(0.6)) p.grants[cap] = chance(0.2) ? null : subset(['a', 'a/x', 'b', 'c/y', 'd'])
+    for (const cap of ['sqlite', 'git']) if (chance(0.6)) p.grants[cap] = chance(0.2) ? null : subset(['a', 'a/x', 'b', 'c/y', 'd'])
   }
   return { permissions: p }
 }
@@ -558,12 +557,12 @@ await test('lists union, one "all" opens a list, folder grants come only from ro
   const c = combineRoles([
     { permissions: { capabilities: ['git'], grants: { git: ['a'] }, webSourceIds: ['wikipedia'] } },
     { permissions: { capabilities: ['git', 'sqlite'], grants: { git: ['b'] }, webSourceIds: null } },
-    { permissions: { capabilities: [], grants: { vault: ['secret'] } } },
+    { permissions: { capabilities: [], grants: { shared_documents: ['secret'] } } },
   ])
   assert(JSON.stringify(c.capabilities) === '["git","sqlite"]', JSON.stringify(c.capabilities))
   assert(JSON.stringify(c.grants.git) === '["a","b"]', `git grants: ${JSON.stringify(c.grants.git)}`)
   assert(c.grants.sqlite === undefined, 'sqlite held with no folder list must be every folder')
-  assert(JSON.stringify(c.grants.vault) === '[]', 'a folder grant from a role that does not hold Vault leaked through')
+  assert(JSON.stringify(c.grants.shared_documents) === '[]', 'a folder grant from a role that does not hold Knowledge search leaked through')
   assert(c.webSourceIds === undefined, 'one role with every web source must open the list')
 })
 

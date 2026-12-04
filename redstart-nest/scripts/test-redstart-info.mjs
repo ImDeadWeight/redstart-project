@@ -214,7 +214,7 @@ await test('🔍 offered whatever the config, belongs to no capability, so never
     assert(defs.length === 1 && defs[0].name === 'redstart_info', `config ${JSON.stringify(cfg)}`)
   }
   assert(capabilityForTool('redstart_info') === null, `belongs to ${capabilityForTool('redstart_info')}`)
-  const everything = { deferredCapabilities: ['file_system', 'git', 'sqlite', 'postgres', 'vault', 'scholar', 'assignments', 'documents', 'memory'] }
+  const everything = { deferredCapabilities: ['file_system', 'git', 'sqlite', 'postgres', 'scholar', 'assignments', 'documents', 'memory'] }
   assert(isDeferredTool('redstart_info', everything, capabilityForTool) === false, 'deferred')
   assert(classifyTool('redstart_info') === 'read', classifyTool('redstart_info'))
 })

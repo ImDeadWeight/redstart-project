@@ -3,7 +3,7 @@
 // =============================================================================
 // Redstart Nest — Shared path containment for MCP capability providers
 // =============================================================================
-// Every file-based capability (Documents today; SQLite, PDF reader, vault,
+// Every file-based capability (Documents today; SQLite, PDF reader,
 // filesystem manager next) confines the model to one admin-configured root
 // directory. This module is the single implementation of that containment so
 // there is exactly one place to audit and one place to fix.

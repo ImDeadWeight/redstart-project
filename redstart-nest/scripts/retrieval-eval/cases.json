@@ -30,7 +30,7 @@
     { "id": "s-list-files", "kind": "search", "query": "list files", "expected": ["list_files"], "source": "small-model" },
     { "id": "s-delete", "kind": "search", "query": "delete", "expected": ["delete_file", "memory_forget"], "source": "small-model" },
     { "id": "s-database", "kind": "search", "query": "database", "expected": ["sqlite_query", "postgres_query", "sqlite_list_databases", "postgres_list_tables"], "source": "small-model" },
-    { "id": "s-notes", "kind": "search", "query": "notes", "expected": ["vault_search", "read_file", "list_files", "search_documents"], "source": "small-model" },
+    { "id": "s-notes", "kind": "search", "query": "notes", "expected": ["read_file", "list_files", "search_documents"], "source": "small-model" },
     { "id": "s-commits", "kind": "search", "query": "commits", "expected": ["git_log"], "source": "small-model" },
     { "id": "s-papers", "kind": "search", "query": "research papers", "expected": ["scholar_search"], "source": "small-model" },
     { "id": "s-website", "kind": "search", "query": "open website", "expected": ["web_fetch"], "source": "small-model" },

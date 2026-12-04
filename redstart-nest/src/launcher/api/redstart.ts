@@ -231,7 +231,6 @@ export type RedstartAPI = {
     setDocumentsFolder: (config: { outputDir?: string; enabled?: boolean }) => Promise<{ ok: boolean }>
     setSqlite: (config: { rootDir?: string; maxRows?: number; enabled?: boolean }) => Promise<{ ok: boolean }>
     estimateToolContext: (config: LlamaConfig) => Promise<ToolContextEstimate>
-    setVault: (config: { rootDir?: string; enabled?: boolean }) => Promise<{ ok: boolean }>
     setGit: (config: { rootDir?: string; enabled?: boolean }) => Promise<{ ok: boolean }>
     setFileSystem: (config: { enabled?: boolean; allowWrite?: boolean; allowDestructive?: boolean }) => Promise<{ ok: boolean }>
     setScholar: (config: { venueFilter?: string; enabled?: boolean }) => Promise<{ ok: boolean }>

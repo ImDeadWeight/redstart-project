@@ -533,7 +533,7 @@ export async function startDaemon(entrypoint = {}) {
   // llama-server's own output — a separate stream from the structured event
   // log above, see process-log.mjs's header for why.
   initProcessLog(configDir())
-  // Pre-provision default capability folders so Documents/SQLite/Vault/Git
+  // Pre-provision default capability folders so Documents/SQLite/Git
   // are one-click enable out of the box. Fills only unset paths — a
   // user-chosen folder is never overridden — and leaves every capability
   // disabled.

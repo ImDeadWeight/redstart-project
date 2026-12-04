@@ -30,7 +30,6 @@ const PLUGIN_FIXTURE = path.join(__dirname, 'fixtures', 'fake-mcp-server.mjs')
 const tmpUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-mcp-test-userdata-'))
 const tmpDocsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-mcp-test-docs-'))
 const tmpSqliteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-mcp-test-sqlite-'))
-const tmpVaultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-mcp-test-vault-'))
 const tmpGitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-mcp-test-git-'))
 const tmpFsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-mcp-test-fs-'))
 
@@ -139,7 +138,6 @@ async function main() {
     postgres: { enabled: false, connectionString: null, maxRows: 200 },
     documents: { enabled: false, outputDir: tmpDocsDir },
     sqlite: { enabled: false, rootDir: tmpSqliteDir, maxRows: 200 },
-    vault: { enabled: false, rootDir: tmpVaultDir },
     git: { enabled: false, rootDir: tmpGitDir },
     fileSystem: { enabled: false, rootDir: tmpFsDir },
     scholar: { enabled: false, venueFilter: null, saveDir: tmpDocsDir },
@@ -154,37 +152,38 @@ async function main() {
     const storage = await import('../daemon/tools-storage.mjs')
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-default-folders-'))
 
-    await test('first run provisions Documents/Databases/Notes/Repos and sets paths', async () => {
+    await test('first run provisions Documents/Databases/Repos and sets paths, and no Notes folder (Vault retired 2026-12-04)', async () => {
       const applied = storage.ensureDefaultCapabilityFolders(base)
-      for (const [cap, sub] of [['documents', 'Documents'], ['sqlite', 'Databases'], ['vault', 'Notes'], ['git', 'Repos']]) {
+      for (const [cap, sub] of [['documents', 'Documents'], ['sqlite', 'Databases'], ['git', 'Repos']]) {
         const expected = path.join(base, sub)
         assert(fs.existsSync(expected), `folder missing: ${expected}`)
         assert(applied[cap] === expected, `path not applied for ${cap}: ${JSON.stringify(applied)}`)
       }
       const caps = storage.getCapabilities()
       assert(caps.documents.outputDir === path.join(base, 'Documents'), 'documents outputDir not persisted')
-      assert(caps.vault.rootDir === path.join(base, 'Notes'), 'vault rootDir not persisted')
+      assert(caps.git.rootDir === path.join(base, 'Repos'), 'git rootDir not persisted')
+      assert(!fs.existsSync(path.join(base, 'Notes')) && !('vault' in caps), 'Vault is still provisioned')
     })
 
     await test('capabilities stay disabled after provisioning (two-key model intact)', async () => {
       const caps = storage.getCapabilities()
-      for (const cap of ['documents', 'sqlite', 'vault', 'git']) {
+      for (const cap of ['documents', 'sqlite', 'git']) {
         assert(caps[cap].enabled === false, `${cap} unexpectedly enabled`)
       }
     })
 
     await test('re-run is idempotent and never overrides a user-chosen path', async () => {
-      const userChoice = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-user-vault-'))
-      storage.setCapabilityConfig('vault', { rootDir: userChoice })
+      const userChoice = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-user-git-'))
+      storage.setCapabilityConfig('git', { rootDir: userChoice })
       const applied = storage.ensureDefaultCapabilityFolders(base)
-      assert(!('vault' in applied), `vault path was re-applied: ${JSON.stringify(applied)}`)
-      assert(storage.getCapabilities().vault.rootDir === userChoice, 'user-chosen vault path was clobbered')
+      assert(!('git' in applied), `git path was re-applied: ${JSON.stringify(applied)}`)
+      assert(storage.getCapabilities().git.rootDir === userChoice, 'user-chosen git path was clobbered')
       fs.rmSync(userChoice, { recursive: true, force: true })
     })
 
     // Reset paths the provisioning wrote so later sections configure their own
     // temp dirs from a clean slate.
-    for (const [cap, field] of [['documents', 'outputDir'], ['sqlite', 'rootDir'], ['vault', 'rootDir'], ['git', 'rootDir']]) {
+    for (const [cap, field] of [['documents', 'outputDir'], ['sqlite', 'rootDir'], ['git', 'rootDir']]) {
       storage.setCapabilityConfig(cap, { [field]: null })
     }
     fs.rmSync(base, { recursive: true, force: true })
@@ -807,78 +806,14 @@ async function main() {
     updateMcpConfig({ ...baseConfig, sqlite: { enabled: true, rootDir: tmpSqliteDir, maxRows: 200 } })
   })
 
-  console.log('\n-- vault provider --')
-
-  // Fixture notes: tags in both inline and frontmatter form, a subfolder,
-  // and an .obsidian dir that must be ignored.
-  fs.mkdirSync(path.join(tmpVaultDir, 'cases'), { recursive: true })
-  fs.mkdirSync(path.join(tmpVaultDir, '.obsidian'), { recursive: true })
-  fs.writeFileSync(path.join(tmpVaultDir, 'meeting-notes.md'),
-    '---\ntags: [intake, followup]\n---\n# Meeting\nDiscussed the Henderson housing application deadline.')
-  fs.writeFileSync(path.join(tmpVaultDir, 'cases', 'henderson.md'),
-    '# Henderson case\n#intake\nHousing application filed in March. Deadline extended.')
-  // The YAML dash-list tag form. Obsidian writes this by default, and it had no
-  // coverage: the inline-value regex used \s* (which matches newlines), so it
-  // captured "- review" as an inline tag, skipped the dash-list branch, and lost
-  // every tag after the first. Keep a note that uses ONLY this form.
-  fs.writeFileSync(path.join(tmpVaultDir, 'dash-list.md'),
-    '---\ntags:\n  - review\n  - followup\n---\n# Quarterly review\nNothing inline here.')
-  fs.writeFileSync(path.join(tmpVaultDir, 'unrelated.md'), '# Groceries\nMilk, eggs.')
-  fs.writeFileSync(path.join(tmpVaultDir, '.obsidian', 'hidden.md'), 'Henderson should never appear from here.')
-
-  updateMcpConfig({ ...baseConfig, vault: { enabled: true, rootDir: tmpVaultDir } })
-
-  await test('tools/list includes vault_search/get/tags once enabled', async () => {
-    const res = await client.call('tools/list')
-    const names = res.result.tools.map(t => t.name)
-    for (const n of ['vault_search', 'vault_get', 'vault_tags']) assert(names.includes(n), `expected ${n} in ${JSON.stringify(names)}`)
-  })
-
-  await test('vault_search finds matching notes with snippets, skipping .obsidian', async () => {
-    const res = await client.call('tools/call', { name: 'vault_search', arguments: { query: 'henderson housing' } })
-    const text = res.result.content[0].text
-    assert(text.includes('henderson.md') && text.includes('meeting-notes.md'), `unexpected results: ${text}`)
-    assert(!text.includes('.obsidian'), `.obsidian leaked into results: ${text}`)
-    assert(!text.includes('unrelated.md'), `non-matching note returned: ${text}`)
-  })
-
-  await test('vault_get reads a note from a subfolder', async () => {
-    const res = await client.call('tools/call', { name: 'vault_get', arguments: { path: 'cases/henderson.md' } })
-    assert(res.result.content[0].text.includes('Deadline extended'), `unexpected content: ${res.result.content[0].text}`)
-  })
-
-  await test('vault_tags lists tags from both inline and frontmatter forms', async () => {
-    const res = await client.call('tools/call', { name: 'vault_tags', arguments: {} })
-    const text = res.result.content[0].text
-    // intake: one inline #tag + one frontmatter list. followup: the frontmatter
-    // list here plus dash-list.md, which carries it in the YAML dash form.
-    assert(text.includes('#intake (2)') && text.includes('#followup (2)'), `unexpected tags: ${text}`)
-  })
-
-  await test('vault_tags reads the YAML dash-list tag form', async () => {
-    const res = await client.call('tools/call', { name: 'vault_tags', arguments: {} })
-    const text = res.result.content[0].text
-    // Both entries, not just the first — and no "- review" artefact.
-    assert(text.includes('#review (1)'), `dash-list tag missing: ${text}`)
-    assert(text.includes('#followup (2)'), `dash-list note not counted under followup: ${text}`)
-    assert(!/#-\s/.test(text), `malformed tag parsed from the dash list: ${text}`)
-  })
-
-  await test('vault_tags with a tag argument lists the tagged notes', async () => {
-    const res = await client.call('tools/call', { name: 'vault_tags', arguments: { tag: '#intake' } })
-    const text = res.result.content[0].text
-    assert(text.includes('henderson.md') && text.includes('meeting-notes.md'), `unexpected notes: ${text}`)
-  })
-
-  await test('🔍 vault_get with traversal segments is rejected', async () => {
-    const res = await client.call('tools/call', { name: 'vault_get', arguments: { path: '../../secrets.md' } })
-    assert(res.result?.isError === true, `expected isError:true, got ${JSON.stringify(res.result)}`)
-  })
-
-  await test('vault_get on a non-markdown path is rejected', async () => {
-    fs.writeFileSync(path.join(tmpVaultDir, 'data.bin'), 'x')
-    const res = await client.call('tools/call', { name: 'vault_get', arguments: { path: 'data.bin' } })
-    assert(res.result?.isError === true && res.result.content[0].text.includes('.md'), `unexpected: ${JSON.stringify(res.result)}`)
+  // Vault was retired on 2026-12-04: Knowledge search's shared reference
+  // folder covers a folder of notes. A stored `vault` config or a profile
+  // that still lists it must serve nothing.
+  await test('🔍 no vault tool is served, even with a stored vault config', async () => {
+    updateMcpConfig({ ...baseConfig, vault: { enabled: true, rootDir: os.tmpdir() } })
+    const names = (await client.call('tools/list')).result.tools.map((t) => t.name)
+    assert(!names.some((n) => n.startsWith('vault_')), `vault tools served: ${names.filter((n) => n.startsWith('vault_'))}`)
+    updateMcpConfig(baseConfig)
   })
 
   console.log('\n-- git provider --')
@@ -1698,7 +1633,6 @@ async function main() {
   fs.rmSync(tmpUserDataDir, { recursive: true, force: true })
   fs.rmSync(tmpDocsDir, { recursive: true, force: true })
   fs.rmSync(tmpSqliteDir, { recursive: true, force: true })
-  fs.rmSync(tmpVaultDir, { recursive: true, force: true })
   fs.rmSync(tmpGitDir, { recursive: true, force: true })
   fs.rmSync(tmpFsDir, { recursive: true, force: true })
 

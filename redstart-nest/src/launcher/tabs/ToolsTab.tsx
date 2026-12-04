@@ -36,10 +36,6 @@ const FOLDER_CARDS: FolderCardDef[] = [
     description: 'Read-only queries against .sqlite and .db files in the chosen folder. The files are never opened for writing.',
   },
   {
-    cap: 'vault', title: 'Vault', short: 'Search a folder of Markdown notes', emptyText: 'No folder chosen',
-    description: 'Read-only search across Markdown notes (an Obsidian vault or any folder of .md files): search, read notes, browse tags.',
-  },
-  {
     cap: 'git', title: 'Git', short: 'Look at code repositories, read-only', emptyText: 'No folder chosen',
     description: 'Read-only repository context: status, recent commits, uncommitted changes. Choose a repository or a folder of them. Needs git on this computer.',
   },
@@ -72,7 +68,6 @@ function isCapabilityReady(cc: CapabilityConfig, id: string): boolean {
     // File System works in the Documents folder (unified-files D1).
     case 'file_system': return !!cc.documents.outputDir
     case 'sqlite':
-    case 'vault':
     case 'git': return !!cc[id].rootDir
     default: return true
   }

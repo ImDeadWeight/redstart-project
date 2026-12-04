@@ -139,7 +139,7 @@ Redstart Nest each offer a complete filesystem, on different computers.
       server's files, and their descriptions say so.
 - [ ] **With no folder granted**, the reverse: no `fs_*` tools, and Nest's file tools *are* offered.
       Server-created files still arrive as downloads.
-- [ ] Documents, Vault, Git and SQLite stay available in both cases — precedence applies only to
+- [ ] Documents, Git and SQLite stay available in both cases — precedence applies only to
       the filesystem capability, which is the only one Twig has an equivalent for.
 
 ## 6b. Deletion is never "always allowed"

@@ -39,7 +39,7 @@ export const TOOL_CATEGORIES = Object.freeze([
   'data',        // databases
   'web',         // the public web
   'research',    // academic literature
-  'notes',       // the markdown notes vault
+  'notes',       // notes (no built-in tool since Vault went, 2026-12-04; plugins may use it)
   'git',         // git repositories
   'memory',      // what the assistant remembers about the user
   'interaction', // talking to the user, planning
@@ -65,7 +65,6 @@ const S = {
   workspace: "this chat's workspace",
   postgres: 'the connected Postgres database',
   sqlite: 'SQLite database files on the Redstart server',
-  vault: 'the markdown notes vault',
   git: 'git repositories on the Redstart server',
   web: 'the public web',
   literature: 'open academic literature',
@@ -115,11 +114,6 @@ export const BUILTIN_TOOL_METADATA = Object.freeze({
   sqlite_query: { category: 'data', store: S.sqlite, tags: ['sql', 'database', 'select', 'query', 'sqlite'], useWhen: 'reading data from a SQLite database' },
   sqlite_list_tables: { category: 'data', store: S.sqlite, tags: ['sql', 'tables', 'schema', 'sqlite'], useWhen: 'what tables a SQLite database has' },
   sqlite_describe_table: { category: 'data', store: S.sqlite, tags: ['sql', 'columns', 'schema', 'sqlite'], useWhen: 'the columns of a SQLite table' },
-
-  // notes
-  vault_search: { category: 'notes', store: S.vault, tags: ['notes', 'obsidian', 'markdown', 'my notes', 'journal'], useWhen: 'finding something in the user\'s notes' },
-  vault_get: { category: 'notes', store: S.vault, tags: ['notes', 'note', 'obsidian', 'read note'], useWhen: 'reading one note' },
-  vault_tags: { category: 'notes', store: S.vault, tags: ['notes', 'tags', 'obsidian'], useWhen: 'the tags in the notes vault' },
 
   // git
   git_list_repos: { category: 'git', store: S.git, tags: ['repo', 'repository', 'projects'], useWhen: 'which git repositories exist' },

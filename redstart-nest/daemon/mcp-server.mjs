@@ -26,7 +26,6 @@ import * as webFetchTool from './web-fetch-tool.mjs'
 import * as postgresTool from './postgres-tool.mjs'
 import * as documentsTool from './documents-tool.mjs'
 import * as sqliteTool from './sqlite-tool.mjs'
-import * as vaultTool from './vault-tool.mjs'
 import * as gitTool from './git-tool.mjs'
 import * as filesystemProvider from './filesystem-mcp-provider.mjs'
 import * as fsDeleteTool from './fs-delete-tool.mjs'
@@ -79,7 +78,7 @@ import { unknownToolText } from '../../shared/agent-core/teaching.mjs'
 // searchToolsProvider is LAST, and deliberately: it is the only provider whose
 // job is to describe the others, so it must never shadow one of them on a name
 // collision, and its own tool must never appear in the catalog it searches.
-const BUILTIN_PROVIDERS = [webFetchTool, postgresTool, documentsTool, sqliteTool, vaultTool, gitTool, filesystemProvider, fsDeleteTool, scholarTool, pythonTool, imageGenTool, memoryTool, documentSearchTool, skillsTool, artifactsTool, assignmentsTool, notebookTool, redstartInfoTool, launchProfileTool, interactionTools, searchToolsProvider]
+const BUILTIN_PROVIDERS = [webFetchTool, postgresTool, documentsTool, sqliteTool, gitTool, filesystemProvider, fsDeleteTool, scholarTool, pythonTool, imageGenTool, memoryTool, documentSearchTool, skillsTool, artifactsTool, assignmentsTool, notebookTool, redstartInfoTool, launchProfileTool, interactionTools, searchToolsProvider]
 
 // Resolved per call, never captured in a const: a plugin installed or removed
 // while Nest is running must take effect without a restart. Built-ins come

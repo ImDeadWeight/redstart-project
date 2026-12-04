@@ -53,9 +53,9 @@ await test('🔍 the defaults: six built-ins deferred, the core not, every plugi
 })
 
 await test('an override wins both ways; a non-boolean is ignored', () => {
-  const out = deferredCapabilities({ builtinIds, pluginIds: ['comfy'], overrides: { git: false, python: true, comfy: false, sqlite: 'no', vault: 1 } })
+  const out = deferredCapabilities({ builtinIds, pluginIds: ['comfy'], overrides: { git: false, python: true, comfy: false, sqlite: 'no', postgres: 1 } })
   assert(!out.includes('git') && out.includes('python') && !out.includes('comfy'), out.join(','))
-  assert(out.includes('sqlite') && out.includes('vault'), 'a non-boolean override changed the default')
+  assert(out.includes('sqlite') && out.includes('postgres'), 'a non-boolean override changed the default')
 })
 
 await test('🔍 a tool is deferred by its capability; a client tool or an unknown name never is', () => {

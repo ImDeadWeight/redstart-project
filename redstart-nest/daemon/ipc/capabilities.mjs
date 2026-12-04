@@ -1,6 +1,6 @@
 // Capabilities IPC namespace — global config + folder selection for the
 // built-in capability providers (Postgres, Documents, SQLite, Scholar, and the
-// folder-scoped Vault/Git/File System trio).
+// folder-scoped Git/File System pair).
 //
 // Global config, per-profile activation via tools.activeToolIds (see
 // buildGatewayConfig). Secrets never round-trip to the renderer in plaintext.
@@ -13,7 +13,7 @@
 // Handler bodies are exported as plain functions so an HTTP route can call them
 // directly without dragging IPC registration in — importing this module never
 // registers anything; only registerCapabilitiesHandlers() does that. The
-// folder-scoped trio's (vault/git/file_system) computed-channel-name
+// folder-scoped pair's (git/file_system) computed-channel-name
 // registration loop is unchanged for the setters — scripts/test-ipc-contract.mjs
 // specifically exercises that shape. The matching selectXFolder() dialogs
 // are retired, replaced by a native picker that itself retired — FolderPicker.tsx
@@ -69,10 +69,6 @@ export function getCapabilitiesConfig() {
       enabled: caps.sqlite.enabled,
       rootDir: caps.sqlite.rootDir,
       maxRows: caps.sqlite.maxRows,
-    },
-    vault: {
-      enabled: caps.vault.enabled,
-      rootDir: caps.vault.rootDir,
     },
     git: {
       enabled: caps.git.enabled,
@@ -301,7 +297,7 @@ export function setWebSearchConfig(config, { refreshLiveToolsConfig }) {
   return { ok: true }
 }
 
-// Vault, Git, and File System share the folder-scoped capability shape: pick a
+// Git and File System share the folder-scoped capability shape: pick a
 // folder, toggle enabled. The channel slug is hyphenated (file_system ->
 // file-system) to match the preload; the storage key stays the underscore
 // form. The shared picker (selectFolderScopedFolder) retired with the rest —
@@ -317,7 +313,7 @@ export function setFolderScopedCapability(cap, config, { refreshLiveToolsConfig 
   // File System has no folder of its own (unified-files plan D1): a rootDir
   // sent for it is ignored.
   if (rootDir && cap !== 'file_system') patch.rootDir = rootDir
-  // File System carries a write/destructive permission policy; vault/git do
+  // File System carries a write/destructive permission policy; git does
   // not, so only thread these through for that capability.
   if (cap === 'file_system') {
     if (typeof allowWrite === 'boolean') patch.allowWrite = allowWrite
@@ -363,9 +359,10 @@ export function capabilitiesHandlers(deps) {
 
   // Built in a loop, and that is exactly why the contract tests scan the real
   // table rather than the source: a computed channel name is invisible to a grep
-  // and this trio has broken that way once already.
-  for (const cap of ['vault', 'git', 'file_system']) {
-    const slug = cap.replace(/_/g, '-')   // file_system -> file-system; vault/git unchanged
+  // and this set has broken that way once already. (Vault was the third,
+  // until 2026-12-04: Knowledge search's shared folder covers it.)
+  for (const cap of ['git', 'file_system']) {
+    const slug = cap.replace(/_/g, '-')   // file_system -> file-system; git unchanged
     handlers[`capabilities:set-${slug}`] = (config) => setFolderScopedCapability(cap, config, deps)
   }
 

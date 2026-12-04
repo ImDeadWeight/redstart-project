@@ -100,7 +100,6 @@ export function buildGatewayConfig(llamaConfig) {
       postgres: { enabled: false },
       documents: { enabled: false },
       sqlite: { enabled: false },
-      vault:     { enabled: false },
       fileSystem: { enabled: false },
       git:       { enabled: false },
       scholar: { enabled: false },
@@ -156,7 +155,6 @@ export function buildGatewayConfig(llamaConfig) {
 
   const documentsWanted = toolIdSet.has('documents') && !!capabilities.documents.outputDir
   const sqliteWanted = toolIdSet.has('sqlite') && !!capabilities.sqlite.rootDir
-  const vaultWanted = toolIdSet.has('vault') && !!capabilities.vault.rootDir
   const gitWanted = toolIdSet.has('git') && !!capabilities.git.rootDir
   // File System works in each account's Documents folder (unified-files plan
   // D1, 2026-12-03): no folder of its own, so it needs Documents' folder.
@@ -210,10 +208,6 @@ export function buildGatewayConfig(llamaConfig) {
       rootDir: capabilities.sqlite.rootDir,
       maxRows: capabilities.sqlite.maxRows,
       maxFileBytes: capabilities.sqlite.maxFileBytes,
-    },
-    vault: {
-      enabled: vaultWanted,
-      rootDir: capabilities.vault.rootDir,
     },
     git: {
       enabled: gitWanted,

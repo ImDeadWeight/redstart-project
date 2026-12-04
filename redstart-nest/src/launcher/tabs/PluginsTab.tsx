@@ -8,7 +8,7 @@
 //     the registry `enabled` master switch. Everything about ACQUIRING a plugin.
 //
 //   Tools tab — each installed+enabled plugin appears as a capability card
-//     beside Postgres/Documents/Vault, activated per profile through
+//     beside Postgres/Documents/Git, activated per profile through
 //     activeToolIds exactly like a built-in (T20b).
 //
 // A plugin has two switches by design (plan decision D-a): `enabled` means

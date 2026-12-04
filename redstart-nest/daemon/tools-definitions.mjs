@@ -116,12 +116,6 @@ export const BUILTIN_CAPABILITIES = [
     description: 'Read-only SQL access to local SQLite database files in a configured folder — query, list tables, describe columns',
   },
   {
-    id: 'vault',
-    name: 'Vault',
-    kind: 'capability',
-    description: 'Read-only access to a folder of markdown notes (Obsidian vault or any markdown folder) — search, read notes, browse tags',
-  },
-  {
     id: 'git',
     name: 'Git',
     kind: 'capability',
@@ -199,7 +193,6 @@ export const BUILTIN_CAPABILITY_TOOL_NAMES = {
   postgres: ['postgres_query', 'postgres_list_tables', 'postgres_describe_table'],
   documents: ['create_document', 'read_file', 'list_files', 'view_image'],
   sqlite: ['sqlite_list_databases', 'sqlite_query', 'sqlite_list_tables', 'sqlite_describe_table'],
-  vault: ['vault_search', 'vault_get', 'vault_tags'],
   git: ['git_list_repos', 'git_status', 'git_log', 'git_diff'],
   // Served by @modelcontextprotocol/server-filesystem (see
   // filesystem-mcp-provider.mjs). Keep in sync with FILESYSTEM_TOOL_NAMES there.
@@ -440,10 +433,7 @@ export const TOOL_CLASSES = {
   sqlite_query: 'read',
   sqlite_list_tables: 'read',
   sqlite_describe_table: 'read',
-  // Vault / Git — read-only local context
-  vault_search: 'read',
-  vault_get: 'read',
-  vault_tags: 'read',
+  // Git — read-only local context
   git_list_repos: 'read',
   git_status: 'read',
   git_log: 'read',

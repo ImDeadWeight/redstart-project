@@ -3,7 +3,7 @@
 // =============================================================================
 // Redstart Nest — resource grants: one shared root, narrowed to folders
 // =============================================================================
-// Vault, Git, SQLite and Shared Documents each read one admin-configured
+// Git, SQLite and Shared Documents each read one admin-configured
 // root, which every account with the capability saw whole. A role can now
 // narrow that root to some of its folders (resource-grants-plan.md, master
 // plan 6.1):
@@ -30,7 +30,7 @@ import { resolveWithinRoot } from './path-scope.mjs'
 import { logPolicy } from './logger.mjs'
 
 /** The capabilities a role can narrow to folders, by their grants key. */
-export const GRANTABLE = Object.freeze(['sqlite', 'git', 'vault', 'shared_documents'])
+export const GRANTABLE = Object.freeze(['sqlite', 'git', 'shared_documents'])
 export const MAX_GRANTS_PER_CAPABILITY = 32
 
 const inherits = (g) => g === null || g === undefined

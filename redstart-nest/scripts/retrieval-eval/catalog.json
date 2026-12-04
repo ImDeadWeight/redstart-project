@@ -244,55 +244,6 @@
       }
     },
     {
-      "name": "vault_search",
-      "description": "Full-text search across the markdown notes vault stored on the Redstart server (Obsidian vault or any markdown folder) — not on the machine the user is sitting at. Returns matching notes with snippets. All terms must match; filenames count as matches.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "query": {
-            "type": "string",
-            "description": "Search terms"
-          }
-        },
-        "required": [
-          "query"
-        ]
-      }
-    },
-    {
-      "name": "vault_get",
-      "description": "Read the full content of a markdown note in the vault. Long notes are returned in chunks — follow the offset instructions at the end of a truncated result.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string",
-            "description": "Note path relative to the vault folder (from vault_search results)"
-          },
-          "offset": {
-            "type": "number",
-            "description": "Character position to continue reading from"
-          }
-        },
-        "required": [
-          "path"
-        ]
-      }
-    },
-    {
-      "name": "vault_tags",
-      "description": "Without arguments: list all tags in the vault with note counts. With a tag argument: list the notes carrying that tag. Understands inline #tags and YAML frontmatter tags.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "tag": {
-            "type": "string",
-            "description": "Optional tag to look up (with or without the leading #)"
-          }
-        }
-      }
-    },
-    {
       "name": "git_list_repos",
       "description": "List the git repositories available on the Redstart server. Start here when the folder holds more than one repository — the other git tools address a repository by name.",
       "inputSchema": {

@@ -580,7 +580,7 @@ await test('🔒 with auth off there is no private storage, and the prompt says 
 
 await test('🔒 a deployment with only shared stores claims no privacy at all', async () => {
   const { prompt } = composePrompt({
-    config: { postgres: { enabled: true }, vault: { enabled: true } },
+    config: { postgres: { enabled: true }, sqlite: { enabled: true } },
     hasTools: true,
     toolNames: ['postgres_query'],
     account: { username: 'pat', role: 'user' },

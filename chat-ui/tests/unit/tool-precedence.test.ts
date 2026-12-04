@@ -64,7 +64,7 @@ describe('filesystem precedence', () => {
 	});
 
 	it('targets only the filesystem capability', () => {
-		// Documents, Vault, Git, SQLite, Postgres and Scholar have no Twig
+		// Documents, Git, SQLite, Postgres and Scholar have no Twig
 		// equivalent and must stay server-side. In particular create_document
 		// still writes on the server and returns its [FILE:] download marker.
 		expect(LOCAL_OVERRIDDEN_CAPABILITY).toBe('file_system');
@@ -75,7 +75,7 @@ describe('filesystem precedence', () => {
 		// field from Nest-provisioned servers. Anything not in that set — a
 		// third-party MCP server's tools, the web tools, Twig's own — must survive.
 		const suppressed = suppressedServerToolNames(8, NEST_FS_TOOLS);
-		for (const name of ['create_document', 'vault_search', 'web_fetch', 'fs_write_file']) {
+		for (const name of ['create_document', 'git_log', 'web_fetch', 'fs_write_file']) {
 			expect(suppressed.has(name)).toBe(false);
 		}
 	});

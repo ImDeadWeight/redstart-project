@@ -11,7 +11,7 @@ Every tool name the model can see comes from one of two places, and the name has
 
 | Source | Naming | Example |
 |---|---|---|
-| A **Redstart Nest capability** | the provider's own names, unprefixed | `read_file`, `vault_search`, `postgres_query` |
+| A **Redstart Nest capability** | the provider's own names, unprefixed | `read_file`, `git_log`, `postgres_query` |
 | A **client application** | prefixed with the app's namespace | `fs_read_file` (Twig), `ys_*`, `bp_*`, `gh_*` |
 | An installed **plugin** | `<plugin-id>__<tool-name>` — double underscore | `comfyui_mcp__enqueue_workflow` |
 

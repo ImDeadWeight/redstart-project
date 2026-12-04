@@ -231,7 +231,6 @@ export type CapabilityConfig = {
   postgres: { enabled: boolean; hasConnectionString: boolean; maxRows: number }
   documents: { enabled: boolean; outputDir: string | null }
   sqlite: { enabled: boolean; rootDir: string | null; maxRows: number }
-  vault: { enabled: boolean; rootDir: string | null }
   git: { enabled: boolean; rootDir: string | null }
   // No folder: File System works in the Documents folder (unified-files D1).
   file_system: { enabled: boolean; allowWrite: boolean; allowDestructive: boolean }

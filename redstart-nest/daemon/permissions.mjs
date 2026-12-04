@@ -107,7 +107,6 @@ export const CAPABILITY_CONFIG_KEY = {
   postgres: 'postgres',
   documents: 'documents',
   sqlite: 'sqlite',
-  vault: 'vault',
   git: 'git',
   file_system: 'fileSystem',
   scholar: 'scholar',
@@ -129,7 +128,6 @@ export const CAPABILITY_CONFIG_KEY = {
 export const GRANT_CONFIG = Object.freeze({
   sqlite: { key: 'sqlite', field: 'grants' },
   git: { key: 'git', field: 'grants' },
-  vault: { key: 'vault', field: 'grants' },
   shared_documents: { key: 'documentSearch', field: 'sharedGrants' },
 })
 
@@ -272,7 +270,7 @@ export function narrowConfig(config, permissions) {
 // The capability each folder grant belongs to. Shared Documents is read by
 // document search, so that is the capability a role must hold for its folder
 // list to count (test-access-migration.mjs caught this one).
-const GRANT_HOLDER = Object.freeze({ sqlite: 'sqlite', git: 'git', vault: 'vault', shared_documents: 'document_search' })
+const GRANT_HOLDER = Object.freeze({ sqlite: 'sqlite', git: 'git', shared_documents: 'document_search' })
 
 const isAll = (v) => v === null
 const listOf = (v) => (Array.isArray(v) ? v.filter(x => typeof x === 'string') : [])

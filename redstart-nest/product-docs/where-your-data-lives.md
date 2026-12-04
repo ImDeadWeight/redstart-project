@@ -16,7 +16,7 @@ Nest keeps its own settings and your files in two separate folders:
 | Folder | Holds | Windows desktop | macOS desktop | Server install |
 |---|---|---|---|---|
 | **Settings (config)** | accounts, conversations, projects, memories, tasks, profiles, logs, the secret key | `%APPDATA%\redstart\` | `~/Library/Application Support/redstart/` | `<nest dir>/config` |
-| **Files (capability base)** | your Documents folder (File System works in it too), and the folders for SQLite, Vault and Git | `Documents\Redstart\` | `~/Redstart/` (or `~/Documents/Redstart/` if it already exists) | `<nest dir>/data` |
+| **Files (capability base)** | your Documents folder (File System works in it too), and the folders for SQLite and Git | `Documents\Redstart\` | `~/Redstart/` (or `~/Documents/Redstart/` if it already exists) | `<nest dir>/data` |
 
 The full list of files is in the Configuration reference.
 
