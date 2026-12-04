@@ -1,11 +1,11 @@
 // =============================================================================
 // Redstart Twig: finding a Redstart Nest on the local network
 // =============================================================================
-// Mirrors the Android NetworkDiscovery Capacitor plugin's interface, so the
-// chat-ui uses one code path on both platforms. The scan uses Nest's beacon
-// (port 8765), the same protocol the Android app speaks, so both clients find
-// servers identically without duplicating server-side logic. Moved from
-// Electron's main.mjs in the Tauri move, unchanged.
+// The chat-ui's one discovery interface (redstartTwigAPI.network), which Twig
+// for Android implements too, in Rust (redstart-twig/android/shell/src/
+// network.rs, kept in step by hand: same beacon, same rules, same result
+// shape). The scan uses Nest's beacon (port 8765). Moved from Electron's
+// main.mjs in the Tauri move, unchanged.
 // =============================================================================
 
 import * as dns from 'node:dns'

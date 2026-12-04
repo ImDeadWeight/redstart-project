@@ -1,26 +1,11 @@
-import { Capacitor } from '@capacitor/core';
 import { CONFIG_LOCALSTORAGE_KEY } from '$lib/constants/storage';
 import { SETTINGS_KEYS } from '$lib/constants/settings-keys';
-
-/** True when the app is running inside the Capacitor Android shell. */
-export function isCapacitorAndroid(): boolean {
-	return Capacitor.isNativePlatform();
-}
-
-/** True when running inside the Redstart Twig Windows Electron app. */
-export function isElectronLog(): boolean {
-	if (typeof window === 'undefined') return false;
-	// Primary check: contextBridge sets this when the preload loads correctly.
-	if ((window as Window & { redstartTwigAPI?: unknown }).redstartTwigAPI) return true;
-	// Fallback: Electron always injects itself into the UA string. Use this so
-	// getServerBaseUrl() reads from localStorage even if the preload had issues.
-	return /Electron/.test(navigator.userAgent);
-}
+import { inTwig } from './twig';
 
 /**
- * Returns the user-configured server base URL when running inside a native
- * shell (Capacitor Android or Redstart Twig Windows), where relative fetch paths
- * resolve to the local WebView/file-server origin rather than the llama server.
+ * Returns the user-configured server base URL when running inside Redstart Twig
+ * (desktop or Android), where relative fetch paths resolve to Twig's own `twig`
+ * origin rather than to Nest.
  * On plain web the function returns '' so existing relative-path behaviour is
  * preserved.
  *
@@ -28,7 +13,7 @@ export function isElectronLog(): boolean {
  * settings store (which itself calls services that use apiFetch).
  */
 export function getServerBaseUrl(): string {
-	if (!Capacitor.isNativePlatform() && !isElectronLog()) return '';
+	if (!inTwig()) return '';
 	try {
 		const raw = localStorage.getItem(CONFIG_LOCALSTORAGE_KEY);
 		const cfg = JSON.parse(raw || '{}') as Record<string, unknown>;

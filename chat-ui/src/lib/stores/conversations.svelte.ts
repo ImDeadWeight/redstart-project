@@ -748,8 +748,8 @@ class ConversationsStore {
 		return this.io.generateConversationFilename(conversation);
 	}
 
-	downloadConversationFile(data: ExportedConversations, filename?: string): void {
-		this.io.downloadConversationFile(data, filename);
+	downloadConversationFile(data: ExportedConversations, filename?: string): Promise<void> {
+		return this.io.downloadConversationFile(data, filename);
 	}
 
 	async downloadConversation(convId: string): Promise<void> {

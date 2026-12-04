@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { saveFile } from '$lib/utils/save-file';
 	import { Download } from '@lucide/svelte';
 	import ZoomInIcon from '@lucide/svelte/icons/zoom-in';
 	import ZoomOutIcon from '@lucide/svelte/icons/zoom-out';
@@ -16,13 +17,7 @@
 
 	function downloadSvg() {
 		if (!svgHtml) return;
-		const blob = new Blob([svgHtml], { type: 'image/svg+xml' });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = 'diagram.svg';
-		a.click();
-		URL.revokeObjectURL(url);
+		void saveFile(new Blob([svgHtml], { type: 'image/svg+xml' }), 'diagram.svg');
 	}
 </script>
 

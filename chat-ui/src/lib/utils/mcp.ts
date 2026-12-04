@@ -33,6 +33,7 @@ import {
 } from '@lucide/svelte';
 import type { Component } from 'svelte';
 import type { MimeTypeUnion } from '$lib/types/common';
+import { saveFile } from './save-file';
 
 /**
  * Detects the MCP transport type from a URL.
@@ -331,14 +332,6 @@ export function downloadResourceContent(
 	text: string,
 	mimeType: MimeTypeUnion = MimeTypeText.PLAIN,
 	filename: string = DEFAULT_RESOURCE_FILENAME
-): void {
-	const blob = new Blob([text], { type: mimeType });
-	const url = URL.createObjectURL(blob);
-	const a = document.createElement('a');
-	a.href = url;
-	a.download = filename;
-	document.body.appendChild(a);
-	a.click();
-	document.body.removeChild(a);
-	URL.revokeObjectURL(url);
+): Promise<void> {
+	return saveFile(new Blob([text], { type: mimeType }), filename);
 }

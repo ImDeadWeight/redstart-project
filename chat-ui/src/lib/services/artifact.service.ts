@@ -1,6 +1,7 @@
 import { apiFetch } from '$lib/utils';
 import { getAuthHeaders } from '$lib/utils/api-headers';
 import { resolveApiPath } from '$lib/utils/api-fetch';
+import { saveFile } from '$lib/utils/save-file';
 
 /**
  * Client for artifacts (artifacts plan §12), served by Nest's /artifacts
@@ -165,12 +166,7 @@ export class ArtifactService {
 		const res = await fetch(resolveApiPath(`/artifacts/${enc(id)}/export.zip${q}`), { headers: getAuthHeaders() });
 		if (!res.ok) throw new Error(`Could not download it (${res.status})`);
 		const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'artifact.zip';
-		const url = URL.createObjectURL(await res.blob());
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = name;
-		a.click();
-		setTimeout(() => URL.revokeObjectURL(url), 1000);
+		await saveFile(await res.blob(), name);
 	}
 
 	static async remove(id: string): Promise<void> {

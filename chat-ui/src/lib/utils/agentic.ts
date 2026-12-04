@@ -13,6 +13,7 @@ import { getAuthHeaders } from './api-headers';
 import { ASK_USER_TOOL, formatAskAnswer, parseAskArguments } from '$lib/agent-core';
 import type { AskAnswer, AskQuestion, AskRequest, PlanStep } from '$lib/agent-core';
 import type { TaskRecord } from '$lib/services/task.service';
+import { saveFile } from './save-file';
 
 /**
  * Represents a parsed section of agentic content for display
@@ -545,12 +546,5 @@ export async function downloadFile(relativePath: string, fileName?: string): Pro
 		throw new Error(`Download failed: ${response.status} ${response.statusText}${detail}`);
 	}
 	const blob = await response.blob();
-	const blobUrl = URL.createObjectURL(blob);
-	const a = document.createElement('a');
-	a.href = blobUrl;
-	a.download = fileName || relativePath.split('/').pop() || 'download';
-	document.body.appendChild(a);
-	a.click();
-	document.body.removeChild(a);
-	URL.revokeObjectURL(blobUrl);
+	await saveFile(blob, fileName || relativePath.split('/').pop() || 'download');
 }

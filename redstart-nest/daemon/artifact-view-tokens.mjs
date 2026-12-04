@@ -33,10 +33,11 @@ const KEY = crypto.randomBytes(32)
 /**
  * An origin that may go into a CSP frame-ancestors list: scheme://host[:port]
  * and nothing else, so no space, semicolon or quote can smuggle a directive.
- * http(s) for browsers and Twig on Windows (http://twig.localhost); twig: and
- * capacitor: for the apps' own schemes.
+ * http(s) for browsers and Twig on Windows and Android (http://twig.localhost);
+ * twig: and tauri: for Twig's own scheme on macOS. (capacitor: went with the
+ * Capacitor Android app.)
  */
-const ORIGIN = /^(?:https?:\/\/(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?|(?:twig|tauri|capacitor):\/\/localhost)$/
+const ORIGIN = /^(?:https?:\/\/(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?|(?:twig|tauri):\/\/localhost)$/
 
 export function isEmbedderOrigin(origin) {
   return typeof origin === 'string' && origin.length <= 255 && ORIGIN.test(origin)

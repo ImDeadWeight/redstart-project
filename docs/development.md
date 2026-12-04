@@ -8,10 +8,9 @@ Repository layout, dev loops, and how to build the binaries and installers.
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org/) 22+ (the chat-ui's `@capacitor/cli` requires Node ≥ 22). The daemon itself runs on a pinned Node 26 that `tooling/stage-node.mjs` downloads, so the Node on your `PATH` only runs the build tools
+- [Node.js](https://nodejs.org/) 22+ (the chat-ui's tooling requires it under `engine-strict`). The daemon itself runs on a pinned Node 26 that `tooling/stage-node.mjs` downloads, so the Node on your `PATH` only runs the build tools
 - A [Rust](https://rustup.rs/) toolchain (stable) for either desktop shell, Nest's or Twig's
-- [Android Studio](https://developer.android.com/studio) (for Android builds only)
-- [Java 17+](https://adoptium.net/) (for Android builds only)
+- For Twig for Android only: the Android SDK and NDK (Android Studio installs both; set `ANDROID_HOME` and `NDK_HOME`), Java 17+ (Android Studio's bundled JDK will do, as `JAVA_HOME`), and the Rust target `rustup target add aarch64-linux-android`
 
 ---
 
@@ -20,7 +19,6 @@ Repository layout, dev loops, and how to build the binaries and installers.
 ```
 redstart-project/
 ├── chat-ui/               # The chat app (SvelteKit), shipped by both Nest and Twig
-│   └── android/           # Capacitor Android project (parked: "Settle Android")
 ├── redstart-nest/         # Redstart Nest (server manager)
 │   ├── bin/nestd.mjs      # The daemon's entrypoint (headless, or --shell-pipe under the shell)
 │   ├── daemon/            # The daemon: gateway, MCP server, providers, control plane
@@ -31,7 +29,8 @@ redstart-project/
 │   ├── src/launcher/      # React UI (the launcher — a browser page, served by :19083)
 │   └── shell/             # The desktop shell (Tauri, Rust): window, tray, updater, installer
 ├── redstart-twig/
-│   └── desktop/           # Redstart Twig desktop (Windows and macOS)
+│   ├── desktop/           # Redstart Twig desktop (Windows and macOS)
+│   └── android/           # Redstart Twig for Android (Tauri; shell/gen/android is the Android project)
 │       ├── bin/twigd.mjs  # twigd: Twig's Node half, run by the shell
 │       ├── daemon/        # what twigd does: the granted folder, local MCP, LAN scan
 │       │   └── fs/        # Twig's own local file tools (fs_*) — see below
@@ -217,15 +216,106 @@ npm run dev
 
 ## Redstart Twig Android
 
-```bash
-cd chat-ui
-npm install
-npm run build
+Twig for Android is desktop Twig's model on a phone: a Tauri shell
+(`redstart-twig/android/shell`, its own crate) that serves the chat-ui bundle
+embedded in the app from the fixed `twig` origin and finds Nest by its beacon.
+It has no twigd (no Node on Android), so no local folder tools or local MCP
+servers.
 
-npx cap sync android
+```bash
+cd redstart-twig/android
+npm install
+npm run build:debug     # builds the chat-ui, then a debug APK for arm64
+adb install -r shell/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+npm test                # the shell's Rust tests, on this machine
 ```
 
-Then open `chat-ui/android` in Android Studio and run on a device or emulator.
+A debug build's WebView can be inspected from `chrome://inspect`. The shell's
+log is `adb shell run-as com.redstart.twig cat shell/redstart.log`. Android 17
+asks for the local network permission at first launch; nothing on the LAN
+(Nest's https name included) answers the app until it is granted.
+
+Don't pass `--config shell/tauri.conf.json` to the Tauri CLI: it treats that as
+an override config, and the Gradle step's call back into the CLI then fails
+with "version must be a semver string". The CLI finds the config by itself.
+
+Two things the WebView does not do by itself, so the app does them:
+
+- **Back.** `MainActivity.kt` sends every Back to the page first
+  (`window.__redstartTwigBack`, `onTwigBack` in `chat-ui/src/lib/utils/twig.ts`):
+  it closes an open dialog or menu, then the sidebar, then goes back a screen.
+  Only with nothing left does the app go to the background.
+- **Downloads.** An `<a download>` click does nothing in Android's WebView. Every
+  chat-ui download goes through `saveFile()` (`chat-ui/src/lib/utils/save-file.ts`),
+  which on Android hands the bytes to the shell (`files:save`), and
+  `DownloadsPlugin.kt` writes them to the phone's Downloads. A new download in the
+  chat-ui must use `saveFile()` too, or it silently does nothing on the phone.
+
+**Versions.** The APK's `versionCode` is in `shell/tauri.conf.json`, computed from
+`package.json`'s version by `scripts/version-code.mjs` (Tauri's own drops the
+alpha number, so Android could not order two alphas). The release workflow runs
+it after bumping; after a hand bump, run `node scripts/version-code.mjs`. CI
+fails while the two disagree.
+
+**Release signing.** `npm run build` signs with the key named in
+`shell/gen/android/keystore.properties` (gitignored):
+
+```properties
+storeFile=C:/path/to/twig-release.jks
+password=...
+keyAlias=twig
+```
+
+Without that file the build is left unsigned (`app-universal-release-unsigned.apk`)
+and cannot be installed. The release workflow writes the file from the secrets
+`ANDROID_KEYSTORE_BASE64` (the `.jks`, base64), `ANDROID_KEYSTORE_PASSWORD`
+(store and key password, the same) and `ANDROID_KEY_ALIAS`. Android only accepts
+an update signed with the key that signed the installed app, so that keystore
+is generated once and backed up off the machine. Losing it means every phone
+has to uninstall (and lose its sign-in) to take the next version.
+
+**Native plugins.** The Kotlin plugins (`LocalNetworkPlugin`, `DownloadsPlugin`,
+`UpdatesPlugin`, in `shell/gen/android/app/src/main/java/com/redstart/twig/`)
+are each registered under their own Tauri plugin name (`src/android.rs`,
+`PLUGINS`). Android keys a Kotlin plugin by that name, so a second one
+registered under the same name replaces the first and the first stops
+answering ("No command … found for plugin …" in the log). A new plugin gets a
+new name.
+
+**Updates.** The Tauri updater plugin is desktop-only, so the shell has its own
+(`src/update.rs`, with `UpdatesPlugin.kt` for the network and the package
+installer). It finds the newest release carrying `twig-android-latest.json` the
+way `shared/update-feed.mjs` does, and downloads the APK the manifest names,
+which must be inside that release. Two checks before it calls the update
+ready: the minisign signature, against the same public key desktop Twig and
+Nest use, and the version written in that signature, which must equal the
+version offered. Install opens a PackageInstaller session that requires the
+person's confirmation, so Android shows its own "Update this app?" every time.
+Android also refuses an APK signed with a different keystore. The release job
+signs the APK with `tauri signer sign --app-version` (the
+`TAURI_SIGNING_PRIVATE_KEY` secrets desktop already uses), and
+`tooling/make-shell-manifests.mjs android` writes the manifest fragment.
+
+A debug build's updater is off unless a test feed is set up, so the whole path
+can be tried on a phone without a release:
+
+```bash
+npx tauri signer generate --ci -p "" -w test.key    # a throwaway key
+# bump package.json, then: node scripts/version-code.mjs
+# build the newer APK with Rust debug info stripped (a full debug APK is
+# ~150 MB, over the updater's 64 MB cap; this one is ~24 MB):
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_STRIP=symbols npx tauri android build --debug --apk --target aarch64
+npx tauri signer sign -f test.key -p "" --app-version <newer version> <apk>
+```
+
+Serve the APK and a `twig-android-latest.json` naming it (`version`,
+`platforms.android-aarch64.url` and `.signature`, the `.sig` file's contents)
+from the PC, and forward the port to the phone with `adb reverse tcp:8799
+tcp:8799` (Windows Firewall blocks the PC's ports from the LAN). Then put
+`{"manifestUrl":"http://127.0.0.1:8799/twig-android-latest.json","publicKey":"<test.key.pub contents>"}`
+in the app's `shell/update-test.json`
+(`adb shell run-as com.redstart.twig sh -c 'cat > shell/update-test.json'`) and
+restart Twig. Release builds compile the test feed out.
 
 ---
 
@@ -343,6 +433,7 @@ Things worth knowing:
 
 ### Redstart Twig Android
 
-Build an APK in Android Studio:
-- **Build → Build App Bundle(s) / APK(s) → Build APK(s)**
-- Signed APK goes to `app/build/outputs/apk/release/`
+`npm run build` in `redstart-twig/android` builds a signed release APK for
+arm64. See **Redstart Twig Android** above for the toolchain and the signing
+key. A release builds it in the workflow's `android` job and attaches it as
+`Redstart-Twig-Android-<version>-arm64.apk`.

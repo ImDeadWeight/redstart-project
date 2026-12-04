@@ -18,6 +18,7 @@
 import { toast } from 'svelte-sonner';
 import { DatabaseService } from '$lib/services/database.service';
 import { HtmlInputType, FileExtensionText } from '$lib/enums';
+import { saveFile } from '$lib/utils/save-file';
 import {
 	ISO_DATE_TIME_SEPARATOR,
 	ISO_DATE_TIME_SEPARATOR_REPLACEMENT,
@@ -70,7 +71,7 @@ export class ConversationIO {
 	 * @param data - The exported conversation payload (either a single conversation or array of them)
 	 * @param filename - Filename; if omitted, a deterministic name is generated
 	 */
-	downloadConversationFile(data: ExportedConversations, filename?: string): void {
+	async downloadConversationFile(data: ExportedConversations, filename?: string): Promise<void> {
 		// Choose the first conversation or message
 		const conversation =
 			'conv' in data ? data.conv : Array.isArray(data) ? data[0]?.conv : undefined;
@@ -92,15 +93,7 @@ export class ConversationIO {
 			downloadFilename = this.generateConversationFilename(conversation, msgs);
 		}
 
-		const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = downloadFilename;
-		document.body.appendChild(a);
-		a.click();
-		document.body.removeChild(a);
-		URL.revokeObjectURL(url);
+		await saveFile(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), downloadFilename);
 	}
 
 	/**
@@ -120,7 +113,7 @@ export class ConversationIO {
 			messages = await DatabaseService.getConversationMessages(convId);
 		}
 
-		this.downloadConversationFile({ conv: conversation, messages });
+		await this.downloadConversationFile({ conv: conversation, messages });
 	}
 
 	/**

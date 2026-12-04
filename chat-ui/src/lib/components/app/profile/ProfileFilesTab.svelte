@@ -21,6 +21,24 @@
 	import { resolveApiPath } from '$lib/utils/api-fetch';
 	import { getAuthHeaders } from '$lib/utils/api-headers';
 	import { toast } from 'svelte-sonner';
+	import { inTwig } from '$lib/utils/twig';
+	import { saveFile } from '$lib/utils/save-file';
+
+	// The download link works as a link in a browser, where the page and the
+	// file are both Nest's. Twig's page is on its own origin: a plain link would
+	// carry no session and `download` is ignored cross-origin, so there the
+	// file is fetched with the session and saved (on Android, to Downloads).
+	async function downloadInTwig(e: MouseEvent, href: string, name: string) {
+		if (!inTwig()) return;
+		e.preventDefault();
+		try {
+			const res = await fetch(href, { headers: getAuthHeaders() });
+			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			await saveFile(await res.blob(), name);
+		} catch (err) {
+			toast.error(`Could not download ${name} (${err instanceof Error ? err.message : err})`);
+		}
+	}
 
 	// search_documents (Phase 5a) keeps an index of these files. It catches up
 	// by itself on each search; this is the manual rebuild for when it looks
@@ -566,6 +584,7 @@
 								<a
 									href={browser.downloadUrl(entry.path)}
 									download={entry.name}
+									onclick={(e) => downloadInTwig(e, e.currentTarget.href, entry.name)}
 									class="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
 									aria-label="Download {entry.name}"
 								>

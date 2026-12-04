@@ -49,7 +49,7 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 
 /**
  * Resolves an API path to an absolute URL.
- * When running inside the Capacitor Android shell, prepends the user-configured
+ * Inside Redstart Twig (desktop or Android), prepends the user-configured
  * server base URL so that paths like '/v1/models' or './props' hit the correct
  * llama server instead of the WebView's local origin.
  */

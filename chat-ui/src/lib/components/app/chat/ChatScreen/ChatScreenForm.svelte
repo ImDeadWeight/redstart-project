@@ -8,6 +8,8 @@
 	import ChatFormPlan from '$lib/components/app/chat/ChatForm/ChatFormPlan.svelte';
 	import ChatFormQuestion from '$lib/components/app/chat/ChatForm/ChatFormQuestion.svelte';
 	import { onMount } from 'svelte';
+	import { composerMayFocus } from '$lib/utils/twig';
+	import { NEW_CHAT_PARAM } from '$lib/constants/routes';
 	import { useDraftMessages } from '$lib/hooks/use-draft-messages.svelte';
 
 	interface Props {
@@ -87,12 +89,19 @@
 		onFileRemove?.(fileId);
 	}
 
+	// On Android only a New chat focuses the composer (composerMayFocus): the
+	// keyboard it opens would otherwise pop up on app start and on every chat.
 	onMount(() => {
-		setTimeout(() => chatFormRef?.focus(), 10);
+		if (composerMayFocus(page.url.searchParams.has(NEW_CHAT_PARAM))) {
+			setTimeout(() => chatFormRef?.focus(), 10);
+		}
 	});
 
 	afterNavigate((navigation) => {
-		if (navigation?.from != null) {
+		if (
+			navigation?.from != null &&
+			composerMayFocus(navigation.to?.url.searchParams.has(NEW_CHAT_PARAM) ?? false)
+		) {
 			setTimeout(() => chatFormRef?.focus(), 10);
 		}
 	});
@@ -105,7 +114,7 @@
 	});
 
 	$effect(() => {
-		if (previousIsLoading && !isLoading) {
+		if (previousIsLoading && !isLoading && composerMayFocus()) {
 			setTimeout(() => chatFormRef?.focus(), 10);
 		}
 

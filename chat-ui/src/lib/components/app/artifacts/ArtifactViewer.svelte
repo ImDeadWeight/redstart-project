@@ -276,7 +276,9 @@
 					<option value="a4">A4</option>
 				</select>
 			{:else}
-				<div class="flex rounded-md border">
+				<!-- Hidden on a phone-sized screen: the page already is phone
+				     width there, and the title needs the room. -->
+				<div class="flex rounded-md border max-md:hidden">
 					{#each VIEWPORT_BUTTONS as b (b.v)}
 						<button
 							type="button"
