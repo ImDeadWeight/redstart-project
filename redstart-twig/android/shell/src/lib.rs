@@ -26,9 +26,11 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .plugin(android::init())
+    let mut builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    for plugin in android::plugins() {
+        builder = builder.plugin(plugin);
+    }
+    builder
         .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let path = request.uri().path().to_string();

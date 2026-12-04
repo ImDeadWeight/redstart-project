@@ -1,4 +1,4 @@
-//! The Android half of the shell's own plugin: Android 17's local network
+//! The Android half of the shell: its own plugins for Android 17's local network
 //! permission, through LocalNetworkPlugin.kt; saving downloads, through
 //! DownloadsPlugin.kt; and the updater's network and package installer,
 //! through UpdatesPlugin.kt (all gen/android, app module).
@@ -39,21 +39,48 @@ struct StateReply {
     state: String,
 }
 
-pub fn init() -> TauriPlugin<Wry> {
-    Builder::new("twig-android")
-        .setup(|_app, _api| {
-            #[cfg(target_os = "android")]
-            {
-                let handle = _api.register_android_plugin("com.redstart.twig", "LocalNetworkPlugin")?;
-                _app.manage(LocalNetwork(handle));
-                let handle = _api.register_android_plugin("com.redstart.twig", "DownloadsPlugin")?;
-                _app.manage(Downloads(handle));
-                let handle = _api.register_android_plugin("com.redstart.twig", "UpdatesPlugin")?;
-                _app.manage(Updates(handle));
-            }
-            Ok(())
+/// One Tauri plugin per Kotlin plugin. Android keys a Kotlin plugin by its
+/// Tauri plugin's name, so a second `register_android_plugin` under the same
+/// name REPLACES the first: with all three under one name, only the last
+/// answered ("No command localNetworkState found for plugin UpdatesPlugin",
+/// seen on the phone 2026-12-03). The test below keeps the names apart.
+pub const PLUGINS: [(&str, &str); 3] = [
+    ("twig-local-network", "LocalNetworkPlugin"),
+    ("twig-downloads", "DownloadsPlugin"),
+    ("twig-updates", "UpdatesPlugin"),
+];
+
+pub fn plugins() -> Vec<TauriPlugin<Wry>> {
+    PLUGINS
+        .iter()
+        .map(|&(name, _class)| {
+            Builder::new(name)
+                .setup(move |_app, _api| {
+                    #[cfg(target_os = "android")]
+                    {
+                        let handle = _api.register_android_plugin("com.redstart.twig", _class)?;
+                        match _class {
+                            "LocalNetworkPlugin" => _app.manage(LocalNetwork(handle)),
+                            "DownloadsPlugin" => _app.manage(Downloads(handle)),
+                            _ => _app.manage(Updates(handle)),
+                        };
+                    }
+                    Ok(())
+                })
+                .build()
         })
-        .build()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn each_kotlin_plugin_has_its_own_tauri_plugin_name() {
+        let names: std::collections::HashSet<_> = super::PLUGINS.iter().map(|p| p.0).collect();
+        let classes: std::collections::HashSet<_> = super::PLUGINS.iter().map(|p| p.1).collect();
+        assert_eq!(names.len(), super::PLUGINS.len(), "two Kotlin plugins share a name: the second replaces the first");
+        assert_eq!(classes.len(), super::PLUGINS.len());
+    }
 }
 
 #[cfg(target_os = "android")]
