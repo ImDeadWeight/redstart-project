@@ -134,13 +134,16 @@ fn interfaces() -> Result<Vec<(String, Ipv4Addr)>, String> {
     let mut out = Vec::new();
     // SAFETY: getifaddrs hands back a list we only read and then free once.
     // Every pointer in it goes through as_ref(), which is None for null, so
-    // nothing is dereferenced unchecked (CodeQL flagged the earlier
-    // `&*cur` walk as a possible invalid-pointer access).
+    // nothing is dereferenced unchecked. head starts as MaybeUninit, not
+    // null_mut(): CodeQL can't see getifaddrs write it, so a null seed
+    // reads to it as a null pointer flowing into the sockaddr_in cast.
     unsafe {
-        let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
-        if libc::getifaddrs(&mut head) != 0 {
+        let mut slot = std::mem::MaybeUninit::<*mut libc::ifaddrs>::uninit();
+        if libc::getifaddrs(slot.as_mut_ptr()) != 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
+        // getifaddrs returned 0, so it wrote the list head (null if empty).
+        let head = slot.assume_init();
         let mut cur = head.cast_const();
         while let Some(ifa) = cur.as_ref() {
             if let Some(addr) = ifa.ifa_addr.cast_const().as_ref() {
