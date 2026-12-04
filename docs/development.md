@@ -274,6 +274,49 @@ an update signed with the key that signed the installed app, so that keystore
 is generated once and backed up off the machine. Losing it means every phone
 has to uninstall (and lose its sign-in) to take the next version.
 
+**Native plugins.** The Kotlin plugins (`LocalNetworkPlugin`, `DownloadsPlugin`,
+`UpdatesPlugin`, in `shell/gen/android/app/src/main/java/com/redstart/twig/`)
+are each registered under their own Tauri plugin name (`src/android.rs`,
+`PLUGINS`). Android keys a Kotlin plugin by that name, so a second one
+registered under the same name replaces the first and the first stops
+answering ("No command … found for plugin …" in the log). A new plugin gets a
+new name.
+
+**Updates.** The Tauri updater plugin is desktop-only, so the shell has its own
+(`src/update.rs`, with `UpdatesPlugin.kt` for the network and the package
+installer). It finds the newest release carrying `twig-android-latest.json` the
+way `shared/update-feed.mjs` does, and downloads the APK the manifest names,
+which must be inside that release. Two checks before it calls the update
+ready: the minisign signature, against the same public key desktop Twig and
+Nest use, and the version written in that signature, which must equal the
+version offered. Install opens a PackageInstaller session that requires the
+person's confirmation, so Android shows its own "Update this app?" every time.
+Android also refuses an APK signed with a different keystore. The release job
+signs the APK with `tauri signer sign --app-version` (the
+`TAURI_SIGNING_PRIVATE_KEY` secrets desktop already uses), and
+`tooling/make-shell-manifests.mjs android` writes the manifest fragment.
+
+A debug build's updater is off unless a test feed is set up, so the whole path
+can be tried on a phone without a release:
+
+```bash
+npx tauri signer generate --ci -p "" -w test.key    # a throwaway key
+# bump package.json, then: node scripts/version-code.mjs
+# build the newer APK with Rust debug info stripped (a full debug APK is
+# ~150 MB, over the updater's 64 MB cap; this one is ~24 MB):
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_STRIP=symbols npx tauri android build --debug --apk --target aarch64
+npx tauri signer sign -f test.key -p "" --app-version <newer version> <apk>
+```
+
+Serve the APK and a `twig-android-latest.json` naming it (`version`,
+`platforms.android-aarch64.url` and `.signature`, the `.sig` file's contents)
+from the PC, and forward the port to the phone with `adb reverse tcp:8799
+tcp:8799` (Windows Firewall blocks the PC's ports from the LAN). Then put
+`{"manifestUrl":"http://127.0.0.1:8799/twig-android-latest.json","publicKey":"<test.key.pub contents>"}`
+in the app's `shell/update-test.json`
+(`adb shell run-as com.redstart.twig sh -c 'cat > shell/update-test.json'`) and
+restart Twig. Release builds compile the test feed out.
+
 ---
 
 ## Building from Source — llama-server binary

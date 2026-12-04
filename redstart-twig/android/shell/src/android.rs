@@ -147,7 +147,7 @@ fn updates<R: serde::de::DeserializeOwned>(app: &AppHandle, command: &str, args:
 /// GitHub rejects API requests without one.
 #[cfg(target_os = "android")]
 fn user_agent(app: &AppHandle) -> String {
-    format!("RedstartTwigAndroid/{}", app.package_info().version)
+    format!("Redstart-Twig-Android/{}", app.package_info().version)
 }
 
 impl crate::update::UpdatePhone for AppHandle {

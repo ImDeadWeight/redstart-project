@@ -203,7 +203,7 @@ The underlying inference is performed by `llama-server`, part of llama.cpp. Nest
 
 Redstart Twig is the companion chat client. It discovers Nest on the local network and connects without requiring users to enter a hostname or configure an API endpoint.
 
-The Windows and macOS (Apple Silicon) desktop versions work. The Android build is out of date and currently not working; a phone browser using Nest's built-in chat interface is the working alternative.
+Twig runs on Windows, macOS (Apple Silicon) and Android. On a phone it finds Nest on the Wi-Fi and connects over Nest's HTTPS name, with nothing to type. A phone browser pointed at Nest's built-in chat interface also works without installing anything.
 
 Since llama-server provides an OpenAI-compatible API, other compatible applications can also connect to Nest without Redstart-specific code.
 
@@ -316,8 +316,7 @@ See [Security → What actually leaves the machine](docs/security.md#what-actual
 
 **Redstart Twig (Android)**
 
-- Android 10 or later, on the same Wi-Fi network as Nest.
-- The current Android build is out of date and not working. Use a phone browser in the meantime.
+- Android 7 or later on a 64-bit ARM phone, on the same Wi-Fi network as Nest. Tested so far on one phone (Pixel 9 Pro Fold, Android 17).
 
 ---
 
@@ -363,9 +362,19 @@ Twig updates itself by downloading new releases in the background and installing
 
 ### Redstart Twig (Android)
 
-> **Currently out of date and not working.** The Android client has fallen behind recent Nest changes and should not be relied on.
->
-> In the meantime, use a phone browser. Browse to `http://<nest-ip>:19080` or scan the QR code in **Network & access** to open the chat interface without installing an app.
+1. On the phone, download the latest `Redstart-Twig-Android-1.0.0-alpha.N-arm64.apk` from [Releases](../../releases) and open it. Android asks once to allow installing apps from your browser or file manager.
+2. Google Play Protect may offer to scan the app first, since it is not from the Play Store. You can scan it or install without scanning.
+3. Open Twig and allow *nearby devices* (local network access) when asked. Twig needs it to find Nest; on Android 17 nothing on the local network is reachable without it. It then finds Nest and shows the sign-in screen.
+
+If you deny the permission, Twig explains why it needs it and offers a button to Android's settings, where it can be allowed later.
+
+Twig for Android updates itself. It checks for new releases (Settings → Server → Updates), downloads the new APK in the background and checks its signature. **Install update** then hands it to Android, which asks you to confirm. The first time, Android asks you to allow *Install unknown apps* for Twig. Nothing installs without your confirmation.
+
+What Android Twig does not have, compared with the desktop app: a local folder for the file tools, local MCP servers, and artifact popout windows.
+
+If you had the old Android app (`com.redstart.app`, built with Capacitor), uninstall it; the new app replaces it under a new id.
+
+Without installing anything, a phone browser also works: browse to Nest's address or scan the QR code in **Network & access**.
 
 ### macOS (experimental)
 
@@ -455,7 +464,7 @@ It does not fit entirely in 12 GB of VRAM. llama-server's `--fit` can place some
 
 Redstart is still alpha software. Some important limitations are:
 
-- **Twig for Android is out of date and not working.** Use the browser chat interface instead.
+- **Twig for Android is new.** It has been tested on one phone (Pixel 9 Pro Fold, Android 17). It is sideloaded (not on the Play Store), 64-bit ARM only, and has no local file tools or local MCP servers.
 - **Unsigned installers.** Windows installers can trigger SmartScreen warnings. macOS builds are not notarized.
 - **Linux runs as a Docker image, and it is new.** It has been run under WSL2 with an RTX 3060 (chat, tools, artifacts, HTTPS from a phone) and on a CPU-only Ubuntu Server VM, not yet on a wide range of hosts. It is x86-64 only. Image generation on a GPU in the container is unverified: the Linux image runtime uses Vulkan, which WSL2 cannot provide. Running Nest on Linux *without* Docker works from a source checkout, but image generation there needs Ubuntu 26.04 or newer for now.
 - **On a Mac, testing is not complete.** Nest installs, updates, runs models and makes images ([Mac testing so far](#mac-testing-so-far)).
