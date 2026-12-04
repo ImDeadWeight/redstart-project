@@ -6,15 +6,21 @@
 	 * six hours while automatic updates are on, downloads in the background, and
 	 * verifies the installer's signature. A downloaded update installs when Twig
 	 * closes, or now from "Restart to update". Nothing restarts on its own.
+	 *
+	 * On Android (redstart-twig/android/shell/src/update.rs) the same status,
+	 * but an update installs only from "Install update", which hands the APK to
+	 * Android's installer: the person confirms there, every time.
 	 */
 	import { onMount } from 'svelte';
-	import type { TwigUpdatesApi, TwigUpdateStatus } from '$lib/utils/twig';
+	import { twigPlatform, type TwigUpdatesApi, type TwigUpdateStatus } from '$lib/utils/twig';
 	import { Button } from '$lib/components/ui/button';
 	import { Switch } from '$lib/components/ui/switch';
 	import { Label } from '$lib/components/ui/label';
 	import { AlertCircle, Check, Download, Loader, RefreshCw } from '@lucide/svelte';
 
 	let { api }: { api: TwigUpdatesApi } = $props();
+
+	const android = twigPlatform() === 'android';
 
 	let status = $state<TwigUpdateStatus | null>(null);
 	let busy = $state(false);
@@ -32,7 +38,8 @@
 			const s = await fn();
 			if (s && typeof s === 'object') status = s as TwigUpdateStatus;
 		} catch (err) {
-			actionError = err instanceof Error ? err.message : String(err);
+			// The shell's error codes ("install-not-allowed: …") are for code.
+			actionError = (err instanceof Error ? err.message : String(err)).replace(/^[a-z-]+: /, '');
 		} finally {
 			busy = false;
 		}
@@ -45,14 +52,19 @@
 	<div>
 		<h4 class="text-sm font-medium">Updates</h4>
 		<p class="text-xs text-muted-foreground">
-			Redstart Twig {status?.current ?? ''}. Updates download in the background and install when you
-			close Twig.
+			{#if android}
+				Redstart Twig {status?.current ?? ''}. Updates download in the background; Android asks you
+				to confirm each install.
+			{:else}
+				Redstart Twig {status?.current ?? ''}. Updates download in the background and install when
+				you close Twig.
+			{/if}
 		</p>
 	</div>
 
 	{#if status && !status.supported}
 		<p class="text-xs text-muted-foreground">
-			This build does not update itself (a development run).
+			This build does not update itself (a development {android ? 'build' : 'run'}).
 		</p>
 	{:else if status}
 		<div class="flex items-center gap-2">
@@ -76,7 +88,11 @@
 		{:else if status.state === 'ready'}
 			<p class="flex items-center gap-1.5 text-sm">
 				<Check class="h-4 w-4 shrink-0 text-green-600 dark:text-green-400" />
-				Version {status.version} is ready. It installs when you close Twig.
+				{#if android}
+					Version {status.version} is ready to install.
+				{:else}
+					Version {status.version} is ready. It installs when you close Twig.
+				{/if}
 			</p>
 		{:else if status.state === 'error'}
 			<p class="flex items-start gap-1.5 text-sm text-destructive">
@@ -97,7 +113,8 @@
 		<div class="flex gap-2">
 			{#if status.state === 'ready'}
 				<Button size="sm" onclick={() => run(() => api.install())} disabled={busy}>
-					<Download class="h-3.5 w-3.5" /> Restart to update
+					<Download class="h-3.5 w-3.5" />
+					{android ? 'Install update' : 'Restart to update'}
 				</Button>
 			{:else}
 				<Button

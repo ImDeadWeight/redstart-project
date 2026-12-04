@@ -18,11 +18,15 @@
 //! `<a download>` click, so the chat-ui hands the bytes (base64) here and they
 //! go to the phone's Downloads (DownloadsPlugin.kt). Only a file name and its
 //! bytes cross over: the page chooses no folder and no path.
+//!
+//! `updates:*` are Settings → Updates (update.rs). The page can ask for a
+//! check and for the install of an update the shell already downloaded and
+//! verified; it names no URL, file or version.
 
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
-use crate::{android, log, network};
+use crate::{android, log, network, update};
 
 pub const BRIDGE_JS: &str = include_str!("bridge.js");
 
@@ -34,6 +38,10 @@ pub const PAGE_METHODS: &[&str] = &[
     "network:request-permission",
     "network:open-settings",
     "files:save",
+    "updates:status",
+    "updates:check",
+    "updates:set-auto",
+    "updates:install",
 ];
 
 /// The largest download `files:save` takes, in base64 characters (~96 MB of
@@ -153,9 +161,15 @@ pub async fn twig(app: AppHandle, method: String, params: Option<Value>) -> Resu
         return Err(format!("Not available to the page: {method}"));
     }
     let params = params.unwrap_or_else(|| json!({}));
-    // Off the async runtime: a scan blocks on sockets for a few seconds, and
-    // the permission dialog blocks until it is answered.
-    tauri::async_runtime::spawn_blocking(move || dispatch(&app, &method, params))
+    // Off the async runtime: a scan blocks on sockets for a few seconds, the
+    // permission dialog blocks until it is answered, and a check downloads.
+    tauri::async_runtime::spawn_blocking(move || {
+        if update::METHODS.contains(&method.as_str()) {
+            let u = app.try_state::<update::Updater>().ok_or("The updater did not start (see the log)")?;
+            return update::page_call(&u, &app, &method, &params);
+        }
+        dispatch(&app, &method, params)
+    })
         .await
         .map_err(|e| e.to_string())?
 }
@@ -214,11 +228,20 @@ mod tests {
 
     #[test]
     fn every_allowlisted_method_has_a_handler() {
-        for m in PAGE_METHODS {
+        // update.rs answers its own (its every_method_is_answered test).
+        for m in PAGE_METHODS.iter().filter(|m| !update::METHODS.contains(m)) {
             if let Err(e) = dispatch(&fake("granted", "granted"), m, json!({})) {
                 assert!(!e.starts_with("Not available to the page"), "{m} has no handler");
             }
         }
+    }
+
+    #[test]
+    fn the_updater_methods_are_allowlisted_and_routed() {
+        for m in update::METHODS {
+            assert!(page_may_call(m), "{m}");
+        }
+        assert_eq!(PAGE_METHODS.iter().filter(|m| m.starts_with("updates:")).count(), update::METHODS.len());
     }
 
     #[test]
@@ -231,7 +254,7 @@ mod tests {
     #[test]
     fn bridge_js_has_no_desktop_namespaces() {
         // Their absence is how the chat-ui knows the feature is off here.
-        for ns in ["fs:", "mcp:", "window:", "shell:", "artifacts:", "updates:"] {
+        for ns in ["fs:", "mcp:", "window:", "shell:", "artifacts:"] {
             assert!(!BRIDGE_JS.contains(&format!("    {ns} {{")), "{ns}");
         }
         assert!(BRIDGE_JS.contains("platform: 'android'"));

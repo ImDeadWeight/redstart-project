@@ -544,9 +544,16 @@ jobs:
           printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$RUNNER_TEMP/twig-release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" \
             > redstart-twig/android/shell/gen/android/keystore.properties
 
+      # Two signatures. apksigner's (the keystore above) is Android's own: an
+      # update must carry the same certificate or Android refuses it. The
+      # minisign one (the updater key both desktop apps use, bound to this
+      # version) is what the in-app updater checks before it offers the APK
+      # (shell/src/update.rs). make-shell-manifests refuses an APK without it.
       - name: Build the APK
         working-directory: redstart-twig/android
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
@@ -555,8 +562,9 @@ jobs:
           test -f "$apk" || { echo "::error::no signed APK (an unsigned build is named *-unsigned.apk)"; exit 1; }
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$bt/apksigner" verify --print-certs "$apk"
-          mkdir -p "release/$VERSION"
-          cp "$apk" "release/$VERSION/Redstart-Twig-Android-$VERSION-arm64.apk"
+          rm -f "$apk.sig"
+          npx tauri signer sign --app-version "$VERSION" "$apk"
+          node ../../tooling/make-shell-manifests.mjs android "$VERSION" "$apk" "release/$VERSION"
 
       - name: Remove the signing key
         if: always()
@@ -566,7 +574,9 @@ jobs:
         with:
           name: twig-Android
           if-no-files-found: error
-          path: redstart-twig/android/release/${{ needs.version.outputs.version }}/*.apk
+          path: |
+            redstart-twig/android/release/${{ needs.version.outputs.version }}/*.apk
+            redstart-twig/android/release/${{ needs.version.outputs.version }}/twig-android-latest.*.json
 
   release:
     name: Publish GitHub release
@@ -657,6 +667,10 @@ jobs:
           from your browser or file manager when asked. At first launch, allow
           *nearby devices / local network*: Twig finds Nest on your Wi-Fi with it.
           It replaces the old Capacitor app: uninstall that one (`com.redstart.app`) first.
+          From then on Twig checks for updates itself (Settings → Server → Updates):
+          it downloads and verifies the new APK, and **Install update** hands it to
+          Android, which asks you to confirm. The first time, Android asks you to
+          allow *Install unknown apps* for Twig.
 
           **Linux (Docker)** — the server as an image: `ghcr.io/imdeadweight/redstart-nest:cuda`
           (NVIDIA GPU) or `:cpu`, also tagged with this version. Compose files and

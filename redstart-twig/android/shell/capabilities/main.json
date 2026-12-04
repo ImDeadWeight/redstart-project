@@ -1,7 +1,10 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "main",
-  "description": "The chat UI reaches the shell only through its own `twig` command, which answers an allowlist (bridge.rs). No filesystem, shell, opener or window plugin permissions: links the page opens go to the system browser from Rust (window.rs), never from the page. Local origin only: the window shows the shell's `twig` protocol, and navigation off it is denied.",
+  "description": "The chat UI may listen for the events the shell emits to it (update status). Everything else it reaches goes through the shell's own `twig` command, which answers an allowlist (bridge.rs). No filesystem, shell, opener or window plugin permissions: links the page opens go to the system browser from Rust (window.rs), never from the page. Local origin only: the window shows the shell's `twig` protocol, and navigation off it is denied.",
   "windows": ["main"],
-  "permissions": []
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
 }

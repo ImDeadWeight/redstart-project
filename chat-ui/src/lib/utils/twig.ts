@@ -143,7 +143,12 @@ export interface TwigUpdatesApi {
 	status: () => Promise<TwigUpdateStatus>;
 	checkNow: () => Promise<TwigUpdateStatus>;
 	setAuto: (on: boolean) => Promise<TwigUpdateStatus>;
-	/** Restart to update: closes Twig, installs, starts it again. */
+	/**
+	 * Desktop: Restart to update (closes Twig, installs, starts it again).
+	 * Android: hands the APK to Android's installer, which asks the person to
+	 * confirm; rejects "install-not-allowed: …" (and opens the switch) until
+	 * Twig may install apps.
+	 */
 	install: () => Promise<void>;
 	onStatus: (cb: (status: TwigUpdateStatus) => void) => () => void;
 }

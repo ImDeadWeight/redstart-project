@@ -1,6 +1,7 @@
 //! The Android half of the shell's own plugin: Android 17's local network
-//! permission, through LocalNetworkPlugin.kt, and saving downloads, through
-//! DownloadsPlugin.kt (both gen/android, app module).
+//! permission, through LocalNetworkPlugin.kt; saving downloads, through
+//! DownloadsPlugin.kt; and the updater's network and package installer,
+//! through UpdatesPlugin.kt (all gen/android, app module).
 //!
 //! A host build (`cargo test`, a desktop `cargo run`) has no such permission:
 //! every state reads "granted" there, as it does below API 37.
@@ -24,6 +25,9 @@ struct LocalNetwork(tauri::plugin::PluginHandle<Wry>);
 struct Downloads(tauri::plugin::PluginHandle<Wry>);
 
 #[cfg(target_os = "android")]
+struct Updates(tauri::plugin::PluginHandle<Wry>);
+
+#[cfg(target_os = "android")]
 #[derive(serde::Deserialize)]
 struct SavedReply {
     name: String,
@@ -44,6 +48,8 @@ pub fn init() -> TauriPlugin<Wry> {
                 _app.manage(LocalNetwork(handle));
                 let handle = _api.register_android_plugin("com.redstart.twig", "DownloadsPlugin")?;
                 _app.manage(Downloads(handle));
+                let handle = _api.register_android_plugin("com.redstart.twig", "UpdatesPlugin")?;
+                _app.manage(Updates(handle));
             }
             Ok(())
         })
@@ -102,4 +108,76 @@ pub fn save_download(_app: &AppHandle, _name: &str, _mime: &str, _base64: &str) 
         .map_err(|e| e.to_string());
     #[cfg(not(target_os = "android"))]
     Err("Not on Android".into())
+}
+
+// ---- the updater's half (update.rs) ----
+
+#[cfg(target_os = "android")]
+fn updates<R: serde::de::DeserializeOwned>(app: &AppHandle, command: &str, args: serde_json::Value) -> Result<R, String> {
+    app.state::<Updates>().0.run_mobile_plugin::<R>(command, args).map_err(|e| e.to_string())
+}
+
+/// GitHub rejects API requests without one.
+#[cfg(target_os = "android")]
+fn user_agent(app: &AppHandle) -> String {
+    format!("RedstartTwigAndroid/{}", app.package_info().version)
+}
+
+impl crate::update::UpdatePhone for AppHandle {
+    fn get_text(&self, _url: &str, _max: u64) -> Result<String, String> {
+        #[cfg(target_os = "android")]
+        {
+            #[derive(serde::Deserialize)]
+            struct Text {
+                text: String,
+            }
+            let args = serde_json::json!({ "url": _url, "maxBytes": _max, "userAgent": user_agent(self) });
+            return updates::<Text>(self, "fetchText", args).map(|r| r.text);
+        }
+        #[cfg(not(target_os = "android"))]
+        Err("Not on Android".into())
+    }
+
+    fn download(&self, _url: &str, _dest: &std::path::Path, _max: u64) -> Result<u64, String> {
+        #[cfg(target_os = "android")]
+        {
+            #[derive(serde::Deserialize)]
+            struct Got {
+                bytes: u64,
+            }
+            let args = serde_json::json!({
+                "url": _url, "path": _dest.to_string_lossy(), "maxBytes": _max, "userAgent": user_agent(self),
+            });
+            return updates::<Got>(self, "download", args).map(|r| r.bytes);
+        }
+        #[cfg(not(target_os = "android"))]
+        Err("Not on Android".into())
+    }
+
+    fn can_install(&self) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            #[derive(serde::Deserialize)]
+            struct Allowed {
+                allowed: bool,
+            }
+            return updates::<Allowed>(self, "canInstall", serde_json::json!({})).map(|r| r.allowed).unwrap_or(false);
+        }
+        #[cfg(not(target_os = "android"))]
+        false
+    }
+
+    fn open_install_settings(&self) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        return updates::<serde_json::Value>(self, "openInstallSettings", serde_json::json!({})).map(|_| ());
+        #[cfg(not(target_os = "android"))]
+        Err("Not on Android".into())
+    }
+
+    fn install(&self, _apk: &std::path::Path) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        return updates::<serde_json::Value>(self, "install", serde_json::json!({ "path": _apk.to_string_lossy() })).map(|_| ());
+        #[cfg(not(target_os = "android"))]
+        Err("Not on Android".into())
+    }
 }

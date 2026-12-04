@@ -4,6 +4,10 @@
     <!-- Android 17 (API 37): nothing on the LAN answers without it, Nest's
          https name included. Asked for at the first scan (LocalNetworkPlugin). -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- The in-app updater hands a verified APK of this app to Android's
+         installer (UpdatesPlugin). The person still allows "Install unknown
+         apps" for Twig once and confirms every install. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:icon="@mipmap/ic_launcher"

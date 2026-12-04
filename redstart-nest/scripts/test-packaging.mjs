@@ -533,6 +533,19 @@ test('🔍 the release signing config is read from a gitignored file, and cleart
     'release builds must allow cleartext: discovery falls back to http://<LAN IP> when TLS is off')
 })
 
+test('🔍 the APK is signed for the in-app updater with the desktop key, bound to its version (Phase 5)', () => {
+  assert(/TAURI_SIGNING_PRIVATE_KEY: \$\{\{ secrets\.TAURI_SIGNING_PRIVATE_KEY \}\}/.test(androidJob), 'the android job does not read the updater key')
+  assert(/npx tauri signer sign --app-version "\$VERSION" "\$apk"/.test(androidJob),
+    'the APK must be minisign-signed with --app-version: update.rs refuses a signature without the version')
+  assert(/make-shell-manifests\.mjs android "\$VERSION" "\$apk" "release\/\$VERSION"/.test(androidJob), 'the job must write the twig-android-latest fragment')
+  assert(/release\/\$\{\{ needs\.version\.outputs\.version \}\}\/twig-android-latest\.\*\.json/.test(androidJob), 'the fragment must be uploaded for the release job to merge')
+  const rs = fs.readFileSync(path.join(ANDROID, 'shell', 'src', 'update.rs'), 'utf8')
+  const key = (rs.match(/pub const PUBLIC_KEY: &str = "([^"]+)"/) || [])[1]
+  const desktop = JSON.parse(fs.readFileSync(path.join(TWIG, 'shell', 'tauri.conf.json'), 'utf8'))
+  assert(key && key === desktop.plugins?.updater?.pubkey, 'update.rs PUBLIC_KEY differs from desktop Twig\'s: no Android update would ever verify')
+  assert(/pub const MANIFEST: &str = "twig-android-latest\.json"/.test(rs), 'update.rs must look for twig-android-latest.json')
+})
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

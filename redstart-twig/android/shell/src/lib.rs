@@ -3,10 +3,11 @@
 //! Twig is a chat client for a Redstart Nest elsewhere on the network. This is
 //! desktop Twig's shell (redstart-twig/desktop/shell) with what a phone cannot
 //! have taken out: no twigd (no Node on Android), so no local folder tools and
-//! no local MCP servers; no title bar, popouts or desktop updater. What stays
-//! is the part that matters: the chat UI on the fixed `twig` origin, the same
-//! `window.redstartTwigAPI` bridge behind an allowlist, and the LAN half of
-//! finding Nest. Plan: docs/notes/twig-android-plan.md (local only).
+//! no local MCP servers; no title bar or popouts. What stays is the part that
+//! matters: the chat UI on the fixed `twig` origin, the same
+//! `window.redstartTwigAPI` bridge behind an allowlist, the LAN half of
+//! finding Nest, and an updater of its own (update.rs; desktop's Tauri
+//! updater plugin does not run on Android). Plan: docs/notes/twig-android-plan.md (local only).
 //!
 //! A separate crate rather than a mobile target of the desktop one, so the
 //! shipped desktop shell is never touched by Android work. protocol.rs,
@@ -17,6 +18,7 @@ mod bridge;
 mod log;
 mod network;
 mod protocol;
+mod update;
 mod window;
 
 use serde_json::json;
@@ -40,6 +42,9 @@ pub fn run() {
                 Err(e) => eprintln!("[logger] no app data folder: {e}"),
             }
             log::event("app", "started", json!({ "version": app.package_info().version.to_string() }));
+            if let Err(e) = update::setup(app.handle()) {
+                log::event("update", "setup_failed", json!({ "reason": e }));
+            }
             window::open(app.handle())?;
             Ok(())
         })
