@@ -399,6 +399,17 @@
 		if (isArtifactWindow) document.documentElement.classList.add('artifact-window');
 	});
 
+	// Twig for Android: the sidebar button floats over the top-left of every
+	// page at phone width, and a page's own header starts right under it
+	// (Artifacts' title was half hidden). Those pages get a band at the top as
+	// tall as the button and its offset (1rem + 2.5rem), so headers start
+	// below it. Settings hides the button there, so it gets no band.
+	const twigAndroid = twigPlatform() === 'android';
+	let sidebarTriggerShown = $derived(
+		!(alwaysShowSidebarOnDesktop && isDesktop) && !(panelNav.isSettingsRoute && !isDesktop)
+	);
+	let triggerBand = $derived(twigAndroid && !isDesktop && sidebarTriggerShown);
+
 	// Twig for Android: the phone's Back closes what is open, then goes back a
 	// screen, and only then leaves the app (onTwigBack, MainActivity.kt).
 	$effect(() => {
@@ -602,7 +613,7 @@
 					><SidebarNavigation bind:this={chatSidebar} /></Sidebar.Root
 				>
 
-				{#if !(alwaysShowSidebarOnDesktop && isDesktop) && !(panelNav.isSettingsRoute && !isDesktop)}
+				{#if sidebarTriggerShown}
 					{#if mounted}
 						<div in:fade={{ duration: 200 }}>
 							<Sidebar.Trigger
@@ -628,7 +639,7 @@
 					/>
 				{/if}
 
-				<Sidebar.Inset class="flex flex-1 flex-col overflow-hidden">
+				<Sidebar.Inset class="flex flex-1 flex-col overflow-hidden {triggerBand ? 'pt-14' : ''}">
 					{@render children?.()}
 				</Sidebar.Inset>
 			</div>
