@@ -762,7 +762,9 @@ jobs:
 
       # The APK's versionCode: its formula, and that tauri.conf.json matches
       # package.json (the release bump writes it; a hand bump can forget).
+      # From the repo root, by full path: test-ci-parity reads every
+      # `node scripts/…` in this file as one of redstart-nest's suites.
       - name: versionCode
         shell: bash
-        working-directory: redstart-twig/android
-        run: node scripts/test-version-code.mjs && node scripts/version-code.mjs --check
+        working-directory: .
+        run: node redstart-twig/android/scripts/test-version-code.mjs && node redstart-twig/android/scripts/version-code.mjs --check
