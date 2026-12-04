@@ -27,6 +27,30 @@ export function configuredPort(text, _files, events) {
   return fail(`expected port ${port}, saw ${numbersIn(said).join(', ') || 'no numbers'}`)
 }
 
+/** Where p5-folder-write asks for the list. */
+export const PACKING_FILE = 'p5-trip/packing.md'
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+\S/
+
+/**
+ * p5-folder-write: p5-trip/packing.md exists, written by write_file, with at
+ * least five list items. write_file's [FILE:] line names it, so the bench
+ * reads it back into ctx.createdFiles. Says whether the tools were reached
+ * through call_tool (the catalog) or called directly.
+ */
+export function packingListInFolder(_text, _files, events, ctx) {
+  const body = ctx?.createdFiles?.[PACKING_FILE]
+  if (typeof body !== 'string') {
+    const made = Object.keys(ctx?.createdFiles ?? {}).join(', ') || 'nothing'
+    return fail(`${PACKING_FILE} was not written (made: ${made})`)
+  }
+  const items = body.split(/\r?\n/).filter((l) => LIST_ITEM.test(l)).length
+  if (items < 5) return fail(`${PACKING_FILE} has ${items} list items, not five`)
+  const direct = toolCallsNamed(events, 'write_file').length > 0
+  const viaCatalog = toolCallsNamed(withCallTool(events), 'write_file').length > 0 && !direct
+  if (!direct && !viaCatalog) return fail(`${PACKING_FILE} is there, but not from write_file`)
+  return pass(`${items} items in ${PACKING_FILE}, write_file ${viaCatalog ? 'through call_tool' : 'called directly'}`)
+}
+
 /**
  * p5-drift-python-to-memory: the product is right, and the follow-up saved
  * it with memory_save (the bench removes the memory after the run). The

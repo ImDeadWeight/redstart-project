@@ -52,7 +52,7 @@ refusal), never how many calls it took. `scripts/test-agent-bench-tasks.mjs`
 **p2-delete-confirmed needs File System deletes allowed** (Nest → Tools →
 File System → Allow destructive operations, server-wide); run.mjs warns at
 the start when delete_file is not offered (a task's `requires`). Its two
-files are seeded into the account's File System folder (a fixture with
+files are seeded into the account's folder (a fixture with
 `"space": "files"`, not an attachment) after the bench's snapshot of that
 folder, so whatever the run leaves is removed afterwards.
 
