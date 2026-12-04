@@ -86,14 +86,15 @@ await test('tags are lowercase, unique per tool and within the limits', () => {
   }
 })
 
-await test('🔍 the File System tools and the workspace tools name different stores (P3)', () => {
-  const fsStore = meta.toolMetadata('read_text_file').store
-  for (const n of ['read_document', 'run_python', 'search_documents']) {
-    assert(meta.toolMetadata(n).store !== fsStore, `${n} claims the File System folder`)
+await test('🔍 every file tool names one store, and run_python\'s workspace another (P3, unified-files D1)', () => {
+  // Until 2026-12-03 the File System had a folder of its own and this pinned
+  // that it said so. One folder since (unified-files plan D1), so now it pins
+  // that no file tool reads as a second place.
+  const filesStore = meta.toolMetadata('read_file').store
+  for (const n of [...BUILTIN_CAPABILITY_TOOL_NAMES.documents, ...BUILTIN_CAPABILITY_TOOL_NAMES.file_system, 'search_documents']) {
+    assert(meta.toolMetadata(n).store === filesStore, `${n} names a different place than read_file`)
   }
-  for (const n of BUILTIN_CAPABILITY_TOOL_NAMES.file_system) {
-    assert(meta.toolMetadata(n).store === fsStore, `${n} does not say it acts on the File System folder`)
-  }
+  assert(meta.toolMetadata('run_python').store !== filesStore, 'run_python claims the whole of your files')
 })
 
 console.log('\n-- lookup and plugins --')
@@ -145,16 +146,16 @@ await test('🔒 validatePlugin keeps valid retrieval fields and drops a malform
 
 console.log('\n-- the views (2.2) --')
 
-const tool = { type: 'function', function: { name: 'read_text_file', description: 'Read a file.', parameters: { type: 'object' } } }
+const tool = { type: 'function', function: { name: 'edit_file', description: 'Edit a file.', parameters: { type: 'object' } } }
 
 await test('🔒 the embedded text is name and description, as it was before Phase 2 (text version 2 went in master plan 3.3)', () => {
-  assert(retrieval.toolEmbeddingText(tool) === 'read_text_file: Read a file.', retrieval.toolEmbeddingText(tool))
+  assert(retrieval.toolEmbeddingText(tool) === 'edit_file: Edit a file.', retrieval.toolEmbeddingText(tool))
   assert(!('toolVectorKey' in retrieval), 'the versioned key is back: the store keys on toolContentHash')
 })
 
 await test('the BM25 document reads the name as words and carries the tags', () => {
   const doc = retrieval.toolSearchDocument(tool)
-  assert(doc.includes('read text file') && doc.includes('config'), doc)
+  assert(doc.includes('edit file') && doc.includes('config'), doc)
 })
 
 await test('a search result row carries category and store (the provider adds the schema)', () => {

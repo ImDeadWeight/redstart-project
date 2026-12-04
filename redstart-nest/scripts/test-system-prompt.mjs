@@ -203,7 +203,7 @@ await test('🔒 the destructive-confirmation clause names only what was sent', 
   const { prompt } = composePrompt({
     config: LOCAL_ONLY_CONFIG,
     hasTools: true,
-    toolNames: ['read_text_file', 'write_file', 'delete_file'],
+    toolNames: ['edit_file', 'write_file', 'delete_file'],
     now: NOW,
   })
   assert(prompt.includes('Every call to delete_file needs the user\'s approval'), 'delete_file not named')
@@ -247,23 +247,17 @@ await test('🔒 SQLite gets the read-only constraint too — the drift this rew
   return 'one clause, every SQL capability'
 })
 
-await test('🔒 documents/file-system overlap is stated only when both are present', async () => {
-  const both = composePrompt({
+await test('🔒 no line steers between two read tools: there is one (unified-files Phase 2)', async () => {
+  // Until 2026-12-04 read_document and read_text_file both opened a file in
+  // the documents folder, and a line here said which to prefer. read_file is
+  // the one reader now, so that line, and any like it, must not come back.
+  const prompt = composePrompt({
     config: LOCAL_ONLY_CONFIG,
     hasTools: true,
-    toolNames: ['read_document', 'read_text_file'],
+    toolNames: ['read_file', 'list_files', 'write_file', 'edit_file', 'search_files'],
     now: NOW,
   }).prompt
-  assert(both.includes('prefer read_document'), 'overlap rule missing when both tools are present')
-
-  const onlyDocs = composePrompt({
-    config: LOCAL_ONLY_CONFIG,
-    hasTools: true,
-    toolNames: ['read_document'],
-    now: NOW,
-  }).prompt
-  assert(!onlyDocs.includes('prefer read_document'), 'stated a preference with nothing to prefer it over')
-  return 'stated when ambiguous, silent when not'
+  assert(!/prefer read_|read_document|read_text_file|list_directory/.test(prompt), prompt)
 })
 
 await test('🔒 hasTools with no toolNames states no tool-specific constraint', async () => {
@@ -326,27 +320,27 @@ await test('🔒 a narrowed tool list says so, and points at the way out', async
 
 await test('the catalog line names what the catalog holds, capped, and nothing when it is not told', async () => {
   // 2026-11-18: the line said how to search but not what there was to find.
-  const base = { config: LOCAL_ONLY_CONFIG, hasTools: true, toolNames: ['read_document', 'search_tools', 'call_tool'], toolsFiltered: true, now: NOW }
+  const base = { config: LOCAL_ONLY_CONFIG, hasTools: true, toolNames: ['read_file', 'search_tools', 'call_tool'], toolsFiltered: true, now: NOW }
   const catalog = {
     groups: [
-      { label: 'File System', tools: ['list_directory', 'read_text_file', 'write_file', 'delete_file'], more: 0 },
+      { label: 'File System', tools: ['search_files', 'edit_file', 'write_file', 'delete_file'], more: 0 },
       { label: 'Git', tools: ['git_status', 'git_log'], more: 2 },
     ],
     plugins: { tools: ['calculate'], more: 0 },
   }
   const named = composePrompt({ ...base, catalog }).prompt
-  assert(named.includes('It holds: File System (list_directory, read_text_file, write_file, delete_file); Git (git_status, git_log, and 2 more); plugin tools (calculate).'), named.match(/It holds:[^.]*\./)?.[0] ?? 'no "It holds"')
+  assert(named.includes('It holds: File System (search_files, edit_file, write_file, delete_file); Git (git_status, git_log, and 2 more); plugin tools (calculate).'), named.match(/It holds:[^.]*\./)?.[0] ?? 'no "It holds"')
   assert(named.includes('Catalog tools run only through call_tool.'), 'not told the names are reached through call_tool')
   const unnamed = composePrompt(base).prompt
   assert(!unnamed.includes('It holds'), 'named a catalog it was not given')
   assert(composePrompt({ ...base, catalog: { groups: [], plugins: null } }).prompt === unnamed, 'an empty catalog changed the prompt')
   // A client without search_tools gets no names: it has no way to call them.
-  assert(!composePrompt({ ...base, toolNames: ['read_document'], catalog }).prompt.includes('It holds'), 'named catalog tools to a client that cannot reach them')
+  assert(!composePrompt({ ...base, toolNames: ['read_file'], catalog }).prompt.includes('It holds'), 'named catalog tools to a client that cannot reach them')
 })
 
 await test('tool-text arms: a is today\'s prompt byte for byte; b adds its line; c swaps the ask line and maps only tools sent', async () => {
   const { ARM_B_PROMPT_LINE, ARM_C_ASK_PROMPT_LINE, withArmText } = await import('../daemon/tool-text-arms.mjs')
-  const names = ['ask_user', 'run_python', 'read_document', 'create_document', 'memory_search', 'search_tools', 'call_tool']
+  const names = ['ask_user', 'run_python', 'read_file', 'create_document', 'memory_search', 'search_tools', 'call_tool']
   const at = (arm, extra = {}) => composePrompt({ config: { ...LOCAL_ONLY_CONFIG, ...(arm ? { toolTextArm: arm } : {}) }, hasTools: true, toolNames: names, now: NOW, ...extra }).prompt
   const today = at(null)
   assert(at('a') === today && at('nonsense') === today, 'arm a (or an unknown value) changed the prompt')
@@ -532,7 +526,7 @@ await test('🔒 per-account stores are named as private, shared ones as shared'
   const { prompt } = composePrompt({
     config: { documents: { enabled: true }, fileSystem: { rootDir: '/srv/files' }, postgres: { enabled: true }, git: { enabled: true } },
     hasTools: true,
-    toolNames: ['read_document'],
+    toolNames: ['read_file'],
     account: { username: 'pat', role: 'owner' },
     now: NOW,
   })
@@ -542,7 +536,7 @@ await test('🔒 per-account stores are named as private, shared ones as shared'
   assert(!/file-system folder/.test(prompt), 'a separate file-system folder is still named')
   const fsOnly = composePrompt({
     config: { documents: { enabled: false }, fileSystem: { enabled: true, rootDir: '/srv/files' } },
-    hasTools: true, toolNames: ['read_text_file'], account: { username: 'pat', role: 'owner' }, now: NOW,
+    hasTools: true, toolNames: ['read_file'], account: { username: 'pat', role: 'owner' }, now: NOW,
   }).prompt
   assert(/Private to this account: [^.]*documents folder/.test(fsOnly), 'with only File System on, its folder is not claimed as private')
   assert(/Shared by every user: [^.]*Postgres/.test(prompt), 'Postgres is not disclosed as shared')
@@ -556,7 +550,7 @@ await test('🔒 a shared store a role narrows to folders is "shared, partly", a
   const { prompt } = composePrompt({
     config: { documents: { enabled: true }, postgres: { enabled: true }, git: { enabled: true, grants: ['finance-repos'] }, sqlite: { enabled: true, grants: [] } },
     hasTools: true,
-    toolNames: ['read_document'],
+    toolNames: ['read_file'],
     account: { username: 'pat', role: 'user' },
     now: NOW,
   })
@@ -574,7 +568,7 @@ await test('🔒 with auth off there is no private storage, and the prompt says 
   const { prompt } = composePrompt({
     config: { documents: { enabled: true }, fileSystem: { rootDir: '/srv/files' } },
     hasTools: true,
-    toolNames: ['read_document'],
+    toolNames: ['read_file'],
     account: null,
     now: NOW,
   })
@@ -604,7 +598,7 @@ await test('🔒 the store labels are enumerated once, not once per group', asyn
   const { prompt } = composePrompt({
     config: { documents: { enabled: true }, postgres: { enabled: true } },
     hasTools: true,
-    toolNames: ['read_document'],
+    toolNames: ['read_file'],
     account: { username: 'pat', role: 'user' },
     now: NOW,
   })

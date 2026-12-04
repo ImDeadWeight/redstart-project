@@ -19,26 +19,45 @@ import { attachmentNote } from '$lib/agent-core';
 
 export const PYTHON_TOOL = 'run_python';
 
+export const READ_FILE_TOOL = 'read_file';
+
 /**
  * The tools that open a file in this chat's workspace by name. Any one of
  * them served means an attachment belongs on disk. Until 2026-12-03 only
  * run_python counted: with Python off, an attached PDF was never saved, and
- * a model offered read_document (which says it reads attached files) called
- * it five times on a file that did not exist (unified-files plan, Phase 0).
+ * a model offered read_document (read_file's name until 2026-12-04, which
+ * says it reads attached files) called it five times on a file that did not
+ * exist (unified-files plan, Phase 0).
  */
-export const WORKSPACE_TOOLS = [PYTHON_TOOL, 'read_document', 'view_image'];
+export const WORKSPACE_TOOLS = [PYTHON_TOOL, READ_FILE_TOOL, 'view_image'];
 
-/** Data files that are only useful to code, accepted only while run_python is served. */
+/**
+ * Data files with no text for the message, so they are attached only to go
+ * on disk: accepted while run_python is served, which reads them all.
+ */
 export const WORKSPACE_ONLY_EXTENSIONS = ['.xlsx', '.xls', '.parquet', '.feather', '.npy', '.npz', '.sqlite', '.db'];
+
+/**
+ * The ones of those read_file reads too (it renders a workbook as one text
+ * table per sheet), so they are accepted while either tool is served. Until
+ * 2026-12-04 an .xlsx was refused with Python off even though the server
+ * could read it (unified-files plan, Phase 2).
+ */
+export const READ_FILE_WORKSPACE_EXTENSIONS = ['.xlsx'];
 
 /** Should attachments be saved to this chat's workspace? */
 export function workspaceAvailable(): boolean {
 	return WORKSPACE_TOOLS.some((name) => mcpStore.hasTool(name));
 }
 
-/** Can a data file only code reads (WORKSPACE_ONLY_EXTENSIONS) be attached? */
-export function codeWorkspaceAvailable(): boolean {
-	return mcpStore.hasTool(PYTHON_TOOL);
+/** Can this file, one of WORKSPACE_ONLY_EXTENSIONS, be attached right now? */
+export function acceptsWorkspaceOnlyFile(name: string): boolean {
+	if (!isWorkspaceOnlyFile(name)) return false;
+	if (mcpStore.hasTool(PYTHON_TOOL)) return true;
+	const lower = name.toLowerCase();
+	return (
+		mcpStore.hasTool(READ_FILE_TOOL) && READ_FILE_WORKSPACE_EXTENSIONS.some((ext) => lower.endsWith(ext))
+	);
 }
 
 export function isWorkspaceOnlyFile(name: string): boolean {

@@ -333,7 +333,7 @@ await test('pandas .plot() without importing matplotlib loads it and saves the f
 })
 
 await test('a missing file opened with the chats/<id>/ prefix says to use the bare name', async () => {
-  // list_documents shows "chats/conv-abc/report_jan.txt"; run_python already
+  // list_files shows "chats/conv-abc/report_jan.txt"; run_python already
   // runs in that folder. Qwen3-4B spent docs-rename's 10 turns on this
   // (agent bench, 2026-11-11) because the error never said why.
   const res = await pythonTool.callTool('run_python', { code: "open('chats/conv-abc/report_jan.txt').read()" }, cfg, ctx)

@@ -313,7 +313,7 @@ async function previewFile(res, config, account, url) {
   if (!PREVIEWABLE.has(path.extname(full).toLowerCase())) return fail(res, 415, 'No preview is available for this file type')
 
   try {
-    // Same on-device extraction the model's read_document uses — .pdf/.docx/
+    // Same on-device extraction the model's read_file uses — .pdf/.docx/
     // .xlsx go through the local parsers, nothing is uploaded anywhere.
     const { extractText } = await import('./documents-tool.mjs')
     const text = await extractText(full)

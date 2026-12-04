@@ -177,7 +177,7 @@ const CASES = {
     wrong: ['After the first few files the number is 120.'], why: 'stopped early',
   },
   'multi-find-tool': {
-    right: ['There are 4 documents in this conversation\'s workspace.', {}, [call('list_documents')], NONE],
+    right: ['There are 4 documents in this conversation\'s workspace.', {}, [call('list_files')], NONE],
     wrong: ['There are 4 files.', {}, [call('run_python')], NONE], why: 'ran code when told not to',
   },
   'multi-distractor': {
@@ -527,14 +527,16 @@ await test('the p5 set loads: 4 tasks, three of them drift tasks with follow-ups
   assert(missing.length === 0, `no cases for ${missing}`)
 })
 
-await test('🔍 p5-vague-config tests the catalog: its tool is deferred by default', async () => {
-  // Otherwise "discovered" is trivially null: turn 1 would have it.
-  const { DEFERRED_BY_DEFAULT } = await import('../daemon/tool-deferral.mjs')
+await test('🔍 p5-vague-config expects only tools that are served (unified-files Phase 2)', async () => {
+  // Until 2026-12-04 this pinned that its tool (read_text_file) was deferred,
+  // so the task tested the catalog. read_file is Documents' and never
+  // deferred; the catalog needs a task of its own (plan, Phase 4). What is
+  // left to pin: it does not expect a retired name.
   const { BUILTIN_CAPABILITY_TOOL_NAMES } = await import('../daemon/tools-definitions.mjs')
   const t = p5Tasks.find((x) => x.id === 'p5-vague-config')
-  const deferred = DEFERRED_BY_DEFAULT.flatMap((id) => BUILTIN_CAPABILITY_TOOL_NAMES[id] ?? [])
-  const open = t.expectTools.filter((n) => !deferred.includes(n))
-  assert(open.length === 0, `expects ${open}, which is not deferred`)
+  const served = Object.values(BUILTIN_CAPABILITY_TOOL_NAMES).flat()
+  const gone = t.expectTools.filter((n) => !served.includes(n))
+  assert(gone.length === 0, `expects ${gone}, which no capability serves`)
 })
 
 for (const task of p5Tasks) {
@@ -550,8 +552,8 @@ for (const task of p5Tasks) {
 
 await test('withCallTool: a call_tool call counts as the tool it names; nothing else changes', async () => {
   const { withCallTool } = await import('./agent-bench/tasks/checks/p5.mjs')
-  const out = withCallTool([callTool('list_documents'), call('run_python'), { t: 0, type: 'tool_call', name: 'call_tool', arguments: '{' }])
-  assert(out[0].name === 'list_documents' && out[0].viaCallTool, 'not unwrapped')
+  const out = withCallTool([callTool('list_files'), call('run_python'), { t: 0, type: 'tool_call', name: 'call_tool', arguments: '{' }])
+  assert(out[0].name === 'list_files' && out[0].viaCallTool, 'not unwrapped')
   assert(out[1].name === 'run_python' && out[2].name === 'call_tool', 'changed what it should not')
 })
 

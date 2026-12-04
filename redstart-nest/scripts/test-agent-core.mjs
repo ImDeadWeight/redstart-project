@@ -1072,31 +1072,31 @@ await test('the note says how each offered tool reaches the files', async () => 
   const note = attachmentNote({
     saved: ['sales.csv', 'notes.txt'],
     conversationId: 'abc123',
-    hasTool: offered('run_python', 'read_document', 'read_text_file', 'list_directory', 'write_file', 'edit_file'),
-    fileSystemTools: ['read_text_file', 'write_file', 'edit_file', 'create_directory', 'list_directory', 'search_files'],
+    hasTool: offered('run_python', 'read_file', 'list_files', 'write_file', 'edit_file', 'search_files'),
+    fileSystemTools: ['write_file', 'edit_file', 'create_directory', 'search_files'],
   })
   eq(note, [
     "[Attached files saved to this chat's workspace: sales.csv, notes.txt",
     '- run_python runs in that folder: open them by name, e.g. open("sales.csv"), not open("chats/abc123/sales.csv"). To rename, move or delete them, use run_python (os.rename, os.remove).',
-    '- read_document opens them by name too: read_document("sales.csv").',
+    '- read_file opens them by name: read_file("sales.csv").',
     // The same folder since 2026-12-03 (unified-files D1): the path that reaches them.
-    '- The File System tools (read_text_file, write_file, edit_file, ...) reach them under this chat\'s folder: "chats/abc123/sales.csv".]',
+    '- The File System tools (write_file, edit_file, search_files) reach them under this chat\'s folder: "chats/abc123/sales.csv".]',
   ].join('\n'), 'full note')
 })
 
 await test('the File System line names only what the host says is File System (master plan Phase 3.1)', async () => {
   // The core keeps no list: an offered tool the host did not name is not
   // called a File System tool, and with no list there is no such line.
-  const note = attachmentNote({ saved: ['a.csv'], conversationId: 'c', hasTool: offered('read_text_file', 'write_file'), fileSystemTools: ['write_file'] })
+  const note = attachmentNote({ saved: ['a.csv'], conversationId: 'c', hasTool: offered('search_files', 'write_file'), fileSystemTools: ['write_file'] })
   assert(note.includes('The File System tools (write_file)'), note)
-  const none = attachmentNote({ saved: ['a.csv'], conversationId: 'c', hasTool: offered('read_text_file', 'write_file') })
+  const none = attachmentNote({ saved: ['a.csv'], conversationId: 'c', hasTool: offered('search_files', 'write_file') })
   assert(!none.includes('File System'), none)
 })
 
 await test('tools that are not offered are not named', async () => {
   const note = attachmentNote({ saved: ['a.csv'], conversationId: 'c', hasTool: offered('run_python') })
   eq(note, "[Attached file saved to this chat's workspace: a.csv\n- run_python runs in that folder: open it by name, e.g. open(\"a.csv\"), not open(\"chats/c/a.csv\"). To rename, move or delete it, use run_python (os.rename, os.remove).]", 'run_python only')
-  assert(!/read_document|File System/.test(note), 'named a tool that is not offered')
+  assert(!/read_file|File System/.test(note), 'named a tool that is not offered')
   eq(attachmentNote({ saved: ['a.csv'], conversationId: 'c', hasTool: () => false }), "[Attached file saved to this chat's workspace: a.csv]", 'no tools: the bare line')
 })
 
@@ -1395,17 +1395,21 @@ await test('🔒 callToolTarget: a call_tool call is the call it carries, and no
 })
 
 await test('teaching: an unknown tool is answered with the caller\'s real tool for the job, never one it lacks', () => {
-  const have = ['read_document', 'list_documents', 'view_image', 'run_python', 'web_search', 'web_fetch', 'ask_user', 'update_plan', 'use_skill', 'delete_file', 'write_file']
+  const have = ['read_file', 'list_files', 'view_image', 'run_python', 'web_search', 'web_fetch', 'ask_user', 'update_plan', 'use_skill', 'delete_file', 'write_file']
   const head = (n) => `Error: there is no tool named "${n}" here, so nothing was run.`
-  eq(unknownToolText('read_file', have), `${head('read_file')} To read a file here, use read_document.`, 'a trained name')
-  eq(unknownToolText('functions.read_document', have), `${head('functions.read_document')} Call it by its plain name: read_document.`, 'a namespace in front')
-  eq(suggestTools('Read-Document', have).tools, ['read_document'], 'another spelling')
+  eq(unknownToolText('cat', have), `${head('cat')} To read a file here, use read_file.`, 'a trained name')
+  // Retired 2026-12-04 (unified-files Phase 2), and still in older chats' history.
+  eq(unknownToolText('read_text_file', have), `${head('read_text_file')} To read a file here, use read_file.`, 'a retired name')
+  eq(suggestTools('list_directory', have).tools, ['list_files'], 'a retired listing name')
+  eq(unknownToolText('functions.read_file', have), `${head('functions.read_file')} Call it by its plain name: read_file.`, 'a namespace in front')
+  eq(suggestTools('Read-Document', have).tools, ['read_file'], 'another spelling')
   assert(/use run_python\. There is no shell here/.test(unknownToolText('bash', have)), unknownToolText('bash', have))
   eq(unknownToolText('web_serach', have), `${head('web_serach')} Did you mean web_search?`, 'a typo')
   eq(suggestTools('TodoWrite', have).tools, ['update_plan'], 'case and separators ignored')
-  // Only tools the caller has: without read_document, read_text_file is named;
-  // with neither, nothing from the trained list is.
-  eq(suggestTools('read_file', ['read_text_file']).tools, ['read_text_file'], 'the second choice')
+  // Only tools the caller has: without the first choice the second is
+  // named; with neither, nothing from the trained list is.
+  eq(suggestTools('save_file', ['create_document']).tools, ['create_document'], 'the second choice')
+  eq(suggestTools('cat', ['run_python']).kind, 'none', 'no read tool: no false remedy')
   eq(suggestTools('grep', ['run_python']).kind, 'none', 'no search tool: no false remedy')
   // A generic word is no match: a move must never be pointed at a delete.
   assert(!suggestTools('move_file', have).tools.includes('delete_file'), JSON.stringify(suggestTools('move_file', have)))
@@ -1781,7 +1785,7 @@ console.log('\n-- call kinds (call-kind.mjs) --')
 
 const NEST_CLASSES = {
   write_file: 'write', edit_file: 'write', delete_file: 'destructive', create_document: 'write',
-  read_document: 'read', read_text_file: 'read', search_files: 'read', web_search: 'network',
+  read_file: 'read', read_text_file: 'read', search_files: 'read', web_search: 'network',
   web_fetch: 'network', run_python: 'write', artifact_edit: 'write', artifact_create: 'write',
   fs_delete_file: 'destructive', terminal_run: 'execute',
 }
@@ -1797,7 +1801,7 @@ await test('call kinds: each class becomes the kind run state counts, with what 
   eq(kindOf('fs_delete_file', { path: 'b' }).writes[0].isDeleted, true, "Twig's delete")
   eq(kindOf('create_document', { title: 'Notes', content: 'x' }).writes, [{ path: 'Notes', isNew: true, after: 'x' }], 'a create')
   eq(kindOf('artifact_edit', { id: 'a1', path: 'index.html', old_string: 'x', new_string: 'y' }).writes[0].path, 'artifact:a1/index.html', 'an artifact file')
-  eq([kindOf('read_document', { path: 'r.md' }).kind, kindOf('read_document', { path: 'r.md' }).reads], ['read', ['r.md']], 'a read')
+  eq([kindOf('read_file', { path: 'r.md' }).kind, kindOf('read_file', { path: 'r.md' }).reads], ['read', ['r.md']], 'a read')
   eq(kindOf('search_files', { pattern: 'x' }).kind, 'search', 'a read-class search')
   eq(kindOf('web_search', { query: 'x' }).kind, 'search', 'a web search')
   eq([kindOf('web_fetch', { url: 'https://x' }).kind, kindOf('web_fetch', { url: 'https://x' }).reads], ['read', ['https://x']], 'a fetch reads its URL')
@@ -1832,7 +1836,7 @@ const cmdCall = (id, command) => call(id, 'terminal_run', JSON.stringify({ comma
 const runStatePort = (extra = {}) => ({ classOf, ...extra })
 
 await test('run state: a host without it runs a fifth identical call, as before', async () => {
-  const same = async (acc) => { acc.toolCalls = [call('c', 'read_document', '{"path":"a"}')] }
+  const same = async (acc) => { acc.toolCalls = [call('c', 'read_file', '{"path":"a"}')] }
   const h = harness({ maxTurns: 5, turns: [same, same, same, same, same] })
   await h.done
   eq(h.calls.filter((c) => c.startsWith('execute:')).length, 5, 'every call ran')
@@ -1840,12 +1844,12 @@ await test('run state: a host without it runs a fifth identical call, as before'
 
 await test('run state: a fourth identical call is answered, not run, and raises no permission card', async () => {
   let n = 0
-  const same = async (acc) => { acc.toolCalls = [call(`c${n++}`, 'read_document', '{"path":"a"}')] }
+  const same = async (acc) => { acc.toolCalls = [call(`c${n++}`, 'read_file', '{"path":"a"}')] }
   const h = harness({ maxTurns: 4, turns: [same, same, same, same], runState: runStatePort() })
   await h.done
   eq(h.calls.filter((c) => c.startsWith('execute:')).length, 3, 'three ran')
   assert(!h.calls.includes('approve:c3'), 'the refused call never reached the gate')
-  assert(/Not run: you have called read_document with these exact arguments 3 times/.test(h.toolResults[3].content), h.toolResults[3].content)
+  assert(/Not run: you have called read_file with these exact arguments 3 times/.test(h.toolResults[3].content), h.toolResults[3].content)
   eq(h.toolResults.length, 4, 'the refused call is still answered')
 })
 
@@ -1965,7 +1969,7 @@ await test('run state: working state rides only once the host has trimmed, and n
   let trimmed = false
   const turns = [
     async (acc) => { acc.toolCalls = [call('w', 'write_file', '{"path":"out.txt","content":"x"}')] },
-    async (acc) => { trimmed = true; acc.toolCalls = [call('r', 'read_document', '{"path":"in.md"}')] },
+    async (acc) => { trimmed = true; acc.toolCalls = [call('r', 'read_file', '{"path":"in.md"}')] },
     async () => {},
   ]
   const h = harness({ turns, execute: async () => ({ text: 'Quarterly totals: 4 rows', isError: false }), runState: runStatePort({ trimmed: () => trimmed }) })
@@ -1973,7 +1977,7 @@ await test('run state: working state rides only once the host has trimmed, and n
   eq(lastSent(h, 1).role, 'tool', 'nothing at the tail before trimming')
   const tail = lastSent(h, 2)
   assert(tail.role === 'user' && tail.content.startsWith(WORKING_STATE_HEADER), String(tail.content))
-  assert(/created|changed out\.txt/.test(tail.content) && /read_document in\.md: Quarterly totals/.test(tail.content), tail.content)
+  assert(/created|changed out\.txt/.test(tail.content) && /read_file in\.md: Quarterly totals/.test(tail.content), tail.content)
   assert(!h.messages.some((m) => typeof m.content === 'string' && m.content.startsWith(WORKING_STATE_HEADER)), 'never pushed into the history')
 })
 
@@ -2051,7 +2055,7 @@ const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError
 await test('streaming: a reasoning loop drops the response, its call unrun, and asks again with the note', async () => {
   const looping = async (acc, _m, s) => {
     for (let i = 0; i < 30; i++) acc.reasoning += 'I should read the config file again to be sure. '
-    acc.toolCalls = [call('c1', 'read_document', '{"path":"config"}')]
+    acc.toolCalls = [call('c1', 'read_file', '{"path":"config"}')]
     assert(s.aborted, "the turn's signal was aborted")
   }
   const recoveries = []

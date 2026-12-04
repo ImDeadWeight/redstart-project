@@ -160,7 +160,10 @@ export function buildGatewayConfig(llamaConfig) {
   const gitWanted = toolIdSet.has('git') && !!capabilities.git.rootDir
   // File System works in each account's Documents folder (unified-files plan
   // D1, 2026-12-03): no folder of its own, so it needs Documents' folder.
-  const fileSystemWanted = toolIdSet.has('file_system') && !!capabilities.documents.outputDir
+  // And Documents itself on (Phase 2, 2026-12-04): reading and listing are
+  // Documents' read_file and list_files now, so File System alone would
+  // write files the assistant could not read back.
+  const fileSystemWanted = toolIdSet.has('file_system') && documentsWanted
   const scholarWanted = toolIdSet.has('scholar')
   // Python needs Documents configured (its workspace lives there, plan §2) and
   // the runtime installed. The runtime check is a cheap existence test here;
@@ -298,7 +301,7 @@ export function buildGatewayConfig(llamaConfig) {
     scholar: {
       enabled: scholarWanted,
       venueFilter: capabilities.scholar.venueFilter,
-      // PDFs land in the Documents folder so read_document can pick them up.
+      // PDFs land in the Documents folder so read_file can pick them up.
       saveDir: capabilities.documents.outputDir,
     },
     // Plugins are capabilities (decision D1), so they obey the same two-key

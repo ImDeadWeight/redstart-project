@@ -205,10 +205,6 @@ const READ_ONLY_SQL_TOOLS = [
   ...BUILTIN_CAPABILITY_TOOL_NAMES.sqlite,
 ]
 
-// File-system reads that overlap with the Documents capability. Both can open a
-// file in the documents folder; only one of them understands the format.
-const FS_READ_TOOLS = ['read_text_file']
-
 function buildToolPolicy(config, hasTools, toolNames, catalog = null) {
   if (!hasTools) return null
 
@@ -261,12 +257,6 @@ function buildToolPolicy(config, hasTools, toolNames, catalog = null) {
     parts.push('The SQL tools are read-only: they cannot insert, update, delete or alter anything. Do not offer to change the data or report a change as made.')
   }
 
-  // Overlap: both tools open a file in the documents folder, and nothing in
-  // either signature says which one understands the format.
-  if (has('read_document') && FS_READ_TOOLS.some(has)) {
-    parts.push('In the documents folder, prefer read_document and list_documents over the file-system reads: they extract text from pdf, docx and xlsx, which the others return unusable.')
-  }
-
   // run_python. What its schema cannot say: WHEN to reach for it (the reason it
   // exists is that a small model gets arithmetic and counting wrong in its
   // head and does not know it), and which of two code tools to prefer.
@@ -307,7 +297,7 @@ function buildToolPolicy(config, hasTools, toolNames, catalog = null) {
     if (arm === 'b') parts.push(ARM_B_PROMPT_LINE)
   }
   if (arm === 'c') {
-    const fileSystemReachable = has('list_directory') || has('read_text_file')
+    const fileSystemReachable = has('write_file') || has('search_files')
       || (catalog?.groups ?? []).some((g) => g.label === 'File System')
     const map = armCRoutingMap(has, fileSystemReachable)
     if (map) parts.push(map)
@@ -414,7 +404,7 @@ function buildRetrieval(toolNames, toolsFiltered, catalog) {
   const names = Array.isArray(toolNames) ? toolNames : []
 
   if (names.includes('search_tools') && names.includes('call_tool')) {
-    return 'More of this server\'s tools are kept in a catalog instead of this list, and that does not change during the conversation.' + formatCatalog(catalog) + ' If what you need is not listed, find it with search_tools — for example search_tools({"query": "list the files in a folder"}) — then call what it returns with call_tool, passing the tool\'s name and its arguments: call_tool({"name": "list_directory", "arguments": {"path": "."}}). Catalog tools run only through call_tool. Never tell the user a capability is unavailable just because it is not in your list.'
+    return 'More of this server\'s tools are kept in a catalog instead of this list, and that does not change during the conversation.' + formatCatalog(catalog) + ' If what you need is not listed, find it with search_tools — for example search_tools({"query": "find a file by its name"}) — then call what it returns with call_tool, passing the tool\'s name and its arguments: call_tool({"name": "search_files", "arguments": {"path": ".", "pattern": "*.csv"}}). Catalog tools run only through call_tool. Never tell the user a capability is unavailable just because it is not in your list.'
   }
 
   return 'The tools listed are not everything this server can do. There is no way to reach the rest from here, so if what you need is missing, say it is not available in this session — never that this server cannot do it.'

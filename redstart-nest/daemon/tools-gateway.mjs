@@ -85,7 +85,7 @@ let activeConfig = null
 // own PC, and writing files there is the entire point of Twig; an admin
 // restricting what an account may do to the SERVER must not reach across and
 // disable the user's local editor. A role withholding file_system therefore
-// strips Redstart's read_text_file/write_file and leaves Twig's fs_read_file
+// strips Redstart's write_file/edit_file and leaves Twig's fs_read_file
 // and fs_write_file untouched — they are unknown to CAPABILITY_TOOL_NAMES and
 // fall through this filter by construction. Banning a client app stays an
 // org-wide decision.

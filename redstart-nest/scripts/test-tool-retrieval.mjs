@@ -729,7 +729,7 @@ resetEmbedFailureLog()
 
 const catalog = [
   { name: 'git_status', description: 'Show the working-tree status of a git repository' },
-  { name: 'read_document', description: 'Read the text content of a document' },
+  { name: 'read_file', description: 'Read the text content of a document' },
   { name: 'web_fetch', description: 'Fetch a web page and return its article text' },
 ]
 
@@ -773,12 +773,12 @@ await test('🔒 the catalog it searches is the one the policy gate produced', a
   // Without that, the assertion below could pass because the search failed.
   searchProvider.setToolCatalogProvider(() => catalog)
   const found = await searchProvider.callTool('search_tools', { query: 'read the text of a document' }, catalogConfig())
-  assert(/read_document/.test(found.content[0].text), `setup: the query should find the tool when it is present: ${found.content[0].text}`)
+  assert(/read_file/.test(found.content[0].text), `setup: the query should find the tool when it is present: ${found.content[0].text}`)
 
-  searchProvider.setToolCatalogProvider(() => catalog.filter(t => t.name !== 'read_document'))
+  searchProvider.setToolCatalogProvider(() => catalog.filter(t => t.name !== 'read_file'))
   const result = await searchProvider.callTool('search_tools', { query: 'read the text of a document' }, catalogConfig())
   assert(!result.isError, `the search failed rather than returning results: ${result.content[0].text}`)
-  assert(!/read_document/.test(result.content[0].text), 'a withheld tool was reachable by describing it')
+  assert(!/read_file/.test(result.content[0].text), 'a withheld tool was reachable by describing it')
 })
 
 await test('🔍 search_tools never returns itself', async () => {
@@ -865,19 +865,19 @@ await test('🔍 step 2: nothing above the floors answers "nearest" and says so'
 })
 
 await test('🔍 step 3: with the embedder down, keywords on names and tags still answer', async () => {
-  const fresh = [{ name: 'read_text_file', description: 'Read one file (fresh text, never embedded)' }, { name: 'git_log', description: 'Commits (fresh)' }]
+  const fresh = [{ name: 'edit_file', description: 'Read one file (fresh text, never embedded)' }, { name: 'git_log', description: 'Commits (fresh)' }]
   searchProvider.setToolCatalogProvider(() => fresh)
   const body = await withEmbedderDown(async () => searchJson(await searchProvider.callTool('search_tools', { query: 'config' }, catalogConfig())))
-  assert(body.match === 'keyword' && body.tools[0].name === 'read_text_file' && /unavailable/.test(body.note), JSON.stringify(body))
+  assert(body.match === 'keyword' && body.tools[0].name === 'edit_file' && /unavailable/.test(body.note), JSON.stringify(body))
 })
 
 await test('🔍 step 4: no keyword either lists every tool by category, and names the client-tool gap', async () => {
-  const fresh = [{ name: 'read_text_file', description: 'Read one file (fresher)' }, { name: 'git_log', description: 'Commits (fresher)' }]
+  const fresh = [{ name: 'edit_file', description: 'Read one file (fresher)' }, { name: 'git_log', description: 'Commits (fresher)' }]
   searchProvider.setToolCatalogProvider(() => fresh)
   const body = await withEmbedderDown(async () => searchJson(await searchProvider.callTool('search_tools', { query: 'xyzzy plugh' }, catalogConfig())))
   assert(body.match === 'categories', JSON.stringify(body))
   const names = body.categories.flatMap((c) => c.tools)
-  assert(names.sort().join() === 'git_log,read_text_file', JSON.stringify(body))
+  assert(names.sort().join() === 'edit_file,git_log', JSON.stringify(body))
   assert(/application provides itself/.test(body.note), 'the client-tool gap was not named')
 })
 

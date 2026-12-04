@@ -40,7 +40,7 @@
 	import { parseFilesToMessageExtras, processFilesToChatUploaded } from '$lib/utils/browser-only';
 	import {
 		workspaceAvailable,
-		codeWorkspaceAvailable,
+		acceptsWorkspaceOnlyFile,
 		isWorkspaceOnlyFile
 	} from '$lib/utils/workspace-upload';
 	import { onMount } from 'svelte';
@@ -285,9 +285,9 @@
 
 	async function handleSendMessage(message: string, files?: ChatUploadedFile[]): Promise<boolean> {
 		// With a tool that opens a chat's files served (run_python,
-		// read_document, view_image), every attachment also goes to the
-		// conversation's workspace (utils/workspace-upload.ts). Files only code
-		// can read (xlsx, parquet) go ONLY there: there is no text to extract.
+		// read_file, view_image), every attachment also goes to the
+		// conversation's workspace (utils/workspace-upload.ts). Data files with
+		// no text for the message (xlsx, parquet) go ONLY there.
 		const toWorkspace = workspaceAvailable()
 			? (files ?? []).map((f) => f.file).filter((f): f is File => f instanceof File)
 			: [];
@@ -325,7 +325,7 @@
 		for (const file of files) {
 			if (
 				isFileTypeSupported(file.name, file.type) ||
-				(codeWorkspaceAvailable() && isWorkspaceOnlyFile(file.name))
+				acceptsWorkspaceOnlyFile(file.name)
 			) {
 				generallySupported.push(file);
 			} else {

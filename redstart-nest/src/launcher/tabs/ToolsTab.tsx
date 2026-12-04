@@ -159,8 +159,8 @@ function FolderSettings({ caps, cap, title, emptyText, description }: {
 }
 
 // File System has no folder of its own since 2026-12-03 (unified-files plan
-// D1): it reads and edits each account's own Documents folder, the files
-// read_document, attachments and run_python see. What is left to set is its
+// D1): it writes and edits in each account's own Documents folder, the files
+// read_file, attachments and run_python see. What is left to set is its
 // server-enforced permission policy.
 function FileSystemSettings({ caps }: { caps: ReturnType<typeof useCapabilities> }) {
   const fs = caps.capabilityConfig?.file_system
@@ -519,8 +519,10 @@ export function ToolsTab({ config, toolsCatalog, caps, plugins, onOpenImages }: 
               </ToolRow>
             ))}
 
+            {/* Needs Documents ON, not only its folder: reading and listing are
+                Documents' read_file and list_files (unified-files plan, Phase 2). */}
             <ToolRow name="File System" short="Write and edit files in each account's Documents folder"
-              status={statusOf(isActive('file_system'), docsDir, 'Needs Documents')} on={isActive('file_system')}
+              status={statusOf(isActive('file_system'), docsDir && isActive('documents'), 'Needs Documents')} on={isActive('file_system')}
               onToggle={() => toggleTool('file_system')}
               open={openId === 'file_system'} onOpen={() => openRow('file_system')}>
               <FileSystemSettings caps={caps} />

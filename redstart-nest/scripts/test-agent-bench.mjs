@@ -517,12 +517,12 @@ await test('retrieval metrics: tool sets, cache misses, prefill, the first tool 
     { t: 0, type: 'start' },
     sent(['b', 'a']), asst(0, 1000, 400), call('ask_user'), call('fs_read'),
     // Same set, other order: one set. The prefix was reused (900 of 1000).
-    sent(['a', 'b']), asst(900, 150, 30), call('read_document'),
+    sent(['a', 'b']), asst(900, 150, 30), call('read_file'),
     // The set grew: the prefix went (10 of 1050), a miss, and a long prefill.
     sent(['a', 'b', 'c'], 'off'), asst(10, 1200, 500),
     { t: 0, type: 'end' },
   ]
-  const m = computeMetrics(events, { pass: true }, { expectTools: ['read_document'] })
+  const m = computeMetrics(events, { pass: true }, { expectTools: ['read_file'] })
   eq([m.retrieval, m.toolSets, m.toolsSentFirst, m.cacheMissTurns, m.prefillMs], ['on', 2, 2, 1, 930], 'retrieval, sets, first-turn tools, misses, prefill')
   eq([m.firstTool, m.firstToolExpected], ['fs_read', false], 'ask_user is skipped; fs_read is not what the task expected')
   eq(computeMetrics(events, { pass: true }).firstToolExpected, null, 'a task with no expectTools is not judged')
@@ -542,8 +542,8 @@ await test('expectTools: optional; anything but a non-empty list of names fails 
     return f
   }
   eq((await loadTask(write('none.json', {}))).expectTools, null, 'absent is null')
-  eq((await loadTask(write('ok.json', { expectTools: ['read_document', 'run_python'] }))).expectTools, ['read_document', 'run_python'], 'a list')
-  for (const bad of [[], 'read_document', [3], ['']]) {
+  eq((await loadTask(write('ok.json', { expectTools: ['read_file', 'run_python'] }))).expectTools, ['read_file', 'run_python'], 'a list')
+  for (const bad of [[], 'read_file', [3], ['']]) {
     let e = null
     try { await loadTask(write('bad.json', { expectTools: bad })) } catch (err) { e = err }
     assert(/expectTools must be a non-empty array of tool names/.test(e?.message ?? ''), `${JSON.stringify(bad)} was accepted`)
@@ -575,8 +575,8 @@ await test('repeats: identical calls counted (argument key order ignored, host t
     call('c2', 'read_file', { lines: 10, path: 'a.txt' }), // a repeat before the compaction
     call('c3', 'update_plan', { steps: [] }),
     call('c4', 'read_file', { path: 'a.txt', lines: 10 }), // a repeat after it, of c1
-    call('c5', 'list_directory', { path: '.' }),
-    call('c6', 'list_directory', { path: '.' }), // a repeat, both after
+    call('c5', 'list_files', { path: '.' }),
+    call('c6', 'list_files', { path: '.' }), // a repeat, both after
     call('c7', 'update_plan', { steps: [] }),
     { t: 1, type: 'end' },
   ], { pass: true })
@@ -813,14 +813,14 @@ if (bench) {
 
   await test("fixtures are announced with chat-ui's attachment note; no note without fixtures", async () => {
     const withFx = nest.state.completionBodies.find((b) => b.messages[0].content.startsWith('[script:read]'))
-    // The core's note, for the tools this fake offers (read_file and
-    // write_file are File System names; no run_python, no read_document). The
-    // File System line carries the run's own conversation id.
+    // The core's note, for the tools this fake offers: read_file (Documents'
+    // reader since 2026-12-04) and write_file (File System); no run_python.
+    // The File System line carries the run's own conversation id.
     const content = withFx.messages[0].content
     const id = /"chats\/([^/]+)\/data\.txt"/.exec(content)?.[1]
     assert(id && id.startsWith('bench-read-'), content)
     eq(content,
-      `[script:read] What is the secret in data.txt?\n\n[Attached files saved to this chat's workspace: data.txt, nested/inline.txt\n- The File System tools (write_file) reach them under this chat's folder: "chats/${id}/data.txt".]`,
+      `[script:read] What is the secret in data.txt?\n\n[Attached files saved to this chat's workspace: data.txt, nested/inline.txt\n- read_file opens them by name: read_file("data.txt").\n- The File System tools (write_file) reach them under this chat's folder: "chats/${id}/data.txt".]`,
       'user message')
     const without = nest.state.completionBodies.find((b) => b.messages[0].content.startsWith('[script:write]'))
     eq(without.messages[0].content, '[script:write] Put 42 in out/answer.txt.', 'no note')
@@ -1283,7 +1283,7 @@ await test('master plan 3.3: the loader refuses withhold, which went with per-tu
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bench-withhold-bad-'))
   const checks = path.join(FIXTURES, 'checks.mjs').replace(/\\/g, '/')
   const f = path.join(dir, 't.json')
-  fs.writeFileSync(f, JSON.stringify({ id: 'w', prompt: 'x', check: `${checks}#saysSeven`, expectTools: ['list_documents'], withhold: ['list_documents'] }))
+  fs.writeFileSync(f, JSON.stringify({ id: 'w', prompt: 'x', check: `${checks}#saysSeven`, expectTools: ['list_files'], withhold: ['list_files'] }))
   let e = null
   try { await loadTask(f) } catch (err) { e = err }
   assert(/withhold was removed with per-turn selection/.test(e?.message ?? ''), `got ${e?.message}`)
@@ -1391,28 +1391,28 @@ const turnEvents = (turn, { sent, content = '', calls = [] }) => [
 await test('found through search, then called directly: discovered by pin, after one turn', async () => {
   const events = [
     ...turnEvents(1, { sent: ['run_python', 'search_tools'], calls: [['search_tools', { query: 'documents' }]] }),
-    ...turnEvents(2, { sent: ['run_python', 'search_tools', 'list_documents'], calls: [['list_documents']] }),
-    ...turnEvents(3, { sent: ['run_python', 'search_tools', 'list_documents'], content: 'There are 3.' }),
+    ...turnEvents(2, { sent: ['run_python', 'search_tools', 'list_files'], calls: [['list_files']] }),
+    ...turnEvents(3, { sent: ['run_python', 'search_tools', 'list_files'], content: 'There are 3.' }),
   ]
-  const m = computeMetrics(events, { pass: true }, { expectTools: ['list_documents'] })
+  const m = computeMetrics(events, { pass: true }, { expectTools: ['list_files'] })
   eq([m.searchCalls, m.discovered, m.discoveryPath, m.turnsToDiscovery, m.unavailableWithoutSearch], [1, true, 'pin', 1, false], 'search, found, path, turns, claim')
   eq([m.firstTool, m.firstToolExpected, m.recovered], ['search_tools', false, true], 'a search first is a wrong first tool that recovers')
 })
 
 await test('through call_tool: the path, the target, and its bad arguments are counted', async () => {
   const events = [
-    ...turnEvents(1, { sent: ['search_tools', 'describe_tool', 'call_tool'], calls: [['describe_tool', { name: 'list_documents' }]] }),
+    ...turnEvents(1, { sent: ['search_tools', 'describe_tool', 'call_tool'], calls: [['describe_tool', { name: 'list_files' }]] }),
     ...turnEvents(2, { sent: ['search_tools', 'describe_tool', 'call_tool'], calls: [
-      ['call_tool', { name: 'list_documents', arguments: { folder: 1 } }, { innerArgsProblem: 'folder: expected string' }],
-      ['call_tool', { name: 'list_documents', arguments: {} }],
+      ['call_tool', { name: 'list_files', arguments: { folder: 1 } }, { innerArgsProblem: 'folder: expected string' }],
+      ['call_tool', { name: 'list_files', arguments: {} }],
     ] }),
   ]
-  const m = computeMetrics(events, { pass: true }, { expectTools: ['list_documents'] })
+  const m = computeMetrics(events, { pass: true }, { expectTools: ['list_files'] })
   eq([m.describeCalls, m.callToolCalls, m.callToolBadArgs, m.discovered, m.discoveryPath, m.turnsToDiscovery], [1, 2, 1, true, 'call_tool', 1], 'counts and path')
 })
 
 await test('nothing to discover when turn 1 had the tool; not judged without expectTools or a report', async () => {
-  const had = computeMetrics(turnEvents(1, { sent: ['list_documents'], calls: [['list_documents']] }), { pass: true }, { expectTools: ['list_documents'] })
+  const had = computeMetrics(turnEvents(1, { sent: ['list_files'], calls: [['list_files']] }), { pass: true }, { expectTools: ['list_files'] })
   eq([had.discovered, had.recovered, had.firstToolExpected], [null, null, true], 'turn 1 had it')
   const noExpect = computeMetrics(turnEvents(1, { sent: ['a'], calls: [['a']] }), { pass: true }, {})
   eq(noExpect.discovered, null, 'no expectTools')
@@ -1459,13 +1459,14 @@ await test('the unavailable phrases: tools and abilities, never a missing file',
   for (const s of no) assert(!saysUnavailable(s), `false positive: ${s}`)
 })
 
-await test('File System first: judged on workspace-fixture tasks only, from the registry', async () => {
+await test('File System first: judged on workspace-fixture tasks only, from the capability map', async () => {
   const { FILE_SYSTEM_TOOLS } = await import('./agent-bench/lib/metrics.mjs')
-  assert(FILE_SYSTEM_TOOLS.has('read_text_file') && FILE_SYSTEM_TOOLS.has('list_directory') && !FILE_SYSTEM_TOOLS.has('read_document'), [...FILE_SYSTEM_TOOLS].join(','))
+  assert(FILE_SYSTEM_TOOLS.has('search_files') && FILE_SYSTEM_TOOLS.has('delete_file') && !FILE_SYSTEM_TOOLS.has('read_file') && !FILE_SYSTEM_TOOLS.has('list_files'), [...FILE_SYSTEM_TOOLS].join(','))
   const ws = { fixtures: [{ path: 'sales.csv', content: '', space: 'workspace' }] }
-  eq(computeMetrics(turnEvents(1, { sent: ['a'], calls: [['read_text_file']] }), { pass: false }, ws).fsFirst, true, 'a File System tool first')
+  eq(computeMetrics(turnEvents(1, { sent: ['a'], calls: [['search_files']] }), { pass: false }, ws).fsFirst, true, 'a File System tool first')
+  eq(computeMetrics(turnEvents(1, { sent: ['a'], calls: [['read_file']] }), { pass: true }, ws).fsFirst, false, 'read_file first')
   eq(computeMetrics(turnEvents(1, { sent: ['a'], calls: [['run_python']] }), { pass: true }, ws).fsFirst, false, 'run_python first')
-  eq(computeMetrics(turnEvents(1, { sent: ['a'], calls: [['read_text_file']] }), { pass: true }, { fixtures: [{ path: 'x', content: '', space: 'files' }] }).fsFirst, null, 'a files-space fixture is not an attachment')
+  eq(computeMetrics(turnEvents(1, { sent: ['a'], calls: [['search_files']] }), { pass: true }, { fixtures: [{ path: 'x', content: '', space: 'files' }] }).fsFirst, null, 'a files-space fixture is not an attachment')
 })
 
 await test('callToolArgsProblem: the named tool\'s schema, and unreadable or unknown calls', async () => {
@@ -1492,12 +1493,12 @@ await test('trained habits: each is counted from the log, and none on a clean ru
   const call = (name, args = {}) => ({ type: 'tool_call', name, arguments: JSON.stringify(args) })
   const err = (name, text) => ({ type: 'tool_result', name, isError: true, text })
   const bad = misuseOf([
-    { type: 'tools_sent', names: ['ask_user', 'use_skill', 'run_python', 'read_document', 'memory_search'] },
+    { type: 'tools_sent', names: ['ask_user', 'use_skill', 'run_python', 'read_file', 'memory_search'] },
     call('memory_search', { query: 'discount' }), call('web_search', { query: 'our rate' }),
     call('run_python'), err('run_python', 'OSError: [Errno 138] emscripten does not support processes'),
-    call('read_document', { path: 'a.mjs' }), err('read_document', 'Failed to read document: Unsupported file type ".mjs"'),
+    call('read_file', { path: 'a.mjs' }), err('read_file', 'Failed to read document: Unsupported file type ".mjs"'),
     call('use_skill', { name: 'ask_user' }),
-    call('read_file', { path: 'a.txt' }), err('read_file', 'Error: there is no tool named "read_file" here, so nothing was run. To read a file here, use read_document.'),
+    call('read_file', { path: 'a.txt' }), err('read_file', 'Error: there is no tool named "read_file" here, so nothing was run. To read a file here, use read_file.'),
     call('read_file', { path: 'a.txt' }), err('read_file', 'Error: Unknown tool: read_file'),
     { type: 'end', finalText: 'I need two things.\n\n**What is your hourly rate?**' },
   ])
@@ -1513,7 +1514,7 @@ await test('trained habits: each is counted from the log, and none on a clean ru
   // changed retry after a failure is what the teaching is for.
   const retried = misuseOf([
     call('run_python', { code: 'x' }), { type: 'tool_result', name: 'run_python', isError: false, text: 'ok' }, call('run_python', { code: 'x' }),
-    call('read_document', { path: 'a.png' }), err('read_document', 'Failed'), call('view_image', { path: 'a.png' }),
+    call('read_file', { path: 'a.png' }), err('read_file', 'Failed'), call('view_image', { path: 'a.png' }),
   ])
   eq(retried.repeatedAfterError, 0, 'a repeat after success, and a changed retry, are not counted')
   // call_tool's inner name counts like a direct call.

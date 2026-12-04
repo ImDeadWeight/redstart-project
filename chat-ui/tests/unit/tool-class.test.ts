@@ -63,13 +63,13 @@ describe('isDestructiveClass', () => {
 describe('retainAlwaysAllowable', () => {
 	it('🔍 strips the destructive tool out of an "allow all from this server" sweep', () => {
 		const tools = [
-			{ name: 'read_text_file', cls: 'read' },
+			{ name: 'search_files', cls: 'read' },
 			{ name: 'write_file', cls: 'write' },
 			{ name: 'delete_file', cls: 'destructive' },
-			{ name: 'list_directory', cls: 'read' }
+			{ name: 'create_directory', cls: 'write' }
 		];
 		const kept = retainAlwaysAllowable(tools, (t) => t.cls).map((t) => t.name);
-		expect(kept).toEqual(['read_text_file', 'write_file', 'list_directory']);
+		expect(kept).toEqual(['search_files', 'write_file', 'create_directory']);
 		expect(kept).not.toContain('delete_file');
 	});
 

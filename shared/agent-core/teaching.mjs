@@ -23,7 +23,7 @@
  * Keep it short. The text goes into the context on every retry.
  * DENIED_RESULT and overLimitResult (tool-calls.mjs) were already written
  * this way. This module has the cross-tool cases. Tool-specific ones (Python's
- * hints, read_document's unsupported types) stay with their tools.
+ * hints, read_file's unsupported types) stay with their tools.
  *
  * Pure: no I/O. Pinned by redstart-nest/scripts/test-agent-core.mjs.
  */
@@ -53,8 +53,12 @@ const TRAINED = (() => {
         "read_files",
         "get_file_contents",
         "readfile",
+        // Retired 2026-12-04 (unified-files plan Phase 2), and still in the
+        // history of older chats, where a model will copy them.
+        "read_document",
+        "read_text_file",
       ],
-      { tools: ["read_document", "read_text_file"], job: "read a file" },
+      { tools: ["read_file"], job: "read a file" },
     ],
     [
       [
@@ -90,8 +94,9 @@ const TRAINED = (() => {
         "list_directory_with_sizes",
         "glob",
         "find_files",
+        "list_documents",
       ],
-      { tools: ["list_documents", "list_directory"], job: "list files" },
+      { tools: ["list_files"], job: "list files" },
     ],
     [
       [
@@ -275,7 +280,7 @@ const TRAINED = (() => {
   return map;
 })();
 
-/** Namespaces a model puts in front of a tool's name: "functions.read_document", "default_api:x". */
+/** Namespaces a model puts in front of a tool's name: "functions.read_file", "default_api:x". */
 const PREFIX_RE =
   /^(?:functions|function|tools|tool|default_api|api|mcp)[.:/]+/i;
 
@@ -349,7 +354,7 @@ export function suggestTools(name, available) {
   ];
   const raw = String(name ?? "").trim();
 
-  // "functions.read_document": the right tool behind a namespace.
+  // "functions.read_file": the right tool behind a namespace.
   const bare = raw.replace(PREFIX_RE, "");
   if (bare !== raw) {
     const exact =
@@ -369,7 +374,7 @@ export function suggestTools(name, available) {
       return { kind: "trained", tools, job: trained.job, note: trained.note };
   }
 
-  // A near-miss: "read_documents", "web_serach", or a name sharing a word.
+  // A near-miss: "raed_file", "web_serach", or a name sharing a word.
   const cap = Math.max(1, Math.floor(key.length / 4));
   // Words too common to mean anything: "move_file" shares "file" with
   // delete_file, and suggesting a delete for a move would be worse than

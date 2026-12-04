@@ -15,7 +15,7 @@
  * every future deletion silent — and "Always allow all tools from this server"
  * grants it across the entire File System capability at once, from a menu item
  * whose label does not mention deletion at all. A user who wanted to stop being
- * asked about `read_text_file` would be consenting, invisibly and permanently,
+ * asked about `read_file` would be consenting, invisibly and permanently,
  * to unattended deletion.
  *
  * Deletions are recoverable (recycle bin / .trash), which is what makes the

@@ -47,9 +47,9 @@ const ANON = memoryKey(null)
 console.log('\n-- the approval rule (D10) --')
 
 await test('the rule follows the class: read/network none, write prompt, destructive always', () => {
-  const rows = ['read_document', 'web_fetch', 'create_document', 'run_python', 'memory_save', 'delete_file', 'memory_forget']
+  const rows = ['read_file', 'web_fetch', 'create_document', 'run_python', 'memory_save', 'delete_file', 'memory_forget']
     .map((n) => `${n}:${defs.approvalRule(n)}`)
-  eq(rows, ['read_document:none', 'web_fetch:none', 'create_document:prompt', 'run_python:prompt', 'memory_save:prompt', 'delete_file:always', 'memory_forget:always'], 'rules')
+  eq(rows, ['read_file:none', 'web_fetch:none', 'create_document:prompt', 'run_python:prompt', 'memory_save:prompt', 'delete_file:always', 'memory_forget:always'], 'rules')
 })
 
 await test('the host-resolved tools need no approval and are never enforced', () => {
@@ -59,7 +59,7 @@ await test('the host-resolved tools need no approval and are never enforced', ()
 })
 
 await test('Phase 2 enforces exactly the destructive tools (D11; decided 2026-11-12)', () => {
-  eq(['delete_file', 'memory_forget', 'create_document', 'run_python', 'read_document'].map(defs.isApprovalEnforced), [true, true, false, false, false], 'enforced')
+  eq(['delete_file', 'memory_forget', 'create_document', 'run_python', 'read_file'].map(defs.isApprovalEnforced), [true, true, false, false, false], 'enforced')
   assert(defs.ENFORCED_TOOLS.size === 0, 'ENFORCED_TOOLS should be empty (the Nest terminal was removed)')
 })
 
@@ -178,7 +178,7 @@ await test('a destructive tool can never be always allowed; a read can (the chat
   assert(!del.ok && /every call/.test(del.error), `delete_file granted: ${JSON.stringify(del)}`)
   assert(!grants.addGrant(ALICE, 'memory_forget', { source: 'import' }).ok, 'memory_forget imported')
   // Allowed from 2026-11-12: "Allow all tools from redstart-fetch" did not stick.
-  assert(grants.addGrant(ALICE, 'read_document').ok && grants.addGrant(ALICE, 'web_fetch').ok, 'a read or network tool was refused')
+  assert(grants.addGrant(ALICE, 'read_file').ok && grants.addGrant(ALICE, 'web_fetch').ok, 'a read or network tool was refused')
   assert(!grants.covers(ALICE, 'web_fetch'), 'a grant for a tool Nest never asks about changed what Nest enforces')
   assert(!grants.addGrant(ALICE, '../../etc').ok, 'a path accepted as a tool name')
 })
@@ -391,8 +391,8 @@ await test('grants routes: list, add (logged), revoke own only, and the import d
   assert(list.json.grants.some((x) => x.tool === 'create_document'), 'not listed')
   eq((await route('DELETE', `/approvals/grants/${add.json.id}`, ALICE_ACCOUNT)).status, 404, "alice revoking bob's")
   eq((await route('DELETE', `/approvals/grants/${add.json.id}`, BOB_ACCOUNT)).status, 204, 'bob revoking his own')
-  const imp = await route('POST', '/approvals/grants/import', BOB_ACCOUNT, { tools: ['write_file', 'delete_file', 'memory_forget', 'read_document', 'write_file', 42] })
-  eq([imp.json.imported.sort(), imp.json.dropped.sort()], [['read_document', 'write_file'], ['delete_file', 'memory_forget']], 'import keeps reads, drops destructive')
+  const imp = await route('POST', '/approvals/grants/import', BOB_ACCOUNT, { tools: ['write_file', 'delete_file', 'memory_forget', 'read_file', 'write_file', 42] })
+  eq([imp.json.imported.sort(), imp.json.dropped.sort()], [['read_file', 'write_file'], ['delete_file', 'memory_forget']], 'import keeps reads, drops destructive')
   eq((await route('POST', '/approvals/grants/import', BOB_ACCOUNT, { nope: 1 })).status, 400, 'a malformed import')
 })
 

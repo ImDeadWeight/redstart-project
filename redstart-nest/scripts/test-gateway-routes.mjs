@@ -846,14 +846,14 @@ async function main() {
     // needs nothing. Twig's fs_read_file is a client tool, never deferred.
     const eqOr = (got, want, who) => assert(got === want, `${who}: sent ${got || '(none)'}, expected ${want}`)
     updateGatewayConfig({ ...baseConfig, ctxSize: 4096, toolRetrieval: { enabled: true }, deferredCapabilities: ['file_system', 'git'] })
-    const tools = ['write_file', 'git_log', 'read_document', 'search_tools', 'call_tool', 'fs_read_file'].map(toolDef)
+    const tools = ['write_file', 'git_log', 'read_file', 'search_tools', 'call_tool', 'fs_read_file'].map(toolDef)
     const sentFor = async (content, token = ownerToken) => {
       const res = await completions({ messages: [{ role: 'user', content }], tools, redstart_retrieval_report: true }, token)
       return { names: (lastForwarded.tools || []).map((t) => t.function.name).sort().join(','), config: res.headers.get('x-redstart-retrieval-config') ?? '' }
     }
     const a = await sentFor('what changed in the git repo')
     const b = await sentFor('write a poem to a file')
-    eqOr(a.names, 'call_tool,fs_read_file,read_document,search_tools', 'the catalog list')
+    eqOr(a.names, 'call_tool,fs_read_file,read_file,search_tools', 'the catalog list')
     eqOr(b.names, a.names, 'a second, unrelated message')
     eqOr(a.config, 'mode=catalog', 'config header')
     const system = systemOf()
@@ -867,7 +867,7 @@ async function main() {
     assert(banned === 'It holds: Git (git_log).', `a banned tool was named in the catalog line: ${banned || '(none)'}`)
     updateGatewayConfig({ ...baseConfig, ctxSize: 4096, toolRetrieval: { enabled: true }, deferredCapabilities: ['file_system', 'git'] })
     // Phase 1 still decides who gets it at all: an account-wide key, no field.
-    eqOr((await sentFor('what changed', owner.apiKey)).names, 'call_tool,fs_read_file,git_log,read_document,search_tools,write_file', 'an account-wide key')
+    eqOr((await sentFor('what changed', owner.apiKey)).names, 'call_tool,fs_read_file,git_log,read_file,search_tools,write_file', 'an account-wide key')
     // A profile's old per-turn fields are ignored: the list is the same.
     updateGatewayConfig({ ...baseConfig, ctxSize: 4096, toolRetrieval: { enabled: true, mode: 'select', growth: 'scored', scorer: 'cosine' }, deferredCapabilities: ['file_system', 'git'] })
     eqOr((await sentFor('what changed in the git repo')).names, a.names, 'a profile with the old fields')

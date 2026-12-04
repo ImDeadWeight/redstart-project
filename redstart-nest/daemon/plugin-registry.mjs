@@ -46,7 +46,7 @@ const BUILTIN_TOOL_NAMES = new Set([
 
 // Plugin tools are advertised as `<pluginId>__<toolName>`. DOUBLE underscore:
 // single would be ambiguous against the many built-in names that already
-// contain one (read_text_file, postgres_query), and capabilityForTool() has to
+// contain one (write_file, postgres_query), and capabilityForTool() has to
 // parse the prefix back out.
 //
 // tools-definitions.mjs deliberately hardcodes this separator rather than

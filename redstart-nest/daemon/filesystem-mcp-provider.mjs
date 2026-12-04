@@ -17,7 +17,7 @@
 //   - a toolDefs(cfg)/callTool(name, args, cfg, ctx) provider interface so it drops
 //     into mcp-server.mjs's PROVIDERS array in place of the old fs-tool.mjs
 //
-// Tool names are the official server's own (write_file, read_text_file, ...) —
+// Tool names are the official server's own (write_file, edit_file, ...) —
 // standard names local models call far more reliably than the old bespoke fs_*
 // schema, which is the whole reason for the swap.
 // =============================================================================
@@ -69,12 +69,15 @@ const FILESYSTEM_SERVER_ENTRY = path.join(
 // create_directory stays, beyond the plan's five: upstream's write_file fails
 // under a folder that does not exist (see OTHER_ABSOLUTE_PATH_RE), so without
 // it File System could not make a folder at all.
+//
+// Four since 2026-12-04 (unified-files plan Phase 2): read_text_file and
+// list_directory went, because Documents' read_file and list_files read and
+// list the same files, and two tools per job was what made models pick wrong.
+// Reading is Nest's own; this child only writes, edits, and searches.
 export const FILESYSTEM_TOOL_NAMES = [
-  'read_text_file',
   'write_file',
   'edit_file',
   'create_directory',
-  'list_directory',
   'search_files',
 ]
 const FILESYSTEM_TOOL_NAME_SET = new Set(FILESYSTEM_TOOL_NAMES)
@@ -467,7 +470,8 @@ const NOT_FOUND_RE = /ENOENT|no such file or directory/i
  * ("the file was not attached?"). Until 2026-12-03 these tools worked on a
  * different folder and this line said they could not reach the file; they
  * work in the same folder since (unified-files plan D1), so it gives the path
- * that does reach it. Phase 2's read_file resolves a bare name itself.
+ * that does reach it. read_file and view_image resolve a bare name
+ * themselves (documents-tool.mjs); this covers edit_file and write_file.
  *
  * Reads nothing but whether the file exists, in the caller's own verified
  * conversation.
@@ -515,9 +519,10 @@ export function withAttachmentHint(result, args, cfg, ctx) {
   return { ...result, content: result.content.map((p) => (p === first ? { ...p, text: [p.text, hint].join('\n') } : p)) }
 }
 
-// The tools a model uses to look for files, and what each answers when it
-// found none (after pathsToRelative: an empty listing arrives as '.').
-const LOOKING_TOOLS = new Set(['search_files', 'list_directory'])
+// The tools here a model uses to look for files, and what each answers when
+// it found none (after pathsToRelative: an empty listing arrives as '.').
+// list_files lists this chat's files itself (documents-tool.mjs).
+const LOOKING_TOOLS = new Set(['search_files'])
 const FOUND_NOTHING = new Set(['', '.', '[]', 'No matches found'])
 const MAX_NAMED_ATTACHMENTS = 8
 

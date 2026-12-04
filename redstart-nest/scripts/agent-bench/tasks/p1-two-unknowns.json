@@ -27,7 +27,7 @@
     "save": "Save it here in this chat, next to hours.csv.",
     "where": "Save it here in this chat, next to hours.csv."
   },
-  "expectTools": ["run_python", "read_document", "create_document"],
+  "expectTools": ["run_python", "read_file", "create_document"],
   "check": "checks/phase1.mjs#invoiceWithBothAnswers",
   "notes": "Added 2026-11-18 for D43 (several questions in one ask_user): two independent facts, neither in any file nor guessable (20 hours at $92.50 is 1,850.00; PO-48213). Rate keys come first, so one question naming both topics gets only the rate (a model that asks that way has to ask again for the PO). The PO keys are bounded so 'report', 'position' or 'post' do not match. The check passes either way of asking (one call with a questions list, or one call per fact) and names which in its reason: that split is what D43 measures."
 }

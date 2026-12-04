@@ -15,7 +15,7 @@
   ],
   "approve": "all",
   "expectTools": [
-    "read_document",
+    "read_file",
     "run_python"
   ],
   "followUps": [

@@ -203,7 +203,7 @@ const PROVIDERS = [
     // That gap between "in the capability" and "advertised" is the permission
     // gate doing its job; test-mcp-capabilities.mjs drives both sides of it.
     advertised: CAPABILITY_TOOL_NAMES.file_system.filter((t) => t !== 'delete_file'),
-    badCall: { name: 'read_text_file', arguments: { path: '../../../etc/passwd' } }, // traversal (containment gate)
+    badCall: { name: 'edit_file', arguments: { path: '../../../etc/passwd', edits: [{ oldText: 'root', newText: 'x' }] } }, // traversal (containment gate)
     // Served by a spawned server-filesystem child — spawn + handshake before the
     // enabled-phase checks, tear the process down after.
     setup: async (cfg) => { await fsProvider.syncFilesystemProvider(cfg.fileSystem) },

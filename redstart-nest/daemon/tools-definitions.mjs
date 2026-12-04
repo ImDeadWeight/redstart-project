@@ -192,23 +192,21 @@ export const BUILTIN_CAPABILITIES = [
 // Maps a capability/tool ID to the actual MCP tool function names it exposes.
 // The gateway enforces tool bans by function name (that's what the model sees),
 // so an admin banning a capability ID (e.g. 'file_system') must expand to every
-// function name it produces (read_text_file, write_file, ...). Built-in web
+// function name it produces (write_file, edit_file, ...). Built-in web
 // sources (web_fetch/web_search) are gated by the whitelist, not by name, so
 // they're intentionally absent here.
 export const BUILTIN_CAPABILITY_TOOL_NAMES = {
   postgres: ['postgres_query', 'postgres_list_tables', 'postgres_describe_table'],
-  documents: ['create_document', 'read_document', 'list_documents', 'view_image'],
+  documents: ['create_document', 'read_file', 'list_files', 'view_image'],
   sqlite: ['sqlite_list_databases', 'sqlite_query', 'sqlite_list_tables', 'sqlite_describe_table'],
   vault: ['vault_search', 'vault_get', 'vault_tags'],
   git: ['git_list_repos', 'git_status', 'git_log', 'git_diff'],
   // Served by @modelcontextprotocol/server-filesystem (see
   // filesystem-mcp-provider.mjs). Keep in sync with FILESYSTEM_TOOL_NAMES there.
   file_system: [
-    'read_text_file',
     'write_file',
     'edit_file',
     'create_directory',
-    'list_directory',
     'search_files',
     // Redstart-owned, NOT from the upstream server (which has no delete at all)
     // — served by fs-delete-tool.mjs. Listed here so an admin ban on
@@ -432,11 +430,11 @@ export const TOOL_CLASSES = {
   postgres_describe_table: 'read',
   // Documents — create is a write; read/list are reads
   create_document: 'write',
-  read_document: 'read',
+  read_file: 'read',
   // Opens an image in the caller's own folder or chat workspace as a link;
   // the host fetches it for a vision model. Writes nothing.
   view_image: 'read',
-  list_documents: 'read',
+  list_files: 'read',
   // SQLite — read-only SQL
   sqlite_list_databases: 'read',
   sqlite_query: 'read',
@@ -454,11 +452,9 @@ export const TOOL_CLASSES = {
   // create/overwrite/edit are writes. The upstream server exposes no delete
   // tool, so deletion is Redstart-owned (fs-delete-tool.mjs) and is the one
   // 'destructive'-class tool in the system — which is what makes the
-  // allowDestructive policy load-bearing. Six of upstream's tools are served
+  // allowDestructive policy load-bearing. Four of upstream's tools are served
   // (filesystem-mcp-provider.mjs FILESYSTEM_TOOL_NAMES); the rest are filtered
   // out, and its callTool refuses them, so they need no class here.
-  read_text_file: 'read',
-  list_directory: 'read',
   search_files: 'read',
   write_file: 'write',
   edit_file: 'write',

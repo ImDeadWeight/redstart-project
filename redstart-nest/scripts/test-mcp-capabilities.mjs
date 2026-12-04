@@ -404,7 +404,7 @@ async function main() {
     })
 
     await test('a read through call_tool runs with no approval', async () => {
-      const res = await client.call('tools/call', { name: 'call_tool', arguments: { name: 'list_documents', arguments: {} } })
+      const res = await client.call('tools/call', { name: 'call_tool', arguments: { name: 'list_files', arguments: {} } })
       assert(!res.result?.isError && !approvalRequired(res.result), JSON.stringify(res.result))
     })
     for (const f of written()) fs.rmSync(path.join(tmpDocsDir, f), { force: true })
@@ -523,25 +523,25 @@ async function main() {
   // A created document is not reachable through the File System tools — they
   // are a different root. The result says so at the point of creation, because
   // a model that guesses wrong here burns several calls discovering it.
-  await test('create_document names read_document as the way to read it back', async () => {
+  await test('create_document names read_file as the way to read it back', async () => {
     const res = await client.call('tools/call', {
       name: 'create_document',
       arguments: { title: 'Pointer Check', content: 'body', format: 'markdown' },
     })
     const text = res.result.content[0].text
-    assert(text.includes('read_document'), `result does not name read_document: ${text}`)
+    assert(text.includes('read_file'), `result does not name read_file: ${text}`)
     // One folder since 2026-12-03 (unified-files D1): the File System tools
     // can see it, and the result no longer says they cannot.
     assert(!/different root|cannot see/.test(text), `result still warns off the File System tools: ${text}`)
   })
 
-  await test('round trip: create_document (python) then read_document returns the source', async () => {
+  await test('round trip: create_document (python) then read_file returns the source', async () => {
     const created = await client.call('tools/call', {
       name: 'create_document',
       arguments: { title: 'Readable Script', content: 'THRESHOLD = 4417\nprint(THRESHOLD)', format: 'python' },
     })
     const filename = path.basename(createdMatch(created.result.content[0].text)[1])
-    const read = await client.call('tools/call', { name: 'read_document', arguments: { path: filename } })
+    const read = await client.call('tools/call', { name: 'read_file', arguments: { path: filename } })
     assert(!read.result?.isError, `read failed: ${JSON.stringify(read.result)}`)
     assert(read.result.content[0].text.includes('THRESHOLD = 4417'), `source missing: ${read.result.content[0].text}`)
   })
@@ -578,70 +578,70 @@ async function main() {
 
   console.log('\n-- documents provider: reading --')
 
-  await test('tools/list includes read_document and list_documents alongside create_document', async () => {
+  await test('tools/list includes read_file and list_files alongside create_document', async () => {
     const res = await client.call('tools/list')
     const names = res.result.tools.map(t => t.name)
-    for (const n of ['read_document', 'list_documents']) assert(names.includes(n), `expected ${n} in ${JSON.stringify(names)}`)
+    for (const n of ['read_file', 'list_files']) assert(names.includes(n), `expected ${n} in ${JSON.stringify(names)}`)
   })
 
-  await test('round trip: create_document (.md) then read_document returns the content', async () => {
+  await test('round trip: create_document (.md) then read_file returns the content', async () => {
     const created = await client.call('tools/call', { name: 'create_document', arguments: { title: 'Round Trip', content: 'The quarterly summary mentions Maple Street.', format: 'markdown' } })
     assert(!created.result?.isError, `create failed: ${JSON.stringify(created.result)}`)
     const filename = path.basename(createdMatch(created.result.content[0].text)[1])
-    const read = await client.call('tools/call', { name: 'read_document', arguments: { path: filename } })
+    const read = await client.call('tools/call', { name: 'read_file', arguments: { path: filename } })
     assert(!read.result?.isError, `read failed: ${JSON.stringify(read.result)}`)
     assert(read.result.content[0].text.includes('Maple Street'), `content missing: ${read.result.content[0].text}`)
   })
 
-  await test('round trip: create_document (.docx) then read_document extracts the text', async () => {
+  await test('round trip: create_document (.docx) then read_file extracts the text', async () => {
     const created = await client.call('tools/call', { name: 'create_document', arguments: { title: 'Docx Round Trip', content: 'Intake notes reference case 4417.', format: 'docx' } })
     const filename = path.basename(createdMatch(created.result.content[0].text)[1])
-    const read = await client.call('tools/call', { name: 'read_document', arguments: { path: filename } })
+    const read = await client.call('tools/call', { name: 'read_file', arguments: { path: filename } })
     assert(!read.result?.isError, `read failed: ${JSON.stringify(read.result)}`)
     assert(read.result.content[0].text.includes('case 4417'), `content missing: ${read.result.content[0].text}`)
   })
 
-  await test('round trip: create_document (.pdf) then read_document extracts the text', async () => {
+  await test('round trip: create_document (.pdf) then read_file extracts the text', async () => {
     const created = await client.call('tools/call', { name: 'create_document', arguments: { title: 'Pdf Round Trip', content: 'The policy manual covers reimbursement.', format: 'pdf' } })
     const filename = path.basename(createdMatch(created.result.content[0].text)[1])
-    const read = await client.call('tools/call', { name: 'read_document', arguments: { path: filename } })
+    const read = await client.call('tools/call', { name: 'read_file', arguments: { path: filename } })
     assert(!read.result?.isError, `read failed: ${JSON.stringify(read.result)}`)
     assert(read.result.content[0].text.includes('reimbursement'), `content missing: ${read.result.content[0].text}`)
   })
 
-  await test('read_document paginates long files via offset', async () => {
+  await test('read_file paginates long files via offset', async () => {
     fs.writeFileSync(path.join(scopedDocsDir, 'long.txt'), 'A'.repeat(9000) + 'ZEBRA-MARKER')
-    const first = await client.call('tools/call', { name: 'read_document', arguments: { path: 'long.txt' } })
+    const first = await client.call('tools/call', { name: 'read_file', arguments: { path: 'long.txt' } })
     const firstText = first.result.content[0].text
     assert(firstText.includes('Truncated') && firstText.includes('offset=8000'), `expected truncation notice: ...${firstText.slice(-140)}`)
-    const second = await client.call('tools/call', { name: 'read_document', arguments: { path: 'long.txt', offset: 8000 } })
+    const second = await client.call('tools/call', { name: 'read_file', arguments: { path: 'long.txt', offset: 8000 } })
     assert(second.result.content[0].text.includes('ZEBRA-MARKER'), `expected tail content: ${second.result.content[0].text.slice(0, 160)}`)
   })
 
-  await test('list_documents lists readable files with sizes', async () => {
-    const res = await client.call('tools/call', { name: 'list_documents', arguments: {} })
+  await test('list_files lists readable files with sizes', async () => {
+    const res = await client.call('tools/call', { name: 'list_files', arguments: {} })
     const text = res.result.content[0].text
     assert(text.includes('long.txt') && text.includes('KB'), `unexpected listing: ${text}`)
   })
 
-  await test('🔍 read_document with traversal segments is rejected', async () => {
-    const res = await client.call('tools/call', { name: 'read_document', arguments: { path: '../../../../windows/system.ini' } })
+  await test('🔍 read_file with traversal segments is rejected', async () => {
+    const res = await client.call('tools/call', { name: 'read_file', arguments: { path: '../../../../windows/system.ini' } })
     assert(res.result?.isError === true, `expected isError:true, got ${JSON.stringify(res.result)}`)
-    assert(res.result.content[0].text.includes('outside the configured'), `unexpected message: ${res.result.content[0].text}`)
+    assert(res.result.content[0].text.includes('outside your files'), `unexpected message: ${res.result.content[0].text}`)
   })
 
-  await test('read_document on an unsupported extension -> isError', async () => {
+  await test('read_file on an unsupported extension -> isError', async () => {
     fs.writeFileSync(path.join(scopedDocsDir, 'binary.exe'), 'MZ')
-    const res = await client.call('tools/call', { name: 'read_document', arguments: { path: 'binary.exe' } })
+    const res = await client.call('tools/call', { name: 'read_file', arguments: { path: 'binary.exe' } })
     assert(res.result?.isError === true && res.result.content[0].text.includes('Unsupported'), `expected unsupported-type error, got ${JSON.stringify(res.result)}`)
   })
 
-  await test('read_document on a missing file -> isError suggesting list_documents', async () => {
-    const res = await client.call('tools/call', { name: 'read_document', arguments: { path: 'no-such-file.pdf' } })
-    assert(res.result?.isError === true && res.result.content[0].text.includes('list_documents'), `unexpected: ${JSON.stringify(res.result)}`)
+  await test('read_file on a missing file -> isError suggesting list_files', async () => {
+    const res = await client.call('tools/call', { name: 'read_file', arguments: { path: 'no-such-file.pdf' } })
+    assert(res.result?.isError === true && res.result.content[0].text.includes('list_files'), `unexpected: ${JSON.stringify(res.result)}`)
   })
 
-  await test('read_document reads a multi-sheet .xlsx as text tables (formulas resolved)', async () => {
+  await test('read_file reads a multi-sheet .xlsx as text tables (formulas resolved)', async () => {
     const ExcelJS = (await import('exceljs')).default
     const wb = new ExcelJS.Workbook()
     const ws = wb.addWorksheet('Caseload')
@@ -652,7 +652,7 @@ async function main() {
     wb.addWorksheet('Budget').addRow(['Rent assistance', 1250.5])
     await wb.xlsx.writeFile(path.join(scopedDocsDir, 'caseload.xlsx'))
 
-    const res = await client.call('tools/call', { name: 'read_document', arguments: { path: 'caseload.xlsx' } })
+    const res = await client.call('tools/call', { name: 'read_file', arguments: { path: 'caseload.xlsx' } })
     assert(!res.result?.isError, `read failed: ${JSON.stringify(res.result)}`)
     const text = res.result.content[0].text
     assert(text.includes('=== Sheet: Caseload ==='), `missing sheet header: ${text}`)
@@ -661,15 +661,15 @@ async function main() {
     assert(text.includes('=== Sheet: Budget ===') && text.includes('1250.5'), `missing second sheet: ${text}`)
   })
 
-  await test('read_document reads a .csv file', async () => {
+  await test('read_file reads a .csv file', async () => {
     fs.writeFileSync(path.join(scopedDocsDir, 'export.csv'), 'name,status\nHenderson,active\nAlvarez,waitlist\n')
-    const res = await client.call('tools/call', { name: 'read_document', arguments: { path: 'export.csv' } })
+    const res = await client.call('tools/call', { name: 'read_file', arguments: { path: 'export.csv' } })
     assert(!res.result?.isError, `read failed: ${JSON.stringify(res.result)}`)
     assert(res.result.content[0].text.includes('Alvarez,waitlist'), `unexpected csv content: ${res.result.content[0].text}`)
   })
 
-  await test('list_documents includes the spreadsheet files', async () => {
-    const res = await client.call('tools/call', { name: 'list_documents', arguments: {} })
+  await test('list_files includes the spreadsheet files', async () => {
+    const res = await client.call('tools/call', { name: 'list_files', arguments: {} })
     const text = res.result.content[0].text
     assert(text.includes('caseload.xlsx') && text.includes('export.csv'), `unexpected listing: ${text}`)
   })
@@ -1027,13 +1027,13 @@ async function main() {
       updateMcpConfig({ ...baseConfig, scholar: { enabled: true, venueFilter: null, saveDir: tmpDocsDir }, documents: { enabled: true, outputDir: tmpDocsDir } })
     })
 
-    await test('LIVE: scholar_save_pdf(arxiv) -> read_document reads the paper', async () => {
+    await test('LIVE: scholar_save_pdf(arxiv) -> read_file reads the paper', async () => {
       const saved = await client.call('tools/call', { name: 'scholar_save_pdf', arguments: { id: 'arxiv:1706.03762' } })
       assert(!saved.result?.isError, `save failed: ${JSON.stringify(saved.result)}`)
       const filename = saved.result.content[0].text.match(/Saved: (\S+\.pdf)/)[1]
       const bytes = fs.readFileSync(path.join(scopedDocsDir, filename))
       assert(bytes.subarray(0, 4).toString() === '%PDF', 'saved file is not a PDF')
-      const read = await client.call('tools/call', { name: 'read_document', arguments: { path: filename } })
+      const read = await client.call('tools/call', { name: 'read_file', arguments: { path: filename } })
       assert(!read.result?.isError && /attention/i.test(read.result.content[0].text), `read-back failed: ${JSON.stringify(read.result).slice(0, 300)}`)
     })
   } else {
@@ -1059,7 +1059,9 @@ async function main() {
     storageFs.setCapabilityConfig('file_system', { enabled: true })
     storageFs.setCapabilityConfig('documents', { outputDir: tmpFsDir })
     fs.writeFileSync(path.join(scopedFsDir, 'note.txt'), 'hello world')
-    const fsProfile = { tools: { enabled: true, activeToolIds: ['file_system'] } }
+    // Documents on too: File System adds writes to Documents' read_file and
+    // list_files, and is off without them (unified-files plan, Phase 2).
+    const fsProfile = { tools: { enabled: true, activeToolIds: ['documents', 'file_system'] } }
 
     await test('🔍 buildGatewayConfig emits camelCase fileSystem (producer/consumer keys agree)', async () => {
       const cfg = buildGatewayConfig(fsProfile)
@@ -1076,6 +1078,12 @@ async function main() {
       storageFs.setCapabilityConfig('documents', { outputDir: null })
       assert(buildGatewayConfig(fsProfile).fileSystem.enabled === false, 'File System is on with no Documents folder')
       storageFs.setCapabilityConfig('documents', { outputDir: tmpFsDir })
+    })
+
+    await test('🔍 File System is off while Documents is off: it would write what nothing reads (unified-files Phase 2)', async () => {
+      const alone = buildGatewayConfig({ tools: { enabled: true, activeToolIds: ['file_system'] } })
+      assert(alone.fileSystem.enabled === false, 'File System is on without Documents\' read_file and list_files')
+      assert(buildGatewayConfig(fsProfile).fileSystem.enabled === true, 'File System is off with Documents on')
     })
 
     await test('🔍 the upstream server is rooted at every account\'s folder, not the whole Documents root', async () => {
@@ -1134,10 +1142,14 @@ async function main() {
       const res = await client.call('tools/list')
       const names = res.result.tools.map(t => t.name)
       // Standard upstream names — the whole point of the swap (local models call
-      // write_file/read_text_file far more reliably than the old fs_* schema).
-      for (const n of ['read_text_file', 'write_file', 'list_directory']) {
+      // write_file far more reliably than the old fs_* schema).
+      for (const n of ['write_file', 'edit_file', 'search_files']) {
         assert(names.includes(n), `expected ${n} in ${JSON.stringify(names)}`)
       }
+      // Reading and listing are Documents' own since 2026-12-04 (unified-files
+      // Phase 2): one tool per job, never upstream's second pair.
+      for (const n of ['read_file', 'list_files']) assert(names.includes(n), `expected ${n} in ${JSON.stringify(names)}`)
+      for (const n of ['read_text_file', 'list_directory']) assert(!names.includes(n), `${n} is advertised again`)
     })
 
     // The pin drift check. FILESYSTEM_TOOL_NAMES is the audited list — each
@@ -1156,14 +1168,21 @@ async function main() {
 
     await test('🔍 an upstream tool not yet audited into FILESYSTEM_TOOL_NAMES is never advertised', async () => {
       const pinned = new Set(fsProvider.FILESYSTEM_TOOL_NAMES)
-      const unaudited = fsProvider.getCachedFilesystemTools().map(t => t.name).filter(n => !pinned.has(n))
-      const advertised = new Set((await client.call('tools/list')).result.tools.map(t => t.name))
-      const leaked = unaudited.filter(n => advertised.has(n))
-      assert(leaked.length === 0, `unaudited upstream tools advertised: ${leaked.join(', ')}`)
+      const upstream = fsProvider.getCachedFilesystemTools().filter(t => !pinned.has(t.name))
+      const advertised = new Map((await client.call('tools/list')).result.tools.map(t => [t.name, t]))
+      // By schema, not only by name: upstream's read_file (deprecated there)
+      // shares its name with Documents' own reader since 2026-12-04, which is
+      // advertised on purpose. What must never reach the model is UPSTREAM's.
+      const leaked = upstream.filter(t => advertised.has(t.name) && advertised.get(t.name).description === t.description)
+      assert(leaked.length === 0, `unaudited upstream tools advertised: ${leaked.map(t => t.name).join(', ')}`)
+      if (advertised.has('read_file')) {
+        const ours = advertised.get('read_file')
+        assert(/\.docx/.test(ours.description) && !('head' in (ours.inputSchema?.properties ?? {})), 'the advertised read_file is not Documents\' own')
+      }
     })
 
-    await test('read_text_file reads a file within the configured root', async () => {
-      const res = await client.call('tools/call', { name: 'read_text_file', arguments: { path: 'note.txt' } })
+    await test('read_file reads a file File System can write, in the same folder', async () => {
+      const res = await client.call('tools/call', { name: 'read_file', arguments: { path: 'note.txt' } })
       assert(!res.result?.isError, `unexpected error: ${JSON.stringify(res.result)}`)
       assert(res.result.content[0].text.includes('hello world'), `unexpected content: ${res.result.content[0].text}`)
     })
@@ -1199,7 +1218,7 @@ async function main() {
       fs.writeFileSync(path.join(scopedRoot, 'visible.txt'), 'hi')
       for (const call of [
         { name: 'list_allowed_directories', arguments: {} },
-        { name: 'list_directory', arguments: { path: '.' } },
+        { name: 'list_files', arguments: {} },
         { name: 'directory_tree', arguments: { path: '.' } },
         { name: 'search_files', arguments: { path: '.', pattern: 'visible' } },
         { name: 'get_file_info', arguments: { path: 'visible.txt' } },
@@ -1214,22 +1233,23 @@ async function main() {
 
     await test('a relative path still resolves inside the caller\'s own folder', async () => {
       // Scoping that breaks addressing is not scoping.
-      const res = await client.call('tools/call', { name: 'read_text_file', arguments: { path: 'visible.txt' } })
+      const res = await client.call('tools/call', { name: 'read_file', arguments: { path: 'visible.txt' } })
       assert(!res.result?.isError, `could not read own file: ${JSON.stringify(res.result)}`)
       assert(res.result.content[0].text.includes('hi'), `unexpected contents: ${res.result.content[0].text}`)
     })
 
     await test('a read tool result is not decorated with a [FILE:] marker', async () => {
-      const res = await client.call('tools/call', { name: 'read_text_file', arguments: { path: 'written.txt' } })
+      const res = await client.call('tools/call', { name: 'read_file', arguments: { path: 'written.txt' } })
       assert(!res.result.content[0].text.includes('[FILE:'), `read result was decorated: ${res.result.content[0].text}`)
+      assert(res.result.content[0].text.includes('hi there'), `read_file did not see what write_file wrote: ${res.result.content[0].text}`)
     })
 
     // --- Containment: the provider re-validates every path argument through the
     // symlink-aware path-scope gate BEFORE forwarding to the child, so a ".."
     // escape is refused even though the request reached the MCP layer. ---
 
-    await test('🔍 read_text_file with a "../" escape is refused by the containment gate', async () => {
-      const res = await client.call('tools/call', { name: 'read_text_file', arguments: { path: '../../secret.txt' } })
+    await test('🔍 edit_file with a "../" escape is refused by the containment gate', async () => {
+      const res = await client.call('tools/call', { name: 'edit_file', arguments: { path: '../../secret.txt', edits: [{ oldText: 'a', newText: 'b' }] } })
       assert(res.result?.isError === true, `expected containment refusal, got ${JSON.stringify(res.result)}`)
     })
 
@@ -1241,7 +1261,7 @@ async function main() {
     await test('🔍 write_file is not advertised when writes are disabled by policy', async () => {
       const names = (await client.call('tools/list')).result.tools.map(t => t.name)
       assert(!names.includes('write_file'), `write_file must be hidden when writes disabled; got ${JSON.stringify(names)}`)
-      assert(names.includes('read_text_file'), 'read_text_file should still be advertised (reads unaffected)')
+      assert(names.includes('read_file') && names.includes('search_files'), 'read_file and search_files should still be advertised (reads unaffected)')
     })
 
     await test('🔍 write_file is refused by the server gate when writes are disabled', async () => {
@@ -1484,10 +1504,10 @@ async function main() {
     await test('standard MCP annotation hints mirror the class', async () => {
       const res = await client.call('tools/list')
       const doc = res.result.tools.find(t => t.name === 'create_document')
-      const read = res.result.tools.find(t => t.name === 'read_document')
+      const read = res.result.tools.find(t => t.name === 'read_file')
       const fetch = res.result.tools.find(t => t.name === 'web_fetch')
       assert(doc?.annotations?.readOnlyHint === false, 'create_document is not marked as mutating')
-      assert(read?.annotations?.readOnlyHint === true, 'read_document is not marked read-only')
+      assert(read?.annotations?.readOnlyHint === true, 'read_file is not marked read-only')
       assert(fetch?.annotations?.openWorldHint === true, 'web_fetch is not marked open-world')
       assert(
         res.result.tools.every(t => t.annotations.destructiveHint === false),
@@ -1514,7 +1534,7 @@ async function main() {
       assert(!names.includes('create_document'), `banned tool still advertised: ${JSON.stringify(names)}`)
       // Its siblings from the same capability are untouched — the ban is by
       // tool name, not by capability.
-      assert(names.includes('read_document'), 'the ban took out the whole capability')
+      assert(names.includes('read_file'), 'the ban took out the whole capability')
     })
 
     await test('🔍 a banned tool is REFUSED on a direct tools/call, bypassing the filtered list', async () => {

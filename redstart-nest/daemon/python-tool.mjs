@@ -112,7 +112,7 @@ function kb(n) { return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 
  * The hint for a missing file whose path started with the workspace's own
  * documents-relative folder, or null.
  *
- * list_documents and read_document name a chat's files as
+ * list_files and read_file name a chat's files as
  * `chats/<conversationId>/<name>`, but run_python already runs inside that
  * folder, so the same path is not found there. Qwen3-4B copied the prefix
  * into run_python three times in one run and spent all of docs-rename's turns
@@ -270,7 +270,7 @@ export function formatResult({ reply, error, timedOut, fresh, ranBefore, files, 
       if (named.length) parts.push(`At the top level: ${named.map((f) => `${f.path} (${kb(f.bytes)})`).join(', ')}`)
       parts.push('(Too many to link one by one, so only the top-level files are linked. To give the user a particular file, name its path.)')
     }
-    parts.push(`(These are in this conversation's workspace, ${wsRel}/. read_document opens them as "${wsRel}/<name>".)`)
+    parts.push(`(These are in this conversation's workspace, ${wsRel}/. read_file opens them by these names.)`)
   }
   if (capWarning) parts.push(capWarning)
   if (!parts.length) parts.push(NO_OUTPUT_TEXT)

@@ -504,7 +504,7 @@ export function summaryMarkdown(meta, summary) {
     `questions in reply text (--text-asks ${meta.textAsks ?? 'end'}): ${summary.textAsks ?? 0} answered in ${summary.runsThatAskedInText ?? 0} run(s)`,
     '',
     // The trained habits a run fell back on (lib/misuse.mjs).
-    `trained habits: ${summary.misuse?.proseAskRuns ?? 0} run(s) ended asking in reply text with no ask_user · ${summary.misuse?.lookups ?? 0} memory/web lookup(s) · ${summary.misuse?.subprocess ?? 0} run_python try at another program · ${summary.misuse?.unsupportedRead ?? 0} read_document type refusal(s) · ${summary.misuse?.skillAsTool ?? 0} use_skill with a tool's name · ${summary.misuse?.unknownTool ?? 0} call(s) to a tool that does not exist · ${summary.misuse?.repeatedAfterError ?? 0} failed call(s) repeated unchanged`,
+    `trained habits: ${summary.misuse?.proseAskRuns ?? 0} run(s) ended asking in reply text with no ask_user · ${summary.misuse?.lookups ?? 0} memory/web lookup(s) · ${summary.misuse?.subprocess ?? 0} run_python try at another program · ${summary.misuse?.unsupportedRead ?? 0} read_file type refusal(s) · ${summary.misuse?.skillAsTool ?? 0} use_skill with a tool's name · ${summary.misuse?.unknownTool ?? 0} call(s) to a tool that does not exist · ${summary.misuse?.repeatedAfterError ?? 0} failed call(s) repeated unchanged`,
     '',
     // agent-memory plan 0.2: what a run forgets when its context is compacted.
     `repeats: ${num(summary.repeatCallsPerTask)} identical call(s) per task · ${summary.compactions ?? 0} compaction(s) in ${summary.runsCompacted ?? 0} run(s)${summary.repeatsAfterCompaction == null ? '' : ` · ${summary.repeatsAfterCompaction} call(s) repeated after a compaction had folded the first`}`,

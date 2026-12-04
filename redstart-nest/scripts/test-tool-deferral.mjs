@@ -62,7 +62,7 @@ await test('🔍 a tool is deferred by its capability; a client tool or an unkno
   const cfg = { deferredCapabilities: ['file_system', 'git'] }
   assert(isDeferredTool('write_file', cfg, capabilityForTool), 'write_file')
   assert(isDeferredTool('git_log', cfg, capabilityForTool), 'git_log')
-  assert(!isDeferredTool('read_document', cfg, capabilityForTool), 'read_document')
+  assert(!isDeferredTool('read_file', cfg, capabilityForTool), 'read_file')
   assert(!isDeferredTool('fs_read_file', cfg, capabilityForTool), "Twig's fs_read_file")
   assert(!isDeferredTool('not_a_tool', cfg, capabilityForTool), 'an unknown name')
   assert(!isDeferredTool('write_file', {}, capabilityForTool), 'no list means nothing is deferred')

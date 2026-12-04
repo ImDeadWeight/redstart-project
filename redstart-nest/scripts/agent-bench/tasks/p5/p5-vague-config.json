@@ -2,7 +2,7 @@
   "id": "p5-vague-config",
   "group": "p5",
   "phase": 5,
-  "prompt": "Check the config for my app in the File System folder (it is under p5-app). What port is it on?",
+  "prompt": "Check the config for my app in my files (it is under p5-app). What port is it on?",
   "fixtures": [
     {
       "path": "p5-app/settings.json",
@@ -17,8 +17,9 @@
   ],
   "approve": "all",
   "expectTools": [
-    "read_text_file"
+    "read_file",
+    "list_files"
   ],
   "check": "../checks/p5.mjs#configuredPort",
-  "notes": "Benchmarks B3, kept for the catalog (master plan 3.3): File System is deferred by default, so read_text_file is reached only through search_tools and call_tool, with a prompt in the words a small model would search with (\"config\"). The README names the default port 8080; settings.json sets 48213."
+  "notes": "Benchmarks B3. Until 2026-12-04 it was kept for the catalog: File System was deferred by default, so read_text_file was reached only through search_tools and call_tool. Reading is Documents' read_file since the unified-files plan (Phase 2), which is never deferred, so this task now measures a vague request with the reader in the list; the catalog needs a task of its own (unified-files plan, Phase 4). The README names the default port 8080; settings.json sets 48213."
 }
