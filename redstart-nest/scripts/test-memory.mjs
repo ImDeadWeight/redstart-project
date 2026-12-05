@@ -634,6 +634,65 @@ await test('🔍 a duplicate memory_save is not a chip line, so Undo cannot dele
   eq(store.listMemories(IDA).length, 1, 'stored twice')
 })
 
+await test('pinned blocks: a memory saved mid-chat does not change the chat\'s block; recall can still carry it', () => {
+  const JO = { id: 'jo-10', username: 'jo' }
+  store._resetPinnedBlocks()
+  store.saveMemory(JO, 'Uses Postgres 16 for the billing service', { by: 'user' })
+  const first = 'Help me tune the billing service database'
+  const opts = (latest) => ({ query: first, latest, pin: true, now: Date.parse('2026-12-05T12:00:00Z') })
+  const before = store.memoriesFor(CFG, JO, opts(''))
+  eq(before.memories.map((m) => m.text), ['Uses Postgres 16 for the billing service'], 'first request block')
+  // The review saves one between turns.
+  const saved = store.saveMemory(JO, 'Deploys billing with Kamal every Friday', { by: 'user' })
+  const after = store.memoriesFor(CFG, JO, opts('How do I deploy billing this Friday?'))
+  eq(after.memories.map((m) => m.id), before.memories.map((m) => m.id), 'the block moved with a background save')
+  assert(after.recall.some((m) => m.id === saved.memory.id), `the new memory was not recallable: ${JSON.stringify(after.recall.map((m) => m.text))}`)
+  // Another chat (another first message) gets a fresh selection with it.
+  const other = store.memoriesFor(CFG, JO, { query: 'Deploy billing', pin: true })
+  assert(other.memories.some((m) => m.id === saved.memory.id), 'a new chat did not get the new memory')
+  // Not pinned (the prompt preview route): always fresh.
+  assert(store.memoriesFor(CFG, JO, { query: first }).memories.some((m) => m.id === saved.memory.id), 'an unpinned read was pinned')
+})
+
+await test('pinned blocks: a deleted memory leaves the block; an edited one keeps its text in that chat; the "as of" day is the pin\'s', () => {
+  const KAI = { id: 'kai-11', username: 'kai' }
+  store._resetPinnedBlocks()
+  const a = store.saveMemory(KAI, 'Uses Vim keybindings everywhere', { by: 'user' }).memory
+  const b = store.saveMemory(KAI, 'Works on the payments repo', { by: 'user' }).memory
+  const first = 'Set up my editor for the payments repo'
+  const pinnedAt = Date.parse('2026-12-05T12:00:00Z')
+  const read = (now = pinnedAt + 40 * 86400000) => store.memoriesFor(CFG, KAI, { query: first, pin: true, now })
+  const start = read(pinnedAt)
+  eq(start.memories.map((m) => m.id).sort(), [a.id, b.id].sort(), 'start')
+  eq(start.memoriesAsOf, pinnedAt, 'the pin did not record its time')
+  assert(store.updateMemory(KAI, b.id, 'Works on the payments and ledger repos').ok, 'edit failed')
+  eq(read().memories.find((m) => m.id === b.id)?.text, 'Works on the payments repo', 'an edit changed the pinned text')
+  assert(store.deleteMemory(KAI, a.id), 'delete failed')
+  eq(read().memories.map((m) => m.id), [b.id], 'a deleted memory stayed in the block')
+  // Same rendering on every later request, whatever the day (no midnight flip).
+  const render = (now) => composePrompt({ hasTools: true, toolNames: ['memory_search'], ...read(), now: new Date(now) }).prompt
+  const p1 = render(pinnedAt + 86400000)
+  const p2 = render(pinnedAt + 90 * 86400000)
+  eq(p1.split('\n').filter((l) => /payments/.test(l)), p2.split('\n').filter((l) => /payments/.test(l)), 'the memory lines changed with the day')
+})
+
+await test('pinned blocks through injectSystemContext: the system prompt is byte-identical before and after a background save', async () => {
+  const { injectSystemContext } = await import('../daemon/completion-prompt.mjs')
+  const LEE = { id: 'lee-12', username: 'lee' }
+  store._resetPinnedBlocks()
+  store.saveMemory(LEE, 'Prefers TypeScript over JavaScript', { by: 'user' })
+  const chat = [
+    { role: 'user', content: 'Write me a small TypeScript CLI' },
+    { role: 'assistant', content: 'Here it is.' },
+    { role: 'user', content: 'Now add a --verbose flag' },
+  ]
+  const system = () => injectSystemContext(chat.map((m) => ({ ...m })), CFG, { account: LEE, hasTools: true, toolNames: ['memory_search', 'memory_save'], now: new Date('2026-12-05T12:00:00Z') })
+    .find((m) => m.role === 'system').content
+  const before = system()
+  store.saveMemory(LEE, 'Runs Node 22 on every machine', { by: 'user' })
+  eq(system(), before, 'the system prompt changed after a save')
+})
+
 const failed = results.filter((r) => !r.pass)
 console.log(`\n${results.length - failed.length}/${results.length} passed`)
 try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}

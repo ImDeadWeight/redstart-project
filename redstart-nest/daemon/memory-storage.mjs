@@ -732,7 +732,10 @@ export function memoryBudgetChars(config) {
 // `queryVector` (the latest message's, memory-vectors recallQueryVector) and
 // `vectorsFor(scopeKey, memories)` (the cache) let recall match by meaning
 // too (D12). Either missing: keyword only, as before.
-export function memoriesFor(config, account, { projectId = null, query = '', latest = '', queryVector = null, vectorsFor = null } = {}) {
+//
+// `pin: true` (the completion path) keeps the blocks one chat was first given
+// for the rest of that chat: see PINNED BLOCKS below.
+export function memoriesFor(config, account, { projectId = null, query = '', latest = '', queryVector = null, vectorsFor = null, pin = false, now = Date.now() } = {}) {
   if (!config?.memory?.enabled) return {}
   try {
     const userMemories = listMemories(account)
@@ -743,7 +746,9 @@ export function memoriesFor(config, account, { projectId = null, query = '', lat
       vectors = new Map(vectorsFor(scopeKey(account), userMemories))
       if (projectMemories) for (const [id, v] of vectorsFor(scopeKey(account, projectId), projectMemories)) vectors.set(id, v)
     }
-    return selectMemoryBlocks({
+    const key = pin ? pinKey(account, projectId, query) : null
+    const pinned = key ? pinnedBlocks.get(key) ?? null : null
+    const out = selectMemoryBlocks({
       userMemories,
       projectMemories,
       budgetChars: memoryBudgetChars(config),
@@ -751,10 +756,68 @@ export function memoriesFor(config, account, { projectId = null, query = '', lat
       latest,
       queryVector,
       vectors,
+      pinned,
     })
+    if (key && !pinned) rememberPinned(key, out, now)
+    return out
   } catch {
     return {} // a malformed account gets no memories rather than someone else's
   }
+}
+
+// ---------------------------------------------------------------------------
+// PINNED BLOCKS: one chat keeps the memory blocks it started with
+// ---------------------------------------------------------------------------
+// The blocks sit in the system prompt, ahead of the whole chat. D40 pinned the
+// SELECTION to the first user message, so they stopped moving with every
+// turn, but they still moved whenever a memory did, and the review saves
+// memories in the background between turns. On a hybrid model (Qwen3.5/3.6/4)
+// a changed prefix reuses nothing: 2026-12-05, Qwen4-35B-A3B on a 3060, a
+// review saved one memory and the next message re-processed 62,180 tokens
+// (151 s); it looked to the user like the message queued behind the review.
+//
+// So the first request of a chat records what its blocks carry, and every
+// later request of that chat shows the same memories, with the same text and
+// the same "as of" day. What changes after that reaches the chat another way:
+//   - a memory saved mid-chat is not in the block, so recall (below) may put
+//     it beside the latest message, and memory_search finds it;
+//   - a memory DELETED mid-chat leaves the block (the user said to forget it;
+//     one re-prefill is the price, and only on their action);
+//   - an EDITED one keeps its old text in this chat; new chats, recall and
+//     memory_search have the new text.
+//
+// The key is the account, the project and the first user message: what the
+// selection already keys on, sent on every turn by every client, so nothing
+// a client claims (a conversation id) is trusted, and two chats that open
+// with the same message would have been given the same blocks anyway.
+// Compaction folds the first message away: a new key, new blocks, on a turn
+// that re-processes everything regardless. In memory only: a restart loses
+// the pins, and the model server's cache with them.
+export const PINNED_MAX = 256
+const pinnedBlocks = new Map()
+
+function pinKey(account, projectId, query) {
+  if (typeof query !== 'string' || !query) return null
+  const h = crypto.createHash('sha256').update(query).digest('hex').slice(0, 32)
+  return `${scopeKey(account)}\u0000${projectId ?? ''}\u0000${h}`
+}
+
+function rememberPinned(key, out, now) {
+  pinnedBlocks.delete(key)
+  pinnedBlocks.set(key, {
+    memories: out.memories ?? [],
+    memoriesOmitted: out.memoriesOmitted ?? 0,
+    ...(out.projectMemories ? { projectMemories: out.projectMemories, projectMemoriesOmitted: out.projectMemoriesOmitted ?? 0 } : {}),
+    asOf: now,
+  })
+  // Oldest first in a Map: drop from the front.
+  while (pinnedBlocks.size > PINNED_MAX) pinnedBlocks.delete(pinnedBlocks.keys().next().value)
+  out.memoriesAsOf = now
+}
+
+/** Tests: forget every pin. */
+export function _resetPinnedBlocks() {
+  pinnedBlocks.clear()
 }
 
 /**
@@ -767,15 +830,29 @@ export function memoriesFor(config, account, { projectId = null, query = '', lat
  * `latest` is the latest user message's text, '' when it is the chat's first
  * (completion-prompt latestUserText): it picks the recall note (below).
  *
- * @returns {{ memories, memoriesOmitted, projectMemories?, projectMemoriesOmitted?, recall }}
+ * `pinned` (memoriesFor's PINNED BLOCKS): the blocks this chat was first
+ * given. They are shown again, less any memory deleted since, and recall
+ * then works against them, so a memory saved since can still be recalled.
+ *
+ * @returns {{ memories, memoriesOmitted, projectMemories?, projectMemoriesOmitted?, recall, memoriesAsOf? }}
  */
-export function selectMemoryBlocks({ userMemories, projectMemories = null, budgetChars, query = '', latest = '', queryVector = null, vectors = null }) {
-  const { chosen, omitted } = selectForPrompt(userMemories, budgetChars, { query })
-  const out = { memories: chosen, memoriesOmitted: omitted }
-  if (projectMemories) {
-    const p = selectForPrompt(projectMemories, budgetChars, { query })
-    out.projectMemories = p.chosen
-    out.projectMemoriesOmitted = p.omitted
+export function selectMemoryBlocks({ userMemories, projectMemories = null, budgetChars, query = '', latest = '', queryVector = null, vectors = null, pinned = null }) {
+  let out
+  if (pinned) {
+    const alive = new Set([...userMemories, ...(projectMemories ?? [])].map((m) => m.id))
+    out = { memories: pinned.memories.filter((m) => alive.has(m.id)), memoriesOmitted: pinned.memoriesOmitted, memoriesAsOf: pinned.asOf }
+    if (projectMemories) {
+      out.projectMemories = (pinned.projectMemories ?? []).filter((m) => alive.has(m.id))
+      out.projectMemoriesOmitted = pinned.projectMemoriesOmitted ?? 0
+    }
+  } else {
+    const { chosen, omitted } = selectForPrompt(userMemories, budgetChars, { query })
+    out = { memories: chosen, memoriesOmitted: omitted }
+    if (projectMemories) {
+      const p = selectForPrompt(projectMemories, budgetChars, { query })
+      out.projectMemories = p.chosen
+      out.projectMemoriesOmitted = p.omitted
+    }
   }
   out.recall = selectRecall({
     userMemories,

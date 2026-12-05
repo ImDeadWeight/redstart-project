@@ -494,8 +494,9 @@ await test('the gateway reads the FIRST user message for relevance, text parts o
   assert(firstUserText([{ role: 'user', content: 'y'.repeat(5000) }]).length === 2000, 'not capped')
 })
 
-await test('the memory block is the same on every turn of a chat, and changes when a memory does (D40, the prompt cache)', async () => {
+await test('the memory block is the same on every turn of a chat, even after a save; a new chat gets the new memory (D40, PINNED BLOCKS)', async () => {
   const { injectSystemContext } = await import('../daemon/tools-gateway.mjs')
+  memory._resetPinnedBlocks()
   const CAROL = { id: 'carol-3', username: 'carol' }
   for (const t of ['Has a dog named Biscuit', 'Lives in Denver', 'Uses Postgres 16 at work for the database', 'Plays the cello on Wednesdays', 'Writes in British English']) memory.saveMemory(CAROL, t)
   const tight = { memory: { enabled: true, promptBudgetChars: 60 } } // room for two, so the pick matters
@@ -506,8 +507,13 @@ await test('the memory block is the same on every turn of a chat, and changes wh
   const b = sys(turn2)
   assert(a.includes('Biscuit'), 'the first message did not pick its memory')
   assert(a === b, 'the system prompt changed between two turns of one chat: the prompt cache is lost on every turn')
+  // A save between turns (the review's, in auto mode) used to change the
+  // block, and so the prefix: on a hybrid model the next turn re-processed
+  // the whole chat (2026-12-05, 62k tokens). The chat keeps its block now...
   memory.saveMemory(CAROL, 'Dog walks happen at noon')
-  assert(sys(turn2) !== b, 'a new memory did not reach the block')
+  assert(sys(turn2) === b, 'a background save changed this chat\'s system prompt')
+  // ...and a new chat gets the new memory.
+  assert(sys([{ role: 'user', content: 'When do the dog walks happen?' }]).includes('noon'), 'a new chat did not get the new memory')
 })
 
 console.log('\n-- recall (agent-memory Phase 2: D10, D11) --')

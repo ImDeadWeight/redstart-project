@@ -173,6 +173,11 @@ export function injectSystemContext(messages, config, facts) {
     // recallQueryVector), so the note stays the same through a flow.
     queryVector: facts.recallQueryVector ?? null,
     vectorsFor: cachedVectors,
+    // The chat keeps the blocks its first request got (memory-storage
+    // PINNED BLOCKS): a memory the review saves between turns must not
+    // change the prompt prefix.
+    pin: true,
+    now: facts.now instanceof Date ? facts.now.getTime() : (Number.isFinite(facts.now) ? facts.now : Date.now()),
   })
   // Usage (plan D14): once per memory and latest message, flushed later.
   recordRecall(facts.account ?? null, mem.recall, { projectId: facts.project?.id ?? null, occasion: latest })
