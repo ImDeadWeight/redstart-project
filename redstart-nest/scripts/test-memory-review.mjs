@@ -494,8 +494,9 @@ await test('the gateway reads the FIRST user message for relevance, text parts o
   assert(firstUserText([{ role: 'user', content: 'y'.repeat(5000) }]).length === 2000, 'not capped')
 })
 
-await test('the memory block is the same on every turn of a chat, and changes when a memory does (D40, the prompt cache)', async () => {
+await test('the memory block is the same on every turn of a chat, even after a save; a new chat gets the new memory (D40, PINNED BLOCKS)', async () => {
   const { injectSystemContext } = await import('../daemon/tools-gateway.mjs')
+  memory._resetPinnedBlocks()
   const CAROL = { id: 'carol-3', username: 'carol' }
   for (const t of ['Has a dog named Biscuit', 'Lives in Denver', 'Uses Postgres 16 at work for the database', 'Plays the cello on Wednesdays', 'Writes in British English']) memory.saveMemory(CAROL, t)
   const tight = { memory: { enabled: true, promptBudgetChars: 60 } } // room for two, so the pick matters
@@ -506,8 +507,13 @@ await test('the memory block is the same on every turn of a chat, and changes wh
   const b = sys(turn2)
   assert(a.includes('Biscuit'), 'the first message did not pick its memory')
   assert(a === b, 'the system prompt changed between two turns of one chat: the prompt cache is lost on every turn')
+  // A save between turns (the review's, in auto mode) used to change the
+  // block, and so the prefix: on a hybrid model the next turn re-processed
+  // the whole chat (2026-12-05, 62k tokens). The chat keeps its block now...
   memory.saveMemory(CAROL, 'Dog walks happen at noon')
-  assert(sys(turn2) !== b, 'a new memory did not reach the block')
+  assert(sys(turn2) === b, 'a background save changed this chat\'s system prompt')
+  // ...and a new chat gets the new memory.
+  assert(sys([{ role: 'user', content: 'When do the dog walks happen?' }]).includes('noon'), 'a new chat did not get the new memory')
 })
 
 console.log('\n-- recall (agent-memory Phase 2: D10, D11) --')
@@ -577,6 +583,34 @@ await test('the recall note: after the latest user message, the same on every tu
   assert(!injectSystemContext(asked.map((m) => ({ ...m })), { memory: { enabled: false } }, { account: DAVE }).at(-1).content.includes('Automatic note'), 'memory off still recalled')
 })
 
+await test('recall notes stay put: the next message leaves the earlier one (and its note) as it went out; a save mid-run does not move the latest note', async () => {
+  const { injectSystemContext, _resetRecallNotes } = await import('../daemon/completion-prompt.mjs')
+  _resetRecallNotes()
+  memory._resetPinnedBlocks()
+  const ERIN = { id: 'erin-13', username: 'erin' }
+  for (const t of ['Has a dog named Biscuit', 'Lives in Denver', 'Uses Postgres 16 at work for the database', 'Plays the cello on Wednesdays']) memory.saveMemory(ERIN, t)
+  const tight = { memory: { enabled: true, promptBudgetChars: 60 } }
+  const send = (msgs) => injectSystemContext(msgs.map((m) => ({ ...m })), tight, { account: ERIN })
+  const opening = [{ role: 'user', content: 'Plan a walk for the dog this weekend.' }, { role: 'assistant', content: 'Sure.' }]
+  const turn2 = [...opening, { role: 'user', content: 'Remind me which city I live in?' }]
+  const sent2 = send(turn2)
+  const withNote = sent2.at(-1).content
+  assert(withNote.includes('Lives in Denver'), `no note to keep: ${withNote}`)
+  // A tool-heavy turn, then the person's next message.
+  const toolTurn = [{ role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'web_search', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'c1', content: 'a long page' }, { role: 'assistant', content: 'Denver.' }]
+  const turn3 = [...turn2, ...toolTurn, { role: 'user', content: 'What is 17 times 23?' }]
+  const sent3 = send(turn3)
+  eq(sent3[turn2.length].content, withNote, 'the earlier message went out without its note: the whole previous turn is re-processed')
+  eq(sent3.slice(0, turn2.length + 1).map((m) => JSON.stringify(m)), sent2.map((m) => JSON.stringify(m)), 'the request no longer starts with what the last one sent')
+  // A save during the run that would change recall for the latest message: the note it got first holds.
+  const run = [...turn2]
+  memory.saveMemory(ERIN, 'Moved to Boulder, the city next to Denver')
+  eq(send(run).at(-1).content, withNote, 'the latest message\'s note moved mid-run')
+  // An edited message (a new branch) is a new message: it gets its own note.
+  const edited = send([...opening, { role: 'user', content: 'Remind me which city I live in now?' }]).at(-1).content
+  assert(edited.includes('Boulder'), `an edited message reused the old note: ${edited}`)
+})
+
 await test('usage (D14): a recall counts once per latest message, the pinned block never; nothing is written until the flush', async () => {
   const { injectSystemContext } = await import('../daemon/tools-gateway.mjs')
   const { configDir } = await import('../daemon/platform-paths.mjs')
@@ -636,7 +670,10 @@ await test('memory_save is unconfirmed: marked in the block and in memory_search
   // Keep: marks off, text and date unchanged, now recallable.
   const kept = await route('POST', `/memories/${saved.id}/keep`, GINA)
   eq([kept.status, kept.json.unconfirmed, kept.json.fromWebTurn, kept.json.text, kept.json.updatedAt], [200, undefined, false, saved.text, saved.updatedAt], 'keep')
-  assert(injectSystemContext(later.map((m) => ({ ...m })), tight, { account: GINA }).at(-1).content.includes('Deploys the billing service on Fridays'), 'a kept memory is not recalled')
+  // A new chat: in the same one, the same message keeps the note it got
+  // first (RECALL NOTES STAY PUT, completion-prompt.mjs).
+  const laterChat = [{ role: 'user', content: 'Hello again' }, ...later.slice(1)]
+  assert(injectSystemContext(laterChat.map((m) => ({ ...m })), tight, { account: GINA }).at(-1).content.includes('Deploys the billing service on Fridays'), 'a kept memory is not recalled')
   eq((await route('POST', '/memories/nope/keep', GINA)).status, 404, 'keep of an unknown id')
   eq((await route('POST', `/memories/${saved.id}/keep`, BOB)).status, 404, 'bob kept gina\'s memory')
 

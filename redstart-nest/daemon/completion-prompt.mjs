@@ -14,9 +14,10 @@
 // capability claim; see the substantiation rule in system-prompt.mjs.
 // =============================================================================
 
+import { createHash } from 'node:crypto'
 import { getExternalServers } from './tools-storage.mjs'
 import { CLIENT_APP_TOOL_NAMES } from './tools-definitions.mjs'
-import { memoriesFor, recordRecall } from './memory-storage.mjs'
+import { memoriesFor, recordRecall, scopeKey } from './memory-storage.mjs'
 import { cachedVectors } from './memory-vectors.mjs'
 import { composePrompt, buildRecallNote } from './system-prompt.mjs'
 import { isLoopNote } from '../../shared/agent-core/loop-note.mjs'
@@ -161,9 +162,11 @@ export function toolNamesIn(parsed) {
 // does not change, so neither does the note, and the cache holds through
 // every tool turn after it. Inside the message rather than a message of its
 // own, because two user messages in a row break chat templates that insist
-// on alternating roles. Nothing is stored: the client's copy is untouched.
+// on alternating roles. The client's copy is untouched; Nest remembers the
+// note instead (RECALL NOTES STAY PUT, below).
 export function injectSystemContext(messages, config, facts) {
   const latest = latestUserText(messages)
+  const projectId = facts.project?.id ?? null
   const mem = memoriesFor(config, facts.account, {
     // facts.project is already resolved against the caller (resolveProject).
     projectId: facts.project?.id ?? null,
@@ -173,10 +176,30 @@ export function injectSystemContext(messages, config, facts) {
     // recallQueryVector), so the note stays the same through a flow.
     queryVector: facts.recallQueryVector ?? null,
     vectorsFor: cachedVectors,
+    // The chat keeps the blocks its first request got (memory-storage
+    // PINNED BLOCKS): a memory the review saves between turns must not
+    // change the prompt prefix.
+    pin: true,
+    now: facts.now instanceof Date ? facts.now.getTime() : (Number.isFinite(facts.now) ? facts.now : Date.now()),
   })
-  // Usage (plan D14): once per memory and latest message, flushed later.
-  recordRecall(facts.account ?? null, mem.recall, { projectId: facts.project?.id ?? null, occasion: latest })
-  placeRecallNote(messages, buildRecallNote(mem.recall, { project: facts.project ?? null, now: facts.now }))
+  if (mem.recall) {
+    // The note this request's latest message gets: the one it got first, if
+    // it was seen before, so a memory saved during the run cannot move it.
+    const notes = chatNotes(facts.account ?? null, projectId, firstUserText(messages))
+    const latestKey = notes ? personMessageKeys(messages).get(latestUserIndex(messages)) : null
+    let note
+    if (notes && latestKey && notes.has(latestKey)) {
+      note = notes.get(latestKey)
+    } else {
+      // Usage (plan D14): once per memory and latest message, flushed later.
+      recordRecall(facts.account ?? null, mem.recall, { projectId, occasion: latest })
+      note = buildRecallNote(mem.recall, { project: facts.project ?? null, now: facts.now })
+      // '' too: "this message had no note" must hold as firmly as a note.
+      if (notes && latestKey) rememberNote(notes, latestKey, note)
+    }
+    if (notes) reapplyEarlierNotes(messages, notes)
+    placeRecallNote(messages, note)
+  }
   const { recall: _recall, ...blocks } = mem
   const context = buildSystemContext(config, facts, blocks)
   const sysIdx = messages.findIndex(m => m.role === 'system')
@@ -194,9 +217,11 @@ export function injectSystemContext(messages, config, facts) {
  * bench sends its requests through this too.
  */
 export function placeRecallNote(messages, note) {
-  if (!note) return messages
-  const i = latestUserIndex(messages)
-  if (i < 0) return messages
+  return appendNote(messages, latestUserIndex(messages), note)
+}
+
+function appendNote(messages, i, note) {
+  if (!note || i < 0) return messages
   const content = messages[i].content
   messages[i] = {
     ...messages[i],
@@ -205,4 +230,79 @@ export function placeRecallNote(messages, note) {
       : `${typeof content === 'string' ? content : ''}\n\n${note}`,
   }
   return messages
+}
+
+// ---------------------------------------------------------------------------
+// RECALL NOTES STAY PUT
+// ---------------------------------------------------------------------------
+// The note rides on the latest message the person wrote. The client never
+// stores it, so on the NEXT message the one before came back without it,
+// and from there on the request no longer matched what the model server had
+// cached: the whole previous turn, every tool result in it, was processed
+// again, and on a hybrid model (Qwen3.5/3.6/4) nothing before that point is
+// reused either unless a checkpoint happens to sit there (2026-12-05 audit).
+//
+// So Nest remembers each note, per chat, by the message it was given to, and
+// puts it back on that message in every later request: the earlier turns go
+// out exactly as they went out the first time. And the latest message keeps
+// the note it got first, so a memory saved during the run (memory_save, or a
+// delete) does not move it either.
+//
+// A chat is keyed like the pinned memory blocks (memory-storage): account,
+// project, first user message. A message by its place among the person's
+// messages and a hash of its text, so an edited message (a new branch) is a
+// new message and gets its own note. In memory, bounded: a restart, or a chat
+// pushed out of the LRU, falls back to a fresh note, which costs one turn's
+// re-processing, as before this.
+export const RECALL_NOTE_CHATS_MAX = 256
+export const RECALL_NOTES_PER_CHAT_MAX = 500
+const recallNotes = new Map()
+
+const sha = (s) => createHash('sha256').update(s).digest('hex').slice(0, 32)
+
+function chatNotes(account, projectId, first) {
+  if (!first) return null
+  let key
+  try { key = `${scopeKey(account)}\u0000${projectId ?? ''}\u0000${sha(first)}` } catch { return null }
+  let notes = recallNotes.get(key)
+  if (notes) {
+    recallNotes.delete(key) // most recently used goes to the back
+  } else {
+    notes = new Map()
+  }
+  recallNotes.set(key, notes)
+  while (recallNotes.size > RECALL_NOTE_CHATS_MAX) recallNotes.delete(recallNotes.keys().next().value)
+  return notes
+}
+
+function rememberNote(notes, key, note) {
+  notes.set(key, note)
+  while (notes.size > RECALL_NOTES_PER_CHAT_MAX) notes.delete(notes.keys().next().value)
+}
+
+// index in `messages` → key, for every user message the person wrote (the
+// loop's own tail notes are not theirs and carry no recall note).
+function personMessageKeys(messages) {
+  const out = new Map()
+  let n = 0
+  for (let i = 0; i < (messages || []).length; i++) {
+    const m = messages[i]
+    if (m?.role !== 'user' || isLoopNote(m.content)) continue
+    out.set(i, `${n++}\u0000${sha(messageText(m))}`)
+  }
+  return out
+}
+
+function reapplyEarlierNotes(messages, notes) {
+  const latest = latestUserIndex(messages)
+  for (const [i, key] of personMessageKeys(messages)) {
+    if (i === latest) continue
+    const note = notes.get(key)
+    if (note) appendNote(messages, i, note)
+  }
+}
+
+/** Tests: forget every remembered note. */
+export function _resetRecallNotes() {
+  recallNotes.clear()
 }
