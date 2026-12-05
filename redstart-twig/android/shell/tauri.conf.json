@@ -20,7 +20,7 @@
     ],
     "android": {
       "minSdkVersion": 24,
-      "versionCode": 10000036
+      "versionCode": 10000037
     }
   }
 }
