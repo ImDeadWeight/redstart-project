@@ -18,7 +18,9 @@ name: Release
 #      with "Re-run failed jobs" (which keeps this job's outputs), never
 #      "Re-run all jobs" (which bumps again and skips a number).
 #   2. build — four jobs, each checked out AT THE TAG, so every installer is
-#      built from exactly the tree the tag names.
+#      built from exactly the tree the tag names. The Windows ones are
+#      Authenticode-signed through Azure Artifact Signing, in the `release`
+#      environment (tooling/win-sign.mjs).
 #   2a. android — Twig's APK, from the same tag, signed with the release key
 #      (secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
 #      ANDROID_KEY_ALIAS). Every Android update must carry the same signature,
@@ -66,6 +68,21 @@ env:
   NSIS_ASSET_URL: https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-3.0.4.1/nsis-3.0.4.1.7z
   NSIS_SHA256: 9877df902530f96357d13a7a31ae2b9df67f48b11ffc9a1700a7c961574ec5fa
   ELEVATE_SHA256: 9b1fbf0c11c520ae714af8aa9af12cfd48503eedecd7398d8992ee94d1b4dc37
+  # Windows code signing: Azure Artifact Signing, account RedstartSigning in
+  # West US 2 (tooling/win-sign.mjs). None of these are secrets. The client and
+  # tenant IDs name the app registration, and only a token from this repo's
+  # `release` environment can sign in as it (federated credential, no
+  # password). The app holds "Artifact Signing Certificate Profile Signer" on
+  # the account. The dlib package is pinned by version and sha256, like every
+  # other download here. To move it, re-hash the .nupkg from
+  # nuget.org/api/v2/package/Microsoft.ArtifactSigning.Client/<version>.
+  ARTIFACT_SIGNING_ENDPOINT: https://wus2.codesigning.azure.net
+  ARTIFACT_SIGNING_ACCOUNT: RedstartSigning
+  ARTIFACT_SIGNING_PROFILE: redstart-release-signing
+  ARTIFACT_SIGNING_CLIENT_ID: 5985e7c5-7b02-4af4-8d9c-162c7d6f6794
+  ARTIFACT_SIGNING_TENANT_ID: 97562dbc-2b33-440f-9ade-253747243ad1
+  ARTIFACT_SIGNING_DLIB_VERSION: 1.0.128
+  ARTIFACT_SIGNING_DLIB_SHA256: 74bd7d27e6ce1051409c38d9b46bc8df0400ecd643d51ffbf2ac00869061e40b
 
 jobs:
   version:
@@ -155,6 +172,15 @@ jobs:
     needs: version
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    # The Windows jobs sign with Azure Artifact Signing. Azure trusts a GitHub
+    # OIDC token only from this environment (the app registration's federated
+    # credential: repo:ImDeadWeight/redstart-project:environment:release), and
+    # id-token: write is what lets a step ask GitHub for that token. The macOS
+    # rows run in the same environment because a matrix job has only one.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       # One platform failing should not hide whether the others build.
       fail-fast: false
@@ -292,6 +318,42 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then deps/node/node.exe --version; else deps/node/node --version; fi
         working-directory: .
 
+      # ── Windows code signing ───────────────────────────────────────────────
+      # Authenticode, through Azure Artifact Signing (tooling/win-sign.mjs has
+      # the details). This is not the updater's minisign signature further
+      # down; a Windows build carries both. The dlib is a .NET 8 library that
+      # signtool loads.
+      - uses: actions/setup-dotnet@v4
+        if: runner.os == 'Windows'
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Set up Windows code signing
+        if: runner.os == 'Windows'
+        run: |
+          set -euo pipefail
+          t="$(cygpath -m "$RUNNER_TEMP")/artifact-signing"
+          mkdir -p "$t"
+          curl -fsSL -o "$t/client.nupkg" \
+            "https://www.nuget.org/api/v2/package/Microsoft.ArtifactSigning.Client/$ARTIFACT_SIGNING_DLIB_VERSION"
+          echo "$ARTIFACT_SIGNING_DLIB_SHA256  $t/client.nupkg" | sha256sum -c -
+          7z x -y "$t/client.nupkg" -o"$t/client" 'bin/x64/*' >/dev/null
+          dlib="$t/client/bin/x64/Azure.CodeSigning.Dlib.dll"
+          test -f "$dlib"
+          node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({
+            Endpoint: process.env.ARTIFACT_SIGNING_ENDPOINT,
+            CodeSigningAccountName: process.env.ARTIFACT_SIGNING_ACCOUNT,
+            CertificateProfileName: process.env.ARTIFACT_SIGNING_PROFILE }))' "$t/metadata.json"
+          node tooling/win-sign.mjs --tauri-config "$t/tauri.sign.json"
+          {
+            echo "REDSTART_SIGN_DLIB=$dlib"
+            echo "REDSTART_SIGN_METADATA=$t/metadata.json"
+            echo "REDSTART_TAURI_SIGN_CONFIG=$t/tauri.sign.json"
+            echo "AZURE_CLIENT_ID=$ARTIFACT_SIGNING_CLIENT_ID"
+            echo "AZURE_TENANT_ID=$ARTIFACT_SIGNING_TENANT_ID"
+            echo "AZURE_FEDERATED_TOKEN_FILE=$t/federated-token"
+          } >> "$GITHUB_ENV"
+
       # ── Package ────────────────────────────────────────────────────────────
       # Both apps are Tauri shells. Each build makes the same UI builds and
       # licence lists as its `npm run build`, stages its resources, then runs
@@ -326,7 +388,11 @@ jobs:
           # two files. Clear the bundles; the compiled crates stay cached.
           rm -rf "$b"
           if [ "$RUNNER_OS" = Windows ]; then
-            (cd shell && npx tauri build --config tauri.bundle.conf.json --bundles nsis)
+            # Resources first (Tauri never signs them), then Tauri signs the
+            # app exe, the installer and the uninstaller through signCommand.
+            node ../../tooling/win-sign.mjs --tree shell/bundle/resources
+            (cd shell && npx tauri build --config tauri.bundle.conf.json --config "$REDSTART_TAURI_SIGN_CONFIG" --bundles nsis)
+            node ../../tooling/win-sign.mjs --verify "$(ls $b/nsis/*-setup.exe)"
             node "$manifests" windows "$VERSION" "$(ls $b/nsis/*-setup.exe)" "release/$VERSION" --app twig
           else
             (cd shell && npx tauri build --config tauri.bundle.conf.json --bundles app,dmg)
@@ -351,7 +417,12 @@ jobs:
           b=shell/target/release/bundle
           rm -rf "$b"   # stale bundles from the cache; see the Twig step
           if [ "$RUNNER_OS" = Windows ]; then
-            (cd shell && npx tauri build --config tauri.bundle.conf.json --bundles nsis)
+            # llama-server, the ggml DLLs, caddy.exe and elevate.exe are
+            # unsigned upstream. Signed here, they run under Smart App Control
+            # and carry a publisher. See the Twig step for the order.
+            node ../tooling/win-sign.mjs --tree shell/bundle/resources
+            (cd shell && npx tauri build --config tauri.bundle.conf.json --config "$REDSTART_TAURI_SIGN_CONFIG" --bundles nsis)
+            node ../tooling/win-sign.mjs --verify "$(ls $b/nsis/*-setup.exe)"
             node ../tooling/make-shell-manifests.mjs windows "$VERSION" "$(ls $b/nsis/*-setup.exe)" "release/$VERSION"
           else
             # Ad-hoc signed (bundle.macOS.signingIdentity "-"), like the
@@ -635,8 +706,10 @@ jobs:
             cat <<'EOF'
           ## Installing
 
-          **Windows** — run the `Setup` installer. The installers are unsigned, so
-          SmartScreen will warn; choose *More info → Run anyway*. Nest's GPU
+          **Windows** — run the `Setup` installer. The installers and programs
+          are code-signed (Azure Artifact Signing), so Windows names a verified
+          publisher. SmartScreen can still warn while that publisher builds up
+          reputation; if it does, choose *More info → Run anyway*. Nest's GPU
           inference needs an NVIDIA driver recent enough for CUDA 12.4.
 
           **Redstart Nest is now a Tauri app** with its server on a bundled

@@ -23,6 +23,7 @@
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import * as os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 
@@ -544,6 +545,70 @@ test('🔍 the APK is signed for the in-app updater with the desktop key, bound 
   const desktop = JSON.parse(fs.readFileSync(path.join(TWIG, 'shell', 'tauri.conf.json'), 'utf8'))
   assert(key && key === desktop.plugins?.updater?.pubkey, 'update.rs PUBLIC_KEY differs from desktop Twig\'s: no Android update would ever verify')
   assert(/pub const MANIFEST: &str = "twig-android-latest\.json"/.test(rs), 'update.rs must look for twig-android-latest.json')
+})
+
+// ---------------------------------------------------------------------------
+// Windows code signing (Azure Artifact Signing, tooling/win-sign.mjs)
+// ---------------------------------------------------------------------------
+
+const winSign = await import('../../tooling/win-sign.mjs')
+const buildJob = (RELEASE_YML.match(/\n  build:\n[\s\S]*?(?=\n  [a-z][a-z-]*:\n)/) || [])[0] || ''
+
+test('🔍 the Windows build jobs can sign: the release environment, an OIDC token, a pinned dlib', () => {
+  assert(buildJob, 'release.yml has no build job')
+  assert(/\n    environment: release\n/.test(buildJob), 'the build job must run in the `release` environment: the federated credential trusts only that subject')
+  assert(/\n    permissions:\n      contents: read\n      id-token: write\n/.test(buildJob), 'the build job needs id-token: write, or no OIDC token can be requested')
+  assert(/ARTIFACT_SIGNING_DLIB_SHA256: [0-9a-f]{64}\n/.test(RELEASE_YML), 'the dlib package must be pinned by sha256')
+  assert(/sha256sum -c -[\s\S]*?7z x -y "\$t\/client\.nupkg"/.test(buildJob), 'the dlib must be checked against its pin before it is unpacked')
+  for (const v of ['REDSTART_SIGN_DLIB', 'REDSTART_SIGN_METADATA', 'REDSTART_TAURI_SIGN_CONFIG', 'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_FEDERATED_TOKEN_FILE']) {
+    assert(buildJob.includes(`echo "${v}=`), `the signing setup does not export ${v}`)
+  }
+  assert(!/AZURE_CLIENT_SECRET|secrets\.AZURE/.test(RELEASE_YML), 'signing must stay password-free (federated credential), not a client secret')
+})
+
+test('🔍 both Windows installers sign their resources, sign through Tauri, and are checked before publishing', () => {
+  for (const [name, tool] of [['Twig', '../../tooling'], ['Nest', '../tooling']]) {
+    const step = (buildJob.match(new RegExp(`- name: Build installer \\(${name}, Tauri\\)[\\s\\S]*?(?=\\n      - name:|\\n      - uses:)`)) || [])[0] || ''
+    assert(step, `no ${name} build step`)
+    const stage = step.indexOf('node scripts/stage-shell-bundle.mjs')
+    const tree = step.indexOf(`node ${tool}/win-sign.mjs --tree shell/bundle/resources`)
+    const build = step.indexOf('--config "$REDSTART_TAURI_SIGN_CONFIG" --bundles nsis')
+    const verify = step.indexOf(`node ${tool}/win-sign.mjs --verify "$(ls $b/nsis/*-setup.exe)"`)
+    const manifest = step.indexOf('windows "$VERSION"')
+    assert(stage !== -1 && tree > stage, `${name}: the staged resources must be signed after staging`)
+    assert(build > tree, `${name}: tauri build must take the signing config, after the resources are signed`)
+    assert(verify > build && manifest > verify, `${name}: the installer's signature must be verified before its manifest is written`)
+  }
+})
+
+test('🔍 win-sign: SHA-256 with an RFC 3161 timestamp, the newest SDK signtool, only real PE files', () => {
+  const args = winSign.signArgs('D.dll', 'm.json', ['a.exe'])
+  assert(args.join(' ') === 'sign /v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib D.dll /dmdf m.json a.exe', `unexpected signtool args: ${args.join(' ')}`)
+  assert(winSign.pickSdkVersion(['10.0.19041.0', '10.0.26100.0', '10.0.22621.0', 'x64']) === '10.0.26100.0', 'must pick the newest SDK')
+  assert(winSign.pickSdkVersion([]) === null, 'no SDK must be null')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'win-sign-'))
+  try {
+    fs.mkdirSync(path.join(tmp, 'bin'))
+    fs.writeFileSync(path.join(tmp, 'a.exe'), 'MZ....')
+    fs.writeFileSync(path.join(tmp, 'bin', 'b.DLL'), 'MZ....')
+    fs.writeFileSync(path.join(tmp, 'bin', 'c.node'), 'MZ....')
+    fs.writeFileSync(path.join(tmp, 'notes.txt'), 'MZ....')
+    fs.writeFileSync(path.join(tmp, 'bin', 'fake.dll'), 'not a PE')
+    const found = winSign.findSignable(tmp).map((f) => path.relative(tmp, f).replace(/\\/g, '/'))
+    assert(JSON.stringify(found) === JSON.stringify(['a.exe', 'bin/b.DLL', 'bin/c.node']), `found ${JSON.stringify(found)}`)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+  const conf = winSign.tauriSignConfig('C:/node.exe', 'C:/repo/tooling/win-sign.mjs')
+  assert(JSON.stringify(conf.bundle.windows.signCommand) === JSON.stringify({ cmd: 'C:/node.exe', args: ['C:/repo/tooling/win-sign.mjs', '%1'] }), 'signCommand must run this script on %1')
+})
+
+test('🔍 local builds stay unsigned: no committed Tauri config carries a signCommand', () => {
+  for (const conf of ['redstart-nest/shell/tauri.conf.json', 'redstart-nest/shell/tauri.bundle.conf.json',
+    'redstart-twig/desktop/shell/tauri.conf.json', 'redstart-twig/desktop/shell/tauri.bundle.conf.json']) {
+    const json = JSON.parse(fs.readFileSync(path.join(REPO, conf), 'utf8'))
+    assert(!json.bundle?.windows?.signCommand && !json.bundle?.windows?.certificateThumbprint, `${conf} signs: a local build without Azure credentials would fail`)
+  }
 })
 
 // ---------------------------------------------------------------------------

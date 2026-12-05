@@ -327,7 +327,7 @@ See [Security → What actually leaves the machine](docs/security.md#what-actual
 ### Redstart Nest
 
 1. Download the latest `Redstart-Nest-Setup-1.0.0-alpha.N.exe` from [Releases](../../releases).
-2. Run the installer. Windows Defender may warn about an unsigned binary.
+2. Run the installer. It is code-signed, but Windows SmartScreen may still warn while the publisher is new; choose *More info → Run anyway*.
 3. Open Redstart Nest. The setup screen asks for this machine's setup code and the Owner credential you want to create. On the host itself, the code is filled in for you. It is also stored in `bootstrap-token.txt` in Nest's configuration folder.
 4. Select a `.gguf` model file and click **Start Server**.
 5. In **Network & access**, choose **Everyone on my network** to make the server reachable from other devices. Create accounts for the people who will use it. The same panel shows the addresses and QR code for connecting from a phone.
@@ -465,7 +465,7 @@ It does not fit entirely in 12 GB of VRAM. llama-server's `--fit` can place some
 Redstart is still alpha software. Some important limitations are:
 
 - **Twig for Android is new.** It has been tested on one phone (Pixel 9 Pro Fold, Android 17). It is sideloaded (not on the Play Store), 64-bit ARM only, and has no local file tools or local MCP servers.
-- **Unsigned installers.** Windows installers can trigger SmartScreen warnings. macOS builds are not notarized.
+- **Signing.** Windows installers are code-signed (Azure Artifact Signing), but SmartScreen may still warn while the publisher builds reputation. macOS builds are ad-hoc signed and not notarized.
 - **Linux runs as a Docker image, and it is new.** It has been run under WSL2 with an RTX 3060 (chat, tools, artifacts, HTTPS from a phone) and on a CPU-only Ubuntu Server VM, not yet on a wide range of hosts. It is x86-64 only. Image generation on a GPU in the container is unverified: the Linux image runtime uses Vulkan, which WSL2 cannot provide. Running Nest on Linux *without* Docker works from a source checkout, but image generation there needs Ubuntu 26.04 or newer for now.
 - **On a Mac, testing is not complete.** Nest installs, updates, runs models and makes images ([Mac testing so far](#mac-testing-so-far)).
 - **The service artifacts are an early draft.** The systemd unit, Windows service procedure and standalone Caddy configuration in `deploy/` have been written and reviewed, but not run as services on real hardware.
