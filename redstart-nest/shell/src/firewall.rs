@@ -5,9 +5,9 @@
 //! Shell" (netsh.exe, Microsoft's) several times and never named Redstart.
 //! Now the daemon asks the shell over the pipe (`firewall-add`), and the shell
 //! starts ITSELF elevated with `--add-firewall-rules <rules>`: one UAC prompt
-//! for every missing rule, naming Redstart Nest. Once the exe is
-//! Authenticode-signed, the prompt also shows a verified publisher. Until
-//! then Windows shows "Publisher: Unknown".
+//! for every missing rule, naming Redstart Nest. Release builds are
+//! Authenticode-signed (tooling/win-sign.mjs), so the prompt shows a verified
+//! publisher. A local build is unsigned and shows "Publisher: Unknown".
 //!
 //! The elevated half trusts nothing it is given. The rules arrive as
 //! base64url JSON from an unelevated caller, so each one is validated again
