@@ -111,6 +111,12 @@ export function createTask(spec) {
     // Nest tools the client switched off for this chat (client-tools.mjs
     // cleanToolLimits); null: none.
     toolLimits: spec.toolLimits ?? null,
+    // The Redstart app that started it (CLIENT_APPS id, tool-placement
+    // detectClientApp), or null. Placement only: it can hide Nest tools its
+    // own tools replace, never grant anything (client-tool placement D5).
+    // Kept for a restart, when the client's tools are gone until it
+    // registers them again.
+    clientApp: typeof spec.clientApp === 'string' ? spec.clientApp : null,
     error: null,
     inFlight: null,
     createdAt: now,

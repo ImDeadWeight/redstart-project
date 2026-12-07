@@ -59,6 +59,7 @@ import {
 import { finishedBeforeRestart, resumeOpenCalls } from './task-resume.mjs'
 import { cleanClientTools, cleanToolLimits, MAX_CLIENT_RESULT_CHARS } from './client-tools.mjs'
 import { sealArtifact } from './artifacts-storage.mjs'
+import { detectClientApp } from './tool-placement.mjs'
 
 // Where they lived before master plan Phase 4 split runOnce; importers keep
 // reading them from here.
@@ -148,6 +149,10 @@ export function _setTestSeams(overrides) {
  *   waitingKind: string | null,
  *   heldApprovals: Set<string>,
  *   done: Promise<void>,
+ *   clientTools: any[],
+ *   clientSinks: { id: number, send: (event: object) => void }[],
+ *   clientWaits: Map<string, { sinkId: number, resolve: (r: any) => void }>,
+ *   clientGoneSince: number | null,
  * }} Live
  */
 /** @type {Map<string, Live>} */
@@ -180,8 +185,10 @@ function pickGeneration(gen) {
  *
  * @param {{ account: object | null, surface?: string | null, storeAccountId: string, conversationId: string,
  *   content: string, generation?: object, timeZone?: string | null, maxTurns?: number,
- *   origin?: 'chat' | 'background' }} req
+ *   origin?: 'chat' | 'background', clientApp?: unknown }} req
  *   origin: 'chat' for a plain Send run on the server; absent means 'background'
+ *   clientApp: the `redstart_client` id the client sent, checked against the
+ *     registry (tool-placement detectClientApp); anything else is ignored
  * @returns {{ ok: true, task: object } | { ok: false, status: number, error: string }}
  */
 export function startTask(req) {
@@ -216,6 +223,10 @@ export function startTask(req) {
     limits: { maxTurns: req.maxTurns },
     timeZone: req.timeZone ?? null,
     toolLimits: limits.limits,
+    // Which Redstart app this is, as a completion decides it: the surface,
+    // the id it sent, then its tools' names. Stored for placement only
+    // (client-tool placement Phase 3, D5).
+    clientApp: detectClientApp({ surface: req.surface, declared: req.clientApp, toolNames: client.tools.map((x) => x.name) }),
   })
   // The record carries the sampling settings for every later turn and for a
   // restart: the client that sent them may never be back.
@@ -371,11 +382,14 @@ export function attachClient(id, send = () => {}) {
   if (!l) return () => {}
   const sink = { id: nextSinkId++, send }
   l.clientSinks.push(sink)
+  l.clientGoneSince = null
   let closed = false
   return () => {
     if (closed) return
     closed = true
     l.clientSinks = l.clientSinks.filter((s) => s !== sink)
+    // The last stream closed: the clock for D7 starts (task-ports clientPresent).
+    if (l.clientSinks.length === 0) l.clientGoneSince = Date.now()
     for (const [callId, wait] of l.clientWaits) {
       if (wait.sinkId !== sink.id) continue
       l.clientWaits.delete(callId)
@@ -436,6 +450,9 @@ function launch(id, { recovered = false, clientTools = [] } = {}) {
     // The client-executor port (master plan 7.1): what the client runs, how
     // many of its streams are open, and the calls waiting on it.
     clientTools, clientSinks: [], clientWaits: new Map(),
+    // When the last client stream closed, or launch time until one opens
+    // (task-ports clientPresent, client-tool placement D7).
+    clientGoneSince: Date.now(),
   }
   live.set(id, l)
   l.done = run(id, l, { recovered }).catch((err) => {
