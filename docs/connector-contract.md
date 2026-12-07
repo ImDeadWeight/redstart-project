@@ -129,6 +129,11 @@ The gateway rewrites the request before forwarding:
   `GET /projects`). Nest adds that project's instructions and memories to the
   prompt. An id the caller can't read adds nothing; the field is consumed and
   never forwarded
+- `redstart_client` — which Redstart app is sending (`twig`, `yellowscript`),
+  checked against Nest's registry of apps. It decides which of Nest's file
+  tools the model sees beside the app's own (§5, "Apps that bring their own
+  tools"). It can only take tools out of this request, never add one; an id
+  the registry doesn't know is ignored. Consumed and never forwarded
 - unknown extra fields are tolerated and ignored, so a newer connector can
   talk to an older Nest
 
@@ -233,6 +238,64 @@ Surfaces: `nest-chat`, `twig`, `blueprints`, `yellowscript`, `greenhouse`.
 A registered surface may have no behavioural text yet — `greenhouse` does not —
 in which case it authenticates normally and contributes nothing to the prompt.
 
+### Apps that bring their own tools
+
+Some apps send the model tools that do a job Nest also does: Twig's `fs_*`
+tools work in a folder on the user's PC, and Yellowscript's `ys_*` tools work
+in the open VS Code workspace. Without a rule, the model gets two `read_file`s
+for two machines and has to guess. Nest applies one rule, from declarations on
+both sides.
+
+**Nest's tools declare their job.** Each file tool carries it on `tools/list`
+as `_meta['redstart/job']`: `file.read`, `file.list`, `file.search`,
+`file.write`, `file.edit`, `file.mkdir`, `file.delete`, `image.view`. A tool
+with no counterpart has no job and no key.
+
+**Apps are declared in Nest's registry** (`CLIENT_APPS` in
+`redstart-nest/daemon/tools-definitions.mjs`). Each entry gives its tool
+names, where its file tools act (`filesystem`), the job of each of its tools,
+and one of two modes:
+
+| Mode | App | What the model sees |
+|---|---|---|
+| `add` | Twig | both sets, and a prompt paragraph saying which tools act on the user's computer and which on the server |
+| `replace` | Yellowscript | one tool per job: a Nest tool whose job a present app tool does is hidden. The app reaches Nest's files itself, through paths that start with `nest:` (`nestPaths.prefix`) |
+
+An app that isn't in the registry is treated as any other MCP client: both
+sets are shown and nothing is said about where they run.
+
+**How Nest knows the app.** On a completion, the first of these that names a
+registered app:
+
+1. the credential's surface (a `yellowscript` client key);
+2. `redstart_client` in the body;
+3. the app's tool names in `tools` (for builds that send no id).
+
+On an MCP session, which has no completion body, the client declares itself at
+`initialize`:
+
+```json
+{ "capabilities": { "experimental": { "redstart/client": { "id": "yellowscript", "tools": ["ys_read_file"] } } } }
+```
+
+`tools` is optional; without it the session is taken to have all the app's
+registered tools. `search_tools` then leaves hidden tools out, and `call_tool`
+or an exact-name search for one answers with the app's tool for that job.
+`POST /tasks` takes `redstart_client` too, and a background task follows the
+same rule.
+
+**The app's tools must be present.** An app counts only when its file tools
+are in the request. Twig with no folder granted, or on Android, sends no
+`fs_*` tools, and nothing changes. When a task's client has had no event
+stream open for 10 minutes, the client's tools leave the task's list and the
+Nest tools they hid come back.
+
+**Identity only narrows.** The id is not authenticated, and doesn't need to
+be: it can hide tools from the sender's own request and choose the words the
+prompt uses for them. It never grants a tool, a path or a permission. Hiding
+is not a ban: `tools/list` still lists a hidden tool, and the app may call it
+directly (Yellowscript's `nest:` routing does exactly that).
+
 ---
 
 ## 6. Conversations
@@ -291,4 +354,6 @@ assistant's background tasks, a different thing).
 - [ ] Sends `redstart_mode` as an ID from `/prompt-modes`, never prose
 - [ ] Reads privacy text from `/egress` rather than hardcoding it
 - [ ] Tolerates unknown fields in responses (forward compatibility)
+- [ ] If it brings tools for a job Nest does: registered in `CLIENT_APPS`, and
+      sends `redstart_client` (or declares `redstart/client` on its MCP session)
 - [ ] Does not address llama-server on `port + 1`

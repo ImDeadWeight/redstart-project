@@ -66,7 +66,13 @@ Two rules come out of that:
 2. Register the app in `CLIENT_APPS` in `redstart-nest/daemon/tools-definitions.mjs`, listing
    every tool name. This is what lets an admin ban the app's whole set by naming the app, and it is
    what the collision test checks against.
-3. Run `npm run test:security` in `redstart-nest`. A collision fails the build.
+3. If any of its tools does a job a Nest tool does (reading, listing, searching, writing,
+   editing or deleting files, making folders, viewing images), declare it: the entry's `tools`
+   maps the tool to its job (`TOOL_JOBS`), and `filesystem` and `mode` say where it acts and
+   whether it sits beside Nest's tools (`add`) or takes their place (`replace`). See
+   [connector-contract §5](connector-contract.md#5-surface-identity), "Apps that bring their own
+   tools". The test checks every declared job is one Nest has.
+4. Run `npm run test:security` in `redstart-nest`. A collision fails the build.
 
 Registering the app also makes it appear in **Tools → Banned Tools** automatically.
 
@@ -107,6 +113,12 @@ Don't. If a client app genuinely needs a tool that does what a Nest tool does, t
 usually that it should call the Nest one. If it truly must run locally — the Twig case, where the
 whole point is acting on the user's own machine rather than the server's — the local one takes the
 app prefix and both remain individually nameable.
+
+Which of the two the model then sees is not decided by names either. Nest's file tools declare
+their job in `_meta['redstart/job']`, and the app's registry entry declares its tools' jobs, so
+one placement rule (`tool-placement.mjs`) either shows both with words for where each acts (Twig)
+or hides Nest's tool for that job (Yellowscript, which reaches Nest's files through `nest:`
+paths). A client keeps no list of Nest names to hide; that was rule 1 above, broken again.
 
 ---
 
