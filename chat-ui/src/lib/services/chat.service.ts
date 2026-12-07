@@ -1,5 +1,6 @@
 import { getJsonHeaders } from '$lib/utils/api-headers';
 import { resolveApiPath } from '$lib/utils/api-fetch';
+import { redstartClientId } from '$lib/utils/twig';
 import { isAbortError } from '$lib/utils/abort';
 import {
 	API_CHAT,
@@ -273,6 +274,11 @@ export class ChatService {
 		// knows that from a login session, but with login off there is no
 		// credential to say so (master plan Phase 1). Stripped.
 		requestBody.redstart_retrieval = true;
+
+		// Redstart-only field: which Redstart app this is, so Nest's placement
+		// rule knows Twig by declaration rather than by its fs_* names. Stripped.
+		const client = redstartClientId();
+		if (client) requestBody.redstart_client = client;
 
 		if (temperature !== undefined) requestBody.temperature = temperature;
 		if (max_tokens !== undefined) {

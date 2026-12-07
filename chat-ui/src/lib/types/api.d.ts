@@ -278,6 +278,12 @@ export interface ApiChatCompletionRequest {
 	 * Stripped by the gateway.
 	 */
 	redstart_retrieval?: boolean;
+	/**
+	 * Redstart-only: the Redstart app sending this request ('twig'), checked
+	 * against Nest's client registry to place file tools. It can only hide
+	 * tools from its own request, never add one. Stripped by the gateway.
+	 */
+	redstart_client?: string;
 }
 
 export interface ApiChatCompletionToolCallFunctionDelta {
