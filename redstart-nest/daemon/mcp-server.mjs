@@ -42,7 +42,7 @@ import * as redstartInfoTool from './redstart-info-tool.mjs'
 import * as launchProfileTool from './launch-profile-tool.mjs'
 import { mcpAppOrigin } from './artifact-session-origin.mjs'
 import { getConversation } from './conversations-storage.mjs'
-import { canWrite, getProject, isProjectId } from './projects-storage.mjs'
+import { getProject, isProjectId } from './projects-storage.mjs'
 import { isWellFormedConversationId } from './conversation-workspace.mjs'
 import * as searchToolsProvider from './search-tools-provider.mjs'
 import * as interactionTools from './interaction-tools.mjs'
@@ -55,10 +55,13 @@ import {
   META_CAPABILITY_KEY,
   META_CLASS_KEY,
   META_DEFERRED_KEY,
+  META_JOB_KEY,
+  toolJob,
   approvalRule,
   isApprovalEnforced,
 } from './tools-definitions.mjs'
 import { retrievalEnabled } from './tool-filter.mjs'
+import { sessionPlacement } from './tool-placement.mjs'
 import { isDeferredTool } from './tool-deferral.mjs'
 import { toolTextArm, toolTextArmDeclared, withArmText } from './tool-text-arms.mjs'
 import { logEvent, logPolicy } from './logger.mjs'
@@ -267,6 +270,9 @@ function annotateTool(tool, cfg) {
       ...(tool._meta || {}),
       [META_CAPABILITY_KEY]: capabilityForTool(tool.name),
       [META_CLASS_KEY]: cls,
+      // The job, for a tool that has one (TOOL_JOBS), so a Redstart app
+      // matches its own tools to Nest's without a table of its own.
+      ...(toolJob(tool.name) ? { [META_JOB_KEY]: toolJob(tool.name) } : {}),
       // Approvals (agent-runtime Phase 2): the rule, and whether this server
       // refuses an unapproved call, so a client can show its card first.
       [APPROVAL_RULE_META_KEY]: approvalRule(tool.name),
@@ -308,18 +314,27 @@ export function verifiedConversationId(account, claimed) {
 // Yellowscript keeps its chats in the editor, so it cannot name a stored
 // conversation; it sends the workspace's linked project as
 // params._meta['redstart/projectId'] instead. Like the conversation id it is
-// a CLAIM: it must be a project this account may write, or it resolves to
+// a CLAIM: it must be a project this account may read, or it resolves to
 // none. A forged id resolves inside the caller's own scope (getProject never
-// returns another account's project). Tools take the conversation's project
-// first (projects-storage projectForCall).
+// returns a project the caller cannot read). Tools take the conversation's
+// project first (projects-storage projectForCall).
+//
+// READ, NOT WRITE (client-tool placement plan, Phase 0, 2026-12-07). This
+// used to require write, so a project's viewer in Yellowscript saw the
+// notebook index and project memories in the prompt (completion-prompt
+// resolveProject takes any member) while every notebook and memory call
+// failed as "outside a project". A stored chat's project has always reached
+// its viewers, so every tool that writes to a project already checks write
+// itself: notebook-tool, memory-tool, project-paths (project/ writes),
+// artifacts-storage createArtifact and the assignments store. A
+// client-named project now goes through those same checks.
 // ---------------------------------------------------------------------------
 export const META_PROJECT_KEY = 'redstart/projectId'
 
 export function verifiedProjectId(account, claimed) {
   if (!isProjectId(claimed)) return null
   if (!account && getAuthRequired()) return null
-  const project = getProject(account, claimed)
-  return project && canWrite(project, account) ? project.id : null
+  return getProject(account, claimed)?.id ?? null
 }
 
 let mcpServer = null
@@ -467,6 +482,11 @@ async function handleRpc(msg, send, ctx = { account: null }) {
     // is never offered a host-resolved tool.
     if (ctx.session) ctx.session.hostTools = interactionTools.hostToolsDeclared(params)
     if (ctx.session) ctx.session.toolTextArm = toolTextArmDeclared(params)
+    // Which Redstart app this session is, and so which of Nest's tools
+    // search_tools and call_tool keep from the model (tool-placement.mjs).
+    // tools/list is unchanged: hiding is the model's view, not a ban, and
+    // the app may call a hidden tool directly (plan D4).
+    if (ctx.session) ctx.session.placement = sessionPlacement(params, ctx.surface)
     send({ jsonrpc: '2.0', id, result: {
       protocolVersion: '2024-11-05',
       // prompts = the account's workflows (workflows-storage.mjs). chat-ui's
@@ -652,7 +672,7 @@ export function startMcpServer(port, config, { bindHost = '127.0.0.1' } = {}) {
       const session = { hostTools: [], toolTextArm: null, appOrigin: mcpAppOrigin(req.headers, listeningPort) }
 
       transport.onmessage = async (message, extra) => {
-        const ctx = { account: extra.authInfo?.account ?? null, session }
+        const ctx = { account: extra.authInfo?.account ?? null, surface: extra.authInfo?.surface ?? null, session }
         await handleRpc(message, (response) => {
           transport.send(response).catch((err) => {
             console.error('MCP response send error:', err)

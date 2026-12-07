@@ -265,6 +265,41 @@ export const HOST_RESOLVED_TOOL_NAMES = ['ask_user', 'update_plan', 'artifact_ch
 // policy set in mcp-server.mjs). Plugins are deliberately absent here.
 export const CAPABILITY_TOOL_NAMES = BUILTIN_CAPABILITY_TOOL_NAMES
 
+// ---------------------------------------------------------------------------
+// Tool jobs: what a tool does, and where it acts (client-tool placement plan
+// §1, D1).
+//
+// A Redstart app can bring its own tool for a job Nest also does: Twig reads
+// files in a folder on the user's PC, Yellowscript in the VS Code workspace.
+// The job is how Nest matches the two, so one rule (tool-placement.mjs, plan
+// Phase 2) decides what the model sees, instead of each app keeping its own
+// table. Only jobs an app can also do are listed. A tool with no entry has no
+// job, and placement never hides it.
+//
+// place: 'server' is every Nest tool's. An app's tools act in the place its
+// CLIENT_APPS entry declares (filesystem).
+//
+// Sent on tools/list as _meta['redstart/job'] (META_JOB_KEY), so a client
+// reads it instead of keeping a copy.
+// ---------------------------------------------------------------------------
+export const JOBS = Object.freeze(['file.read', 'file.list', 'file.search', 'file.write', 'file.edit', 'file.mkdir', 'file.delete', 'image.view'])
+
+export const TOOL_JOBS = Object.freeze({
+  read_file:        { job: 'file.read',   place: 'server' },
+  list_files:       { job: 'file.list',   place: 'server' },
+  search_files:     { job: 'file.search', place: 'server' },
+  write_file:       { job: 'file.write',  place: 'server' },
+  edit_file:        { job: 'file.edit',   place: 'server' },
+  create_directory: { job: 'file.mkdir',  place: 'server' },
+  delete_file:      { job: 'file.delete', place: 'server' },
+  view_image:       { job: 'image.view',  place: 'server' },
+})
+
+/** A Nest tool's job, or null when it has none. */
+export function toolJob(name) {
+  return Object.hasOwn(TOOL_JOBS, name) ? TOOL_JOBS[name].job : null
+}
+
 // Tools contributed by Redstart CLIENT APPLICATIONS — Twig today; Blueprints,
 // Greenhouse and Yellowscript as they grow tools.
 //
@@ -278,6 +313,23 @@ export const CAPABILITY_TOOL_NAMES = BUILTIN_CAPABILITY_TOOL_NAMES
 // exactly as `file_system` expands to the capability's tools. Every name must
 // carry its app prefix and must not collide with a Nest tool name — see
 // docs/tool-namespacing.md, enforced by scripts/test-tool-namespacing.mjs.
+//
+// SELF-DESCRIPTION (client-tool placement plan §2, D2, D3). Each app also says
+// where its tools act and how they relate to Nest's:
+//   filesystem  { kind, label }: the place its file tools act. The label is
+//               the words the prompt uses for it.
+//   mode        'add': the app's place is a second place beside the server's,
+//               and both tool sets stay (Twig). 'replace': the app's place is
+//               where the work is, and a Nest tool whose job the app's tools
+//               do leaves the model's view (Yellowscript).
+//   tools       the app's tool → its job, or jobs (TOOL_JOBS). Only tools
+//               whose job Nest also does; the rest have none.
+//   nestPaths   { prefix }: how the app's own tools spell a path on Nest
+//               (D4, U2), for an app that routes Nest paths itself.
+// An app that is not listed here is a non-Redstart client: Nest assumes
+// nothing about it, hides nothing and makes no locality claim (D2).
+// Identity only narrows (D5): nothing here grants a tool, a path or a
+// permission.
 export const CLIENT_APPS = [
   {
     id: 'twig',
@@ -285,6 +337,20 @@ export const CLIENT_APPS = [
     // Said plainly because this is the one tool set in the system that acts on
     // a machine the server does not control and cannot police.
     description: 'Read, write and delete files on the user\'s own PC, in a folder they granted inside Twig. These run on that machine, not on this server, so no server-side policy applies to them — banning is the only control.',
+    // The label is the prompt's own words (system-prompt buildLocality: "in
+    // <label>"), so it reads after "the USER'S OWN computer".
+    filesystem: { kind: 'granted-folder', label: 'a folder they granted to the Redstart desktop app' },
+    mode: 'add',
+    // fs_get_file_info has no job: Nest has no tool for it.
+    tools: {
+      fs_read_file: 'file.read',
+      fs_list_directory: 'file.list',
+      fs_search_files: 'file.search',
+      fs_write_file: 'file.write',
+      fs_edit_file: 'file.edit',
+      fs_create_directory: 'file.mkdir',
+      fs_delete_file: 'file.delete',
+    },
     toolNames: [
       'fs_read_file',
       'fs_write_file',
@@ -317,7 +383,99 @@ export const CLIENT_APPS = [
       fs_delete_file: 'destructive',
     },
   },
+  {
+    // Redstart Yellowscript, the VS Code extension (client-tool placement
+    // plan, Phase 1). Its ys_* tools act in the workspace open in the editor,
+    // on the machine VS Code runs on. Registered so an admin can block the set
+    // by name like Twig's, and so Nest knows which of its own tools they
+    // replace (tool-placement.mjs). Yellowscript leaves the same tools out
+    // of its own merge by their `_meta['redstart/job']`, and reaches them for
+    // a `nest:` path through its ys_* tools (its src/tools/nest-routing.ts,
+    // plan Phase 4).
+    // With its class known, ys_delete_file is in the line that says each
+    // destructive call is approved by the app (system-prompt
+    // buildToolPolicy), which is true there.
+    id: 'yellowscript',
+    name: 'Redstart Yellowscript — workspace tools',
+    description: 'Read, search, edit and delete files in the workspace open in VS Code, and run commands there, on the machine VS Code runs on. They run there, not on this server, so no server-side policy applies to them — banning is the only control.',
+    // Every tool the extension can offer, the ones it adds only with a
+    // language server (ys_find_symbol, ys_references) or a host feature
+    // (ys_process, ys_check_page) included, so a ban covers them all.
+    toolNames: [
+      'ys_read_file',
+      'ys_view_image',
+      'ys_list_directory',
+      'ys_glob',
+      'ys_grep',
+      'ys_outline',
+      'ys_find_symbol',
+      'ys_references',
+      'ys_diagnostics',
+      'ys_editor_context',
+      'ys_check_page',
+      'ys_write_file',
+      'ys_edit_file',
+      'ys_replace',
+      'ys_move_file',
+      'ys_note',
+      'ys_delete_file',
+      'ys_run_command',
+      'ys_process',
+    ],
+    filesystem: { kind: 'workspace', label: 'the workspace open in VS Code' },
+    mode: 'replace',
+    // ys_write_file creates the folders a new file needs, so it does
+    // create_directory's job too. ys_view_image (placement Phase 4) looks at
+    // a workspace image, and a nest: path reaches view_image through it.
+    tools: {
+      ys_read_file: 'file.read',
+      ys_view_image: 'image.view',
+      ys_list_directory: 'file.list',
+      ys_glob: 'file.search',
+      ys_grep: 'file.search',
+      ys_write_file: ['file.write', 'file.mkdir'],
+      ys_edit_file: 'file.edit',
+      ys_replace: 'file.edit',
+      ys_delete_file: 'file.delete',
+    },
+    nestPaths: { prefix: 'nest:' },
+    // Yellowscript's own approval tiers (its src/tools/approval.ts): reads run
+    // unasked, writes go through diff review, a delete is never auto-approved,
+    // and a command is asked about every time.
+    classes: {
+      ys_read_file: 'read',
+      ys_view_image: 'read',
+      ys_list_directory: 'read',
+      ys_glob: 'read',
+      ys_grep: 'read',
+      ys_outline: 'read',
+      ys_find_symbol: 'read',
+      ys_references: 'read',
+      ys_diagnostics: 'read',
+      ys_editor_context: 'read',
+      ys_check_page: 'read',
+      ys_write_file: 'write',
+      ys_edit_file: 'write',
+      ys_replace: 'write',
+      ys_move_file: 'write',
+      ys_note: 'write',
+      ys_delete_file: 'destructive',
+      ys_run_command: 'execute',
+      ys_process: 'execute',
+    },
+  },
 ]
+
+/** A registered Redstart app by id, or null (a non-Redstart client). */
+export function clientAppById(id) {
+  return CLIENT_APPS.find((app) => app.id === id) ?? null
+}
+
+/** The jobs one of an app's tools does, as a list ([] when it has none). */
+export function clientToolJobs(app, name) {
+  const jobs = app?.tools && Object.hasOwn(app.tools, name) ? app.tools[name] : null
+  return jobs === null ? [] : Array.isArray(jobs) ? jobs : [jobs]
+}
 
 export const CLIENT_APP_TOOL_NAMES = Object.fromEntries(
   CLIENT_APPS.map((app) => [app.id, app.toolNames]),
@@ -637,6 +795,10 @@ export const META_CLASS_KEY = 'redstart/class'
 // Phase 3.1): it is reached through search_tools and call_tool. Absent
 // otherwise, including whenever the catalog mode is off.
 export const META_DEFERRED_KEY = 'redstart/deferred'
+// The tool's job (TOOL_JOBS), on a tool that has one; absent otherwise. A
+// Redstart app matches its own tools to Nest's by it (client-tool placement
+// plan §1).
+export const META_JOB_KEY = 'redstart/job'
 // A HUMAN LABEL for where a tool came from — "ComfyUI", not "comfyui_mcp".
 // Display only, and deliberately separate from META_CAPABILITY_KEY, which is
 // the id every policy decision keys on. A label is allowed to be ambiguous or

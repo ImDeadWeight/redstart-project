@@ -1212,6 +1212,85 @@ await test('🔒 two clients connected: the call goes to ONE of them, so a secon
   ;(b.length ? detachA : detachB)()
 })
 
+console.log('\n-- placement in a task (client-tool placement Phase 3) --')
+
+const ys = (name) => ({ name, description: name, inputSchema: { type: 'object', properties: { path: { type: 'string' } } } })
+const YS_TOOLS = [ys('ys_read_file'), ys('ys_list_directory'), ys('ys_run_command')]
+const offeredIn = (body) => body.tools.map((x) => x.function.name)
+const withCallToolToo = { toolCatalogFor: async () => [...TOOLS, { name: 'call_tool', description: 'call_tool', inputSchema: { type: 'object', properties: {} } }] }
+
+await test('🔒 Yellowscript\'s tools in a task: the Nest tool they replace is not offered, and a call to it by name is refused, not run', async () => {
+  const w = fakeWorld([call('c1', 'read_file', { path: 'a.md' }), say('ok')], withCallToolToo)
+  const t = start(newConversation(), 'x', { clientTools: YS_TOOLS })
+  await waitFor(() => ended(t.id), 'end')
+  const offered = offeredIn(w.bodies[0])
+  assert(!offered.includes('read_file'), `read_file was offered beside ys_read_file: ${offered}`)
+  assert(offered.includes('delete_file'), 'a Nest tool no present ys_ tool replaces was hidden (no ys_delete_file here)')
+  assert(offered.includes('ys_read_file') && offered.includes('call_tool'), `too much removed: ${offered}`)
+  assert(!w.calls.some((c) => c.name === 'read_file'), 'the hidden tool ran')
+  assert(/ys_read_file/.test(toolMsg(w.bodies[1])) && /nest:/.test(toolMsg(w.bodies[1])), `refusal: ${toolMsg(w.bodies[1])}`)
+  eq(store.getTask(t.id).clientApp, 'yellowscript', 'the app on the record')
+  eq(w.bodies[0].redstart_client, 'yellowscript', 'the gateway is told the same app')
+})
+
+await test('🔒 call_tool and search_tools in a Yellowscript task carry the placement, so the provider can refuse a hidden target', async () => {
+  const w = fakeWorld([call('c1', 'call_tool', { name: 'read_file', arguments: { path: 'a.md' } }), say('ok')], withCallToolToo)
+  const t = start(newConversation(), 'x', { clientTools: YS_TOOLS })
+  await waitFor(() => ended(t.id), 'end')
+  const sent = w.calls.find((c) => c.name === 'call_tool')
+  // The provider's refusal from that session is test-tool-placement's (Phase 2).
+  assert(sent?.opts?.session?.placement?.hidden?.has('read_file'), 'call_tool ran with no placement to refuse by')
+  eq(sent.opts.session.placement.insteadOf.read_file, ['ys_read_file'], 'the replacement the refusal names')
+})
+
+await test('Twig adds and an unknown client claims nothing: no Nest tool is hidden; a forged or unknown id only ever narrows', async () => {
+  const twig = fakeWorld([say('ok')])
+  const t1 = start(newConversation(), 'x', { clientTools: [FS_READ] })
+  await waitFor(() => ended(t1.id), 'end')
+  assert(offeredIn(twig.bodies[0]).includes('read_file') && offeredIn(twig.bodies[0]).includes('fs_read_file'), 'Twig lost a tool')
+  eq(store.getTask(t1.id).clientApp, 'twig', 'Twig detected by its tools')
+
+  const other = fakeWorld([say('ok')])
+  const t2 = start(newConversation(), 'x', { clientTools: [ys('editor_read')], clientApp: 'not-an-app' })
+  await waitFor(() => ended(t2.id), 'end')
+  assert(offeredIn(other.bodies[0]).includes('read_file'), 'an unknown client hid a Nest tool')
+  eq(store.getTask(t2.id).clientApp, null, 'an id outside the registry is ignored')
+  assert(!('redstart_client' in other.bodies[0]), 'an unknown app was named to the gateway')
+
+  // Claiming to be Yellowscript with none of its tools: no place, nothing hidden (D6).
+  const forged = fakeWorld([say('ok')])
+  const t3 = start(newConversation(), 'x', { clientApp: 'yellowscript' })
+  await waitFor(() => ended(t3.id), 'end')
+  eq(offeredIn(forged.bodies[0]).sort(), TOOLS.map((x) => x.name).sort(), 'a bare claim changed the list')
+})
+
+await test('🔒 D7: a client gone longer than a call waits takes its tools with it, and the Nest tool they hid comes back', async () => {
+  let release
+  const attached = new Promise((r) => { release = r })
+  const w = fakeWorld([call('c1', 'ys_read_file', { path: 'a.md' }), say('ok')], {
+    // The first turn waits for the test's client, so it is surely there.
+    toolCatalogFor: async () => { await attached; return TOOLS },
+    clientGraceMs: 0,
+  })
+  const t = start(newConversation(), 'x', { clientTools: YS_TOOLS })
+  const requests = []
+  const detach = runner.attachClient(t.id, (e) => requests.push(e))
+  release()
+  await waitFor(() => requests.some((e) => e.type === 'client_request'), 'the client call')
+  detach()
+  await waitFor(() => ended(t.id), 'end')
+  const [first, second] = [offeredIn(w.bodies[0]), offeredIn(w.bodies[1])]
+  assert(first.includes('ys_read_file') && !first.includes('read_file'), `turn 1: ${first}`)
+  assert(second.includes('read_file') && !second.some((n) => n.startsWith('ys_')), `turn 2, client gone: ${second}`)
+})
+
+await test('POST /tasks carries redstart_client to the record', async () => {
+  fakeWorld([say('ok')])
+  const r = await taskRoute('POST', '/tasks', { conversationId: newConversation(), content: 'go', clientTools: [FS_READ], redstart_client: 'twig' })
+  eq([r.status, store.getTask(r.json.id).clientApp], [201, 'twig'], 'route')
+  await waitFor(() => ended(r.json.id), 'end')
+})
+
 await test('which paths are ours', () => {
   const id = '0f8fad5b-d9cb-469f-a165-70867728950e'
   eq(['/tasks', `/tasks/${id}`, `/tasks/${id}/events`, `/tasks/${id}/answer`, `/tasks/${id}/nope`, '/tasks/abc', '/tasksx'].map(isTaskRoute),

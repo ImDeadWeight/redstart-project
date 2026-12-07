@@ -4,6 +4,7 @@ import { keywordSearch, rankForSearch, retrievalEnabled, SEARCH_FLOORS } from '.
 import { DISCOVERY_TOOL_NAMES, toolSearchResult } from './tool-retrieval.mjs'
 import { toolMetadata } from './tool-metadata.mjs'
 import { approvalRule, HOST_RESOLVED_TOOL_NAMES } from './tools-definitions.mjs'
+import { hiddenToolText } from './tool-placement.mjs'
 
 // =============================================================================
 // Redstart Nest — the catalog's two tools: search_tools and call_tool
@@ -117,10 +118,23 @@ export async function callTool(name, args, cfg, ctx) {
   } catch (err) {
     return errorResult(`The tool catalog could not be read: ${err.message}`)
   }
-  // Never offer a discovery tool as a result of discovery.
-  const searchable = (catalog ?? []).filter(t => t && !DISCOVERY_TOOL_NAMES.includes(t.name))
+  // Never offer a discovery tool as a result of discovery. Nor a tool the
+  // session's app does itself (tool-placement.mjs, client-tool placement
+  // Phase 2): the model's list, its catalog line, search and call_tool all
+  // follow one decision, so a search never offers what call_tool refuses.
+  const placement = ctx?.session?.placement ?? null
+  const hidden = placement?.hidden ?? null
+  const searchable = (catalog ?? []).filter(t => t && !DISCOVERY_TOOL_NAMES.includes(t.name) && !hidden?.has(t.name))
 
-  if (name === 'search_tools') return search(searchable, args)
+  if (name === 'search_tools') {
+    // Asked for by its exact name: say whose tool does that job here, rather
+    // than "no tool by that name", which reads as the job being impossible.
+    const query = typeof args?.query === 'string' ? args.query.trim() : ''
+    if (hidden?.has(query)) return textResult(hiddenToolText(query, placement))
+    return search(searchable, args)
+  }
+  const target = typeof args?.name === 'string' ? args.name.trim() : ''
+  if (hidden?.has(target)) return errorResult(hiddenToolText(target, placement))
   return proxyCall(searchable, args, ctx)
 }
 

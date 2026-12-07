@@ -89,6 +89,9 @@ export async function handleTaskRoute(req, res, urlPath, who) {
           clientTools: body.clientTools,
           // Nest tools the client switched off for this chat.
           toolLimits: body.toolLimits,
+          // Which Redstart app this is, as on a completion (client-tool
+          // placement §3): an id checked against the registry, placement only.
+          clientApp: body.redstart_client,
           // A plain Send ('chat') or a background task (the default).
           origin: body.origin,
           timeZone: who.timeZone ?? null,

@@ -41,6 +41,7 @@ import * as ledger from './approval-ledger.mjs'
 import { beginCompletion } from './completion-activity.mjs'
 import { logEvent } from './logger.mjs'
 import { CLIENT_CALL_TIMEOUT_MS, clientUnavailable } from './client-tools.mjs'
+import { detectClientApp, hiddenToolText, placementFor } from './tool-placement.mjs'
 
 /** chat-ui's DEFAULT parser patterns (the bench uses the same). */
 export const FALLBACK_PARSER_PATTERNS = ['braces', 'xml', 'fn', 'json']
@@ -90,6 +91,23 @@ export function sleep(ms, signal) {
     function done() { clearTimeout(t); signal?.removeEventListener('abort', done); resolve() }
     signal?.addEventListener('abort', done, { once: true })
   })
+}
+
+/**
+ * Whether the task's client still counts as there (client-tool placement
+ * D7): an event stream is open, or the last one closed (or none has opened
+ * yet) less than a call's wait ago (seams.clientGraceMs, CLIENT_CALL_TIMEOUT_MS).
+ * Past that, its tools leave the list and any Nest tool they hid comes back
+ * for the remaining turns: one re-prefill, better than a task with no file
+ * tools. A restart has no client tools at all until it registers again.
+ *
+ * @param {{ clientTools?: any[], clientSinks?: any[], clientGoneSince?: number | null }} l
+ * @param {{ clientGraceMs?: number }} seams a test shortens the wait
+ */
+export function clientPresent(l, seams = {}) {
+  if (!(l.clientTools?.length > 0)) return false
+  if (l.clientSinks?.length > 0 || l.clientGoneSince == null) return true
+  return Date.now() - l.clientGoneSince < (seams.clientGraceMs ?? CLIENT_CALL_TIMEOUT_MS)
 }
 
 export function preview(text) {
@@ -247,7 +265,7 @@ export function createPass({ task, l, conv, generation, seams }) {
     /** The id the next message hangs under. */
     tip: tipId,
     /** Per pass: who, which tools, set at the start of every turn. */
-    turnCtx: { account: null, toolNames: new Set(), mcpTools: [], model: null, clientToolNames: new Set(), config: null, switchedOff: () => false },
+    turnCtx: { account: null, toolNames: new Set(), mcpTools: [], model: null, clientToolNames: new Set(), config: null, switchedOff: () => false, placement: placementFor() },
     /** call id → approval id the person granted for it */
     approved: new Map(),
     /** Artifact ids whose draft this pass wrote; sealed when it ends (task-runner). */
@@ -334,18 +352,29 @@ export function createPass({ task, l, conv, generation, seams }) {
   async function loadTools(account) {
     const catalog = await seams.toolCatalogFor(account, { hostTools: TASK_HOST_TOOLS })
     const nest = new Set(catalog.map((x) => x.name))
+    const t = store.getTask(task.id)
     // Nest tools the client switched off for this chat, as its own loop
     // would leave them out (cleanToolLimits). The task's own two stay.
-    const limits = store.getTask(task.id)?.toolLimits
+    const limits = t?.toolLimits
     const excluded = new Set(limits?.exclude ?? [])
     const switchedOff = (name) => nest.has(name) && !HOST_TOOL_NAMES.has(name) && (limits?.nest === false || excluded.has(name))
-    const tools = catalog.filter((x) => !switchedOff(x.name))
     // The client's own tools (master plan 7.1), after Nest's: a name that is
-    // one of Nest's is dropped, never a replacement for it.
-    const client = (l.clientTools ?? []).filter((t) => !nest.has(t.name))
+    // one of Nest's is dropped, never a replacement for it. Only while the
+    // client is there (D7, clientPresent): one gone longer than a call waits
+    // for it takes its tools with it, and with them the place they made.
+    const client = clientPresent(l, seams) ? (l.clientTools ?? []).filter((x) => !nest.has(x.name)) : []
+    // PLACEMENT (client-tool placement plan §4, Phase 3), the gateway's rule
+    // over the same names: a Nest tool whose job the app's present tools do
+    // leaves the model's list, its catalog, search_tools and call_tool. The
+    // app is the task's surface, then the id it started with, then its
+    // tools' names (detectClientApp). Narrowing only (D5).
+    const names = [...catalog.filter((x) => !switchedOff(x.name)).map((x) => x.name), ...client.map((x) => x.name)]
+    const placement = placementFor({ clientApp: detectClientApp({ surface: t?.surface, declared: t?.clientApp, toolNames: names }), toolNames: names })
+    const tools = catalog.filter((x) => !switchedOff(x.name) && !placement.hidden.has(x.name))
     pass.turnCtx.switchedOff = switchedOff
+    pass.turnCtx.placement = placement
     pass.turnCtx.mcpTools = [...tools, ...client]
-    pass.turnCtx.clientToolNames = new Set(client.map((t) => t.name))
+    pass.turnCtx.clientToolNames = new Set(client.map((x) => x.name))
     pass.turnCtx.toolNames = new Set([...tools.map((x) => x.name), ...pass.turnCtx.clientToolNames])
   }
 
@@ -512,6 +541,9 @@ export function modelPort(pass) {
           ...Object.fromEntries(GENERATION_KEYS.filter((k) => generation[k] !== undefined).map((k) => [k, generation[k]])),
           ...(conv.promptMode ? { redstart_mode: conv.promptMode } : {}),
           ...(conv.projectId ? { redstart_project: conv.projectId } : {}),
+          // The app the task started from, so the gateway's placement reads
+          // the same app loadTools did (client-tool placement Phase 3).
+          ...(t.clientApp ? { redstart_client: t.clientApp } : {}),
           // As chat-ui sends it. The gateway ignores it since master plan
           // 3.3 (it keyed per-turn selection), and consumes it.
           ...(t.conversationId ? { redstart_conversation_id: t.conversationId } : {}),
@@ -574,6 +606,10 @@ export function toolsPort(pass) {
       const target = name === 'call_tool' ? callToolTargetOf(call) : null
       const off = turnCtx.switchedOff(name) ? name : target && turnCtx.switchedOff(target.name) ? target.name : null
       if (off) return { text: `Error: ${off} is switched off in this chat, so it was not run.`, isError: true }
+      // Hidden by placement: the app's own tool does that job here. Through
+      // call_tool and search_tools the same answer comes from the provider,
+      // which reads the placement off the session handed to callToolAs.
+      if (turnCtx.placement.hidden.has(name)) return { text: hiddenToolText(name, turnCtx.placement), isError: true }
       const args = parseArgs(call.function.arguments)
       store.updateTask(task.id, { inFlight: { callId: call.id, name } })
       store.appendEvent(task.id, { type: 'tool_call', callId: call.id, name })
@@ -582,7 +618,13 @@ export function toolsPort(pass) {
       // between would otherwise leave a call with no result and no marker,
       // and the restart would run it a second time.
       const t = store.getTask(task.id)
-      const result = await seams.callToolAs(turnCtx.account, name, args, { conversationId: t.conversationId, approvalId: approved.get(call.id) })
+      const result = await seams.callToolAs(turnCtx.account, name, args, {
+        conversationId: t.conversationId,
+        approvalId: approved.get(call.id),
+        // A task has no MCP session; this one carries only the placement,
+        // which search_tools and call_tool read (search-tools-provider).
+        ...(turnCtx.placement.hidden.size > 0 ? { session: { placement: turnCtx.placement } } : {}),
+      })
       const out = result === null || result === undefined
         ? { text: unknownToolText(name, turnCtx.mcpTools.map((x) => x.name)), isError: true }
         : { text: formatMcpToolResult(result), isError: !!result.isError }

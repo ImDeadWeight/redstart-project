@@ -641,6 +641,31 @@ async function main() {
     updateGatewayConfig(baseConfig)
   })
 
+  await test('🔍 Yellowscript\'s tools: no Twig locality text, its delete is named as approved, and "yellowscript" bans the set', async () => {
+    // Client-tool placement Phase 1 registers Yellowscript. Its workspace is
+    // not a folder granted to the desktop app, so the locality paragraph
+    // (Twig's) must not appear until Phase 2 generates one for it.
+    updateGatewayConfig(baseConfig)
+    await completions({
+      messages: [{ role: 'user', content: 'tidy the repo' }],
+      tools: [toolDef('ys_read_file'), toolDef('ys_delete_file'), toolDef('git_status')],
+    })
+    const system = systemOf()
+    assert(!/Two different computers/.test(system), 'Yellowscript got the Twig locality paragraph')
+    assert(/Every call to ys_delete_file needs the user's approval/.test(system), 'ys_delete_file is not classed destructive')
+
+    const { expandDisabledToolIds, CLIENT_APPS } = await import('../daemon/tools-definitions.mjs')
+    updateGatewayConfig({ ...baseConfig, disabledTools: expandDisabledToolIds(['yellowscript']) })
+    await completions({
+      messages: [{ role: 'user', content: 'tidy the repo' }],
+      tools: [toolDef('ys_read_file'), toolDef('ys_run_command'), toolDef('git_status')],
+    })
+    const names = (lastForwarded.tools || []).map(t => t.function.name)
+    assert(names.length === 1 && names[0] === 'git_status', `banning "yellowscript" left ${names.join(', ')}`)
+    assert(CLIENT_APPS.find((a) => a.id === 'yellowscript').toolNames.includes('ys_process'), 'the ban misses a tool the extension can add')
+    updateGatewayConfig(baseConfig)
+  })
+
   // ---------------------------------------------------------------------------
   // Tool retrieval. It sits between the ban filter and the prompt composer, so
   // these are the only tests that can say it never widened what the ban filter
@@ -839,6 +864,63 @@ async function main() {
       eqOr(await sent(ask({ redstart_retrieval: true }), owner.apiKey), 'web_fetch', 'an account-wide key that asked')
       eqOr(await sent(ask({ redstart_retrieval: false }), twigKey.apiKey), everyPostBan, 'a twig key that opted out')
     }, { disabledTools: ['create_document'] })
+  })
+
+  await test('🔍 placement at the call site: the list and the catalog line agree with the rule, for Yellowscript, Twig and an unknown client', async () => {
+    // Client-tool placement Phase 2. Every Nest file tool is sent, deferred
+    // ones included, so the catalog line is in play too. search_tools and
+    // call_tool are checked against the same rule in test-tool-placement.mjs.
+    const { issueClientKey } = await import('../daemon/auth.mjs')
+    const { placementFor } = await import('../daemon/tool-placement.mjs')
+    const ysKey = issueClientKey(owner.account, { surface: 'yellowscript' })
+    assert(ysKey.ok, ysKey.error)
+    updateGatewayConfig({ ...baseConfig, ctxSize: 4096, toolRetrieval: { enabled: true }, deferredCapabilities: ['file_system', 'git'] })
+    const nest = ['read_file', 'list_files', 'view_image', 'write_file', 'edit_file', 'create_directory', 'search_files', 'delete_file', 'git_log', 'search_tools', 'call_tool']
+    const clients = {
+      // A yellowscript key: the credential says which app.
+      yellowscript: { token: ysKey.apiKey, app: ['ys_read_file', 'ys_list_directory', 'ys_glob', 'ys_write_file', 'ys_replace', 'ys_delete_file'], extra: {} },
+      // A session that says it is Twig.
+      twig: { token: ownerToken, app: ['fs_read_file', 'fs_write_file'], extra: { redstart_client: 'twig' } },
+      // Nothing Nest knows.
+      unknown: { token: ownerToken, app: ['acme_read'], extra: { redstart_client: 'acme-editor' } },
+    }
+    for (const [who, c] of Object.entries(clients)) {
+      await completions({ messages: [{ role: 'user', content: 'tidy my files' }], tools: [...c.app, ...nest].map(toolDef), redstart_retrieval: true, ...c.extra }, c.token)
+      assert(!('redstart_client' in lastForwarded), `${who}: redstart_client reached llama-server`)
+      const sent = new Set((lastForwarded.tools || []).map((t) => t.function.name))
+      const system = systemOf()
+      const catalogLine = system.match(/It holds:[^.]*\./)?.[0] ?? ''
+      const { hidden } = placementFor({ clientApp: who === 'unknown' ? null : who, toolNames: [...c.app, ...nest] })
+      assert((hidden.size > 0) === (who === 'yellowscript'), `${who}: the rule hid ${hidden.size} (setup)`)
+      for (const n of nest) {
+        const seen = sent.has(n) || new RegExp(`\\b${n}\\b`).test(catalogLine)
+        assert(seen === !hidden.has(n), `${who}: ${n} is ${seen ? 'shown' : 'not shown'} but ${hidden.has(n) ? 'hidden' : 'not hidden'} by the rule`)
+      }
+      for (const n of hidden) assert(!new RegExp(`\\b${n}\\b`).test(system), `${who}: the prompt names hidden ${n}`)
+      for (const n of c.app) assert(sent.has(n), `${who}: the app's own ${n} was taken out`)
+      assert(/Two different computers/.test(system) === (who === 'twig'), `${who}: Twig's locality text`)
+      assert(/File tools act in the workspace open in VS Code/.test(system) === (who === 'yellowscript'), `${who}: Yellowscript's locality text`)
+    }
+    updateGatewayConfig(baseConfig)
+  })
+
+  await test('🔒 a forged redstart_client only ever takes tools out of its own request (D5)', async () => {
+    updateGatewayConfig(baseConfig)
+    const nest = ['read_file', 'write_file', 'git_log', 'view_image']
+    const send = async (tools, extra) => {
+      await completions({ messages: [{ role: 'user', content: 'hi' }], tools: tools.map(toolDef), ...extra }, owner.apiKey)
+      return (lastForwarded.tools || []).map((t) => t.function.name)
+    }
+    // Claiming Yellowscript with none of its file tools hides nothing (D6).
+    assert((await send(nest, { redstart_client: 'yellowscript' })).join() === nest.join(), 'a claim with no app tools hid Nest tools')
+    // With them, Nest's tools for those jobs leave this request, and nothing is added.
+    for (const claim of ['yellowscript', 'admin', 'nest-chat', '', 7, null]) {
+      const out = await send(['ys_read_file', ...nest], { redstart_client: claim })
+      assert(out.every((n) => ['ys_read_file', ...nest].includes(n)), `${JSON.stringify(claim)} added ${out.join(',')}`)
+      assert(out.includes('ys_read_file') && out.includes('git_log') && out.includes('write_file'), `${JSON.stringify(claim)} took out more than read_file: ${out.join(',')}`)
+      // Any claim falls back to the payload, which is Yellowscript's.
+      assert(!out.includes('read_file'), `${JSON.stringify(claim)}: read_file was not hidden (setup)`)
+    }
   })
 
   await test('🔍 the catalog sends everything but the deferred tools, the same every turn, with no embedder (master plan 3.1, 3.3)', async () => {

@@ -371,7 +371,7 @@ await test('memory tool: a client with no Nest conversation names its project in
   const found = await memoryTool.callTool('memory_search', { query: 'caddy' }, CFG, ctx)
   assert(found.content[0].text.includes('Caddy'), 'search does not cover the named project')
 
-  // A ctx that names a project the caller may not write resolves to none,
+  // A ctx that names a project the caller may not read resolves to none,
   // even if something upstream forgot to verify it.
   const forged = await memoryTool.callTool('memory_save', { text: 'Bob via meta', scope: 'project' }, CFG, { account: BOB, conversationId: null, projectId: p.id })
   assert(forged.isError && !memory.listMemories(ALICE, { projectId: p.id }).some((m) => m.text === 'Bob via meta'), 'bob wrote into alice\'s project via _meta')
