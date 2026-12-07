@@ -338,6 +338,22 @@ await test('the catalog line names what the catalog holds, capped, and nothing w
   assert(!composePrompt({ ...base, toolNames: ['read_file'], catalog }).prompt.includes('It holds'), 'named catalog tools to a client that cannot reach them')
 })
 
+await test('🔒 the retrieval example calls a tool this request\'s catalog holds, or none', async () => {
+  // Client-tool placement Phase 0: the example was a fixed search_files, which
+  // Yellowscript leaves out of its list and refuses through call_tool.
+  const base = { config: LOCAL_ONLY_CONFIG, hasTools: true, toolNames: ['read_file', 'search_tools', 'call_tool'], toolsFiltered: true, now: NOW }
+  const at = (groups) => composePrompt({ ...base, catalog: { groups, plugins: null } }).prompt
+  const withFiles = at([{ label: 'File System', tools: ['write_file', 'search_files'], more: 0 }])
+  assert(withFiles.includes('search_tools({"query": "find a file by its name"})') && withFiles.includes('call_tool({"name": "search_files", "arguments": {"path": ".", "pattern": "*.csv"}})'), 'a catalog with search_files lost the measured example')
+  const noSearch = at([{ label: 'File System', tools: ['write_file'], more: 0 }, { label: 'Git', tools: ['git_status', 'git_list_repos'], more: 0 }])
+  assert(!noSearch.includes('search_files'), 'named search_files to a request whose catalog does not hold it')
+  assert(noSearch.includes('call_tool({"name": "git_list_repos", "arguments": {}})'), 'did not fall back to a tool the catalog holds')
+  const none = composePrompt(base).prompt
+  assert(none.includes('call_tool({"name": "<a name it returned>"') && !none.includes('search_files'), 'with no catalog the example must name no tool')
+  const pluginOnly = composePrompt({ ...base, catalog: { groups: [], plugins: { tools: ['search_files'], more: 0 } } }).prompt
+  assert(pluginOnly.includes('"<a name it returned>"'), 'took a prefix-stripped plugin name as callable')
+})
+
 await test('tool-text arms: a is today\'s prompt byte for byte; b adds its line; c swaps the ask line and maps only tools sent', async () => {
   const { ARM_B_PROMPT_LINE, ARM_C_ASK_PROMPT_LINE, withArmText } = await import('../daemon/tool-text-arms.mjs')
   const names = ['ask_user', 'run_python', 'read_file', 'create_document', 'memory_search', 'search_tools', 'call_tool']

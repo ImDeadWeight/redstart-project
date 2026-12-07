@@ -399,12 +399,40 @@ function formatCatalog(catalog) {
   return parts.length ? ` It holds: ${parts.join('; ')}.` : ''
 }
 
+// THE EXAMPLE NAMES A TOOL THIS REQUEST HAS (client-tool placement plan,
+// Phase 0, 2026-12-07). It used to be a fixed search_files, which a client can
+// leave out: Yellowscript drops Nest's file tools from its list and refuses
+// them through call_tool, so the prompt taught a call that always failed. The
+// example is now the first of these the catalog line names for this request,
+// so the model is shown a call it can make. search_files comes first, so a
+// request that has it reads exactly as before (the 5.4 wording the bench
+// measured). With none of them in the catalog, a neutral shape with
+// placeholders, which names no tool at all. Only the grouped built-in names
+// count: a plugin's name is shown without its prefix, so it is not callable as
+// written.
+const RETRIEVAL_EXAMPLES = [
+  { tool: 'search_files', query: 'find a file by its name', args: '{"path": ".", "pattern": "*.csv"}' },
+  { tool: 'git_list_repos', query: 'list the git repositories', args: '{}' },
+  { tool: 'sqlite_list_databases', query: 'list the SQLite databases', args: '{}' },
+  { tool: 'scholar_search', query: 'search academic papers', args: '{"query": "protein folding"}' },
+  { tool: 'assignment_list', query: 'list my assignments', args: '{"which": "mine"}' },
+]
+
+function retrievalExample(catalog) {
+  const shown = new Set((catalog?.groups ?? []).flatMap((g) => g.tools ?? []))
+  const ex = RETRIEVAL_EXAMPLES.find((e) => shown.has(e.tool))
+  if (ex) {
+    return `for example search_tools({"query": "${ex.query}"}) — then call what it returns with call_tool, passing the tool's name and its arguments: call_tool({"name": "${ex.tool}", "arguments": ${ex.args}})`
+  }
+  return 'for example search_tools({"query": "<what you need, in a few words>"}) — then call what it returns with call_tool, passing the tool\'s name and its arguments: call_tool({"name": "<a name it returned>", "arguments": {<the arguments it lists>}})'
+}
+
 function buildRetrieval(toolNames, toolsFiltered, catalog) {
   if (!toolsFiltered) return null
   const names = Array.isArray(toolNames) ? toolNames : []
 
   if (names.includes('search_tools') && names.includes('call_tool')) {
-    return 'More of this server\'s tools are kept in a catalog instead of this list, and that does not change during the conversation.' + formatCatalog(catalog) + ' If what you need is not listed, find it with search_tools — for example search_tools({"query": "find a file by its name"}) — then call what it returns with call_tool, passing the tool\'s name and its arguments: call_tool({"name": "search_files", "arguments": {"path": ".", "pattern": "*.csv"}}). Catalog tools run only through call_tool. Never tell the user a capability is unavailable just because it is not in your list.'
+    return 'More of this server\'s tools are kept in a catalog instead of this list, and that does not change during the conversation.' + formatCatalog(catalog) + ' If what you need is not listed, find it with search_tools — ' + retrievalExample(catalog) + '. Catalog tools run only through call_tool. Never tell the user a capability is unavailable just because it is not in your list.'
   }
 
   return 'The tools listed are not everything this server can do. There is no way to reach the rest from here, so if what you need is missing, say it is not available in this session — never that this server cannot do it.'
