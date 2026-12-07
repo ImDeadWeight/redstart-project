@@ -643,6 +643,9 @@ function buildNotebook(project, pages, omitted, toolNames) {
   const lines = list.map((p) => `- ${p.name}: ${p.summary || '(no summary line)'}${memoryMark(p)}`)
   const parts = [NOTEBOOK_HEAD, lines.join('\n')]
   if (omitted > 0) parts.push(`${omitted} more pages are not listed; notebook_read with no page lists them all.`)
+  // The list is pinned for the chat (completion-prompt THE NOTEBOOK INDEX
+  // STAYS PUT), so it can be older than the notebook.
+  parts.push('This list is from the start of the chat; notebook_read with no page lists the pages as they are now.')
   parts.push(canWrite
     ? 'Read a page with notebook_read before relying on it or changing it. Record the project\'s decisions and status in these pages (notebook_edit, or notebook_write for a new page), not as memories.'
     : 'Read a page with notebook_read before relying on it.')

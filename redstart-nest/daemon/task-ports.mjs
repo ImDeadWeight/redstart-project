@@ -370,8 +370,38 @@ async function payloadFor(pass, msgs, ready, t, overheadTokens, runFacts = null)
   if (!current) throw new TaskEnded('cancelled', 'The conversation was deleted.')
   const stored = currentBranch(current).filter((m) => m.type !== 'root')
   const compacted = await compact(pass, stored, current, ready, t, overheadTokens, runFacts)
-  const wire = branchToWire(compacted, pass.wireOpts)
+  const wire = withResultImages(branchToWire(compacted, pass.wireOpts), msgs)
   return toWire(tail ? [...wire, tail] : wire)
+}
+
+/**
+ * The images a tool result linked (toolsPort.extraParts), put back on that
+ * result in the request. They ride in the loop's messages only: storage keeps
+ * the result's text with its [file: ...] line. Until 2026-12-07 the request
+ * was built from storage alone, so a task's model never saw a view_image,
+ * a chart or a generated picture, though each was read and encoded.
+ *
+ * Every request of the pass carries them, the same parts on the same result,
+ * so the prompt prefix holds between turns. The next pass (the person's next
+ * message) does not, as chat-ui's own loop does not after a reload.
+ *
+ * @param {any[]} wire branchToWire's messages
+ * @param {any[]} loopMessages the loop's messages for this pass
+ */
+export function withResultImages(wire, loopMessages) {
+  const byCall = new Map()
+  for (const m of loopMessages) {
+    if (m?.role !== 'tool' || !m.tool_call_id || !Array.isArray(m.content)) continue
+    const images = m.content.filter((p) => p?.type === 'image_url')
+    if (images.length > 0) byCall.set(m.tool_call_id, images)
+  }
+  if (byCall.size === 0) return wire
+  return wire.map((m) => {
+    const images = m.role === 'tool' ? byCall.get(m.tool_call_id) : undefined
+    if (!images) return m
+    const text = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : Array.isArray(m.content) ? m.content : []
+    return { ...m, content: [...text, ...images] }
+  })
 }
 
 /**

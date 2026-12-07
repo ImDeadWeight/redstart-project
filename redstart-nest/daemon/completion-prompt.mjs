@@ -100,7 +100,7 @@ export function latestUserText(messages) {
   return i === first ? '' : messageText(messages[i])
 }
 
-function buildSystemContext(config, facts, mem) {
+function buildSystemContext(config, facts, mem, first) {
   const { prompt } = composePrompt({
     config,
     externalServers: getExternalServers(),
@@ -112,10 +112,50 @@ function buildSystemContext(config, facts, mem) {
     // The project's notebook index (agent-memory N4). facts.project is
     // already resolved against the caller; the composer shows it only when
     // the request carries notebook_read.
-    ...(config?.notebook?.enabled && facts.project ? notebookForPrompt(config.notebook.documentsRoot, facts.project) : {}),
+    ...notebookIndexFor(config, facts, first),
     ...facts,
   })
   return prompt
+}
+
+// ---------------------------------------------------------------------------
+// THE NOTEBOOK INDEX STAYS PUT
+// ---------------------------------------------------------------------------
+// The index sits in the system prompt, ahead of the whole chat, and was read
+// from disk on every request: a notebook_write or notebook_edit during a run
+// (a new page, a changed first line) changed the prefix, and the next turn
+// re-processed the whole conversation. The memory blocks had the same
+// problem and are pinned the same way (memory-storage PINNED BLOCKS).
+//
+// So a chat keeps the index its first request got. The model knows what it
+// wrote itself; pages added or changed by someone else since are one
+// notebook_read (no page) away, and the block says the list is from the
+// start of the chat. Keyed like the memory pins (account, project, first
+// user message); in memory, bounded, so a restart re-reads it once.
+export const NOTEBOOK_PINS_MAX = 256
+const notebookPins = new Map()
+
+function notebookIndexFor(config, facts, first) {
+  if (!config?.notebook?.enabled || !facts.project) return {}
+  const read = () => notebookForPrompt(config.notebook.documentsRoot, facts.project)
+  if (!first) return read()
+  let key
+  try { key = `${scopeKey(facts.account ?? null)}\u0000${facts.project.id ?? ''}\u0000${sha(first)}` } catch { return read() }
+  const pinned = notebookPins.get(key)
+  if (pinned) {
+    notebookPins.delete(key) // most recently used goes to the back
+    notebookPins.set(key, pinned)
+    return pinned
+  }
+  const index = read()
+  notebookPins.set(key, index)
+  while (notebookPins.size > NOTEBOOK_PINS_MAX) notebookPins.delete(notebookPins.keys().next().value)
+  return index
+}
+
+/** Tests: forget every pinned notebook index. */
+export function _resetNotebookPins() {
+  notebookPins.clear()
 }
 
 // Tool names in this request that execute on the CLIENT'S machine — Redstart
@@ -166,6 +206,8 @@ export function toolNamesIn(parsed) {
 // note instead (RECALL NOTES STAY PUT, below).
 export function injectSystemContext(messages, config, facts) {
   const latest = latestUserText(messages)
+  // Before the recall note is placed: it can land on this very message.
+  const first = firstUserText(messages)
   const projectId = facts.project?.id ?? null
   const mem = memoriesFor(config, facts.account, {
     // facts.project is already resolved against the caller (resolveProject).
@@ -201,7 +243,7 @@ export function injectSystemContext(messages, config, facts) {
     placeRecallNote(messages, note)
   }
   const { recall: _recall, ...blocks } = mem
-  const context = buildSystemContext(config, facts, blocks)
+  const context = buildSystemContext(config, facts, blocks, first)
   const sysIdx = messages.findIndex(m => m.role === 'system')
   if (sysIdx >= 0) {
     messages[sysIdx] = { ...messages[sysIdx], content: `${context}\n\n${messages[sysIdx].content}` }

@@ -326,6 +326,38 @@ await test('a read tool runs without asking; results chain under the call; the c
   eq(w.bodies[1].messages.slice(-2).map((m) => m.role), ['assistant', 'tool'], 'history sent')
 })
 
+await test('a result\'s linked image reaches a vision model, the same on every later turn of the run; storage keeps the text', async () => {
+  // Until 2026-12-07 each request was rebuilt from storage, which holds the
+  // [file: ...] line only: the image was read and encoded, then dropped.
+  const { resolveUserRoot } = await import('../daemon/user-scope.mjs')
+  const docs = fs.mkdtempSync(path.join(tmpDir, 'docs-'))
+  const root = resolveUserRoot(docs, null)
+  fs.mkdirSync(path.join(root, 'charts'), { recursive: true })
+  const png = Buffer.alloc(33)
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png, 0)
+  png.writeUInt32BE(13, 8); png.write('IHDR', 12, 'latin1'); png.writeUInt32BE(2, 16); png.writeUInt32BE(2, 20)
+  fs.writeFileSync(path.join(root, 'charts', 'fig.png'), png)
+  const w = fakeWorld([call('c1', 'read_file', { path: 'x' }), call('c2', 'read_file', { path: 'y' }), say('A chart.')], {
+    effectiveConfigFor: async () => ({ documents: { outputDir: docs } }),
+    modelHasVision: async () => true,
+    callToolAs: async (_account, name, args) => ({
+      content: [{ type: 'text', text: args.path === 'x' ? 'drew it\n[file: charts/fig.png, image/png, 1 KB]' : `${name} ran` }],
+    }),
+  })
+  const conv = newConversation()
+  const t = start(conv)
+  await waitFor(() => ended(t.id), 'end')
+  eq(statusOf(t.id), 'done', 'status')
+  const resultFor = (body) => body.messages.find((m) => m.role === 'tool' && m.tool_call_id === 'c1')
+  const second = resultFor(w.bodies[1])
+  assert(Array.isArray(second?.content), `the result went out as text only: ${JSON.stringify(second)}`)
+  assert(second.content.some((p) => p.type === 'image_url' && p.image_url.url.startsWith('data:image/png;base64,')), 'no image part')
+  assert(second.content[0].type === 'text' && second.content[0].text.includes('[file: charts/fig.png'), 'the text part went missing')
+  eq(resultFor(w.bodies[2]), second, 'the next turn sends the same result: the prefix holds')
+  const stored = branchOf(conv).find((m) => m.role === 'tool' && m.toolCallId === 'c1')
+  assert(typeof stored.content === 'string' && !stored.content.includes('base64'), 'the image was stored')
+})
+
 await test('a write parks on an approval the task holds; "once" runs it, and the approval is not left behind', async () => {
   ledger._reset()
   const w = fakeWorld([call('c1', 'create_document', { name: 'x.md' }), say('Saved.')])

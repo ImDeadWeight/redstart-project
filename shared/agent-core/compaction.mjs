@@ -501,22 +501,26 @@ export function summaryPrompt(existingSummary, messages, format = 'sections', fa
 }
 
 /**
- * Earlier turns give up their space before any summary is paid for. The
- * turns before the last user message drop their reasoning, then their tool
- * results become LEAN_RESULT_STUB, oldest first, until the payload is under
- * `target`. Deterministic, so consecutive sends produce the same prefix and
- * the server's prompt cache holds. The current turn is never touched. The
+ * Earlier turns give up their space before any summary is paid for. EVERY
+ * turn before the last user message drops its reasoning, and its tool
+ * results become LEAN_RESULT_STUB. The current turn is never touched. The
  * stored messages are not changed: the copies are the payload.
+ *
+ * All of them, not "oldest first until under a target". Until 2026-12-07 it
+ * stopped as soon as the payload fit, so each turn of a run, a little longer
+ * than the one before, stripped one message further: the payload changed
+ * part way down on every request and llama-server re-processed everything
+ * after that point. The last user message does not move during a run, so
+ * this cut does not either: the prefix holds until the person writes again.
  *
  * Counts are re-estimated by length: a message's tokens scale with the text
  * it keeps (messageText, as the counts were measured).
  *
  * @param {StoredMessage[]} messages
  * @param {number[]} counts
- * @param {number} target
  * @returns {{ messages: StoredMessage[], counts: number[], total: number, changed: boolean }}
  */
-export function leanEarlierTurns(messages, counts, target) {
+export function leanEarlierTurns(messages, counts) {
 	let lastUser = -1;
 	for (let i = messages.length - 1; i >= 0; i--) {
 		if (messages[i].role === 'user') {
@@ -538,21 +542,23 @@ export function leanEarlierTurns(messages, counts, target) {
 		out[i] = next;
 		changed = true;
 	};
-	for (let i = 0; i < lastUser && total > target; i++) {
-		if (out[i].reasoningContent) replace(i, { ...out[i], reasoningContent: undefined });
-	}
-	for (let i = 0; i < lastUser && total > target; i++) {
+	for (let i = 0; i < lastUser; i++) {
 		const m = out[i];
-		if (m.role !== 'tool' || visibleText(m).length <= LEAN_RESULT_STUB.length) continue;
-		replace(i, { ...m, content: LEAN_RESULT_STUB, extra: undefined });
+		if (m.reasoningContent) replace(i, { ...m, reasoningContent: undefined });
+		if (m.role === 'tool' && visibleText(m).length > LEAN_RESULT_STUB.length) {
+			replace(i, { ...out[i], content: LEAN_RESULT_STUB, extra: undefined });
+		}
 	}
 	return { messages: changed ? out : messages, counts: outCounts, total, changed };
 }
 
 /**
- * @typedef {{ action: 'send', messages: StoredMessage[], compacted: boolean }
+ * `total` is the measured payload: the branch with the stored summary in
+ * place, before any trimming. The trigger is read against it.
+ *
+ * @typedef {{ action: 'send', messages: StoredMessage[], compacted: boolean, total: number }
  *   | { action: 'summarize', head: StoredMessage[], cappedTail: StoredMessage[], pruned: StoredMessage[],
- *       existingSummary: string, toSummarize: StoredMessage[] }} CompactionPlan
+ *       existingSummary: string, toSummarize: StoredMessage[], total: number }} CompactionPlan
  */
 
 /**
@@ -562,39 +568,63 @@ export function leanEarlierTurns(messages, counts, target) {
  * @returns {CompactionPlan}
  */
 export function planCompaction({ messages, counts, usable, stored }) {
-	const total = counts.reduce((a, b) => a + b, 0);
 	const countById = new Map(messages.map((m, i) => [m.id, counts[i]]));
 	const perMessageLimit = usable * MAX_SINGLE_MESSAGE_TOKENS_RATIO;
+	const trigger = usable * TRIGGER_RATIO;
 
-	if (total <= usable * TRIGGER_RATIO) {
-		// Under threshold, but a stored summary still shrinks the payload, and
-		// the per-message cap still applies.
-		const effective = applyStoredSummary(messages, stored);
-		const capped = capPayload(effective.messages, countById, perMessageLimit);
-		return { action: 'send', messages: capped, compacted: effective.applied || capped !== effective.messages };
+	// What is measured is what would be SENT: the branch with the stored
+	// summary in place of its span. Until 2026-12-07 the trigger read the
+	// whole branch, which never shrinks, so once a chat had been summarized
+	// every later request was "over", called the summarizer again, and put a
+	// new summary at the front: the whole conversation re-processed on every
+	// turn of a run. Measured this way, a fold brings the payload down to
+	// KEEP_RATIO and the next one comes only after it has grown back past
+	// TRIGGER_RATIO; in between, each request extends the one before.
+	const effective = applyStoredSummary(messages, stored);
+	const firstChat = leadingSystemCount(messages);
+	const eff = effective.messages;
+	const effCounts = effective.applied ? eff.map((m) => countById.get(m.id) ?? estimatedCount(m)) : counts;
+	const effCountById = effective.applied ? new Map(eff.map((m, i) => [m.id, effCounts[i]])) : countById;
+	const total = effCounts.reduce((a, b) => a + b, 0);
+
+	if (total <= trigger) {
+		// Under threshold; the per-message cap still applies.
+		const capped = capPayload(eff, effCountById, perMessageLimit);
+		return { action: 'send', messages: capped, compacted: effective.applied || capped !== eff, total };
 	}
 
 	// Before a summary is paid for, earlier turns give up their reasoning and
 	// their old tool results. When that fits, no model call is made.
-	const lean = leanEarlierTurns(messages, counts, usable * KEEP_RATIO);
-	if (lean.changed && lean.total <= usable * TRIGGER_RATIO) {
+	const lean = leanEarlierTurns(eff, effCounts);
+	if (lean.changed && lean.total <= trigger) {
 		const leanCounts = new Map(lean.messages.map((m, i) => [m.id, lean.counts[i]]));
-		const effective = applyStoredSummary(lean.messages, stored);
-		return { action: 'send', messages: capPayload(effective.messages, leanCounts, perMessageLimit), compacted: true };
+		return { action: 'send', messages: capPayload(lean.messages, leanCounts, perMessageLimit), compacted: true, total };
 	}
 
-	const firstChat = leadingSystemCount(messages);
-	const tailStart = tailStartFor(counts, firstChat, usable * KEEP_RATIO);
-	const pruned = messages.slice(firstChat, tailStart);
+	// The stored summary, when applied, sits at firstChat: it is not one of
+	// the messages to fold again, but the text the new summary extends.
+	const tailStart = tailStartFor(effCounts, firstChat, usable * KEEP_RATIO);
+	const span = eff.slice(firstChat, tailStart);
+	const pruned = effective.applied && span.length > 0 ? span.slice(1) : span;
 	if (pruned.length === 0) {
 		// Nothing old enough to summarize: capping is the only lever left.
-		const capped = capPayload(messages, countById, perMessageLimit);
-		return { action: 'send', messages: capped, compacted: capped !== messages };
+		const capped = capPayload(eff, effCountById, perMessageLimit);
+		return { action: 'send', messages: capped, compacted: effective.applied || capped !== eff, total };
 	}
 
-	const { existingSummary, toSummarize } = summarySpan(pruned, stored);
-	const cappedTail = capPayload(messages.slice(tailStart), countById, perMessageLimit);
-	return { action: 'summarize', head: messages.slice(0, firstChat), cappedTail, pruned, existingSummary, toSummarize };
+	const existingSummary = effective.applied ? (stored?.text ?? '') : '';
+	const cappedTail = capPayload(eff.slice(tailStart), effCountById, perMessageLimit);
+	return { action: 'summarize', head: eff.slice(0, firstChat), cappedTail, pruned, existingSummary, toSummarize: pruned, total };
+}
+
+/**
+ * A message with no measured count (the stored summary's): chars/3, the
+ * conservative estimate countsFromTotal falls back to.
+ *
+ * @param {StoredMessage} message
+ */
+function estimatedCount(message) {
+	return Math.ceil(messageText(message).length / 3) + PER_MESSAGE_OVERHEAD_TOKENS;
 }
 
 /**
@@ -669,8 +699,8 @@ export function planManualCompaction({ messages, counts, usable, stored }) {
 export async function runCompaction({ messages, usable, stored, tokenize, summarize, format = 'sections', facts = null }) {
 	const texts = messages.map((m) => messageText(m));
 	const counts = countsFromTotal(texts, await tokenize(texts.join('\n')));
-	const total = counts.reduce((a, b) => a + b, 0);
 	const plan = planCompaction({ messages, counts, usable, stored });
+	const total = plan.total;
 	if (plan.action === 'send') return { messages: plan.messages, compacted: plan.compacted, folded: 0, contextSummary: null, total, structured: null };
 	/** @type {string | null} */
 	let summary = plan.existingSummary;
