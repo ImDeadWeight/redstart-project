@@ -26,10 +26,16 @@ import {
   CLIENT_APPS,
   CLIENT_APP_TOOL_NAMES,
   HOST_RESOLVED_TOOL_NAMES,
+  JOBS,
   TOOL_CLASSES,
+  TOOL_JOBS,
   capabilityForTool,
   capabilityToolNames,
+  classifyTool,
+  clientAppById,
+  clientToolJobs,
   setPluginCapabilityProvider,
+  toolJob,
 } from '../daemon/tools-definitions.mjs'
 
 // ---------------------------------------------------------------------------
@@ -141,6 +147,76 @@ await test('a client-app id does not shadow a capability id', async () => {
       `client app id "${app.id}" is also a capability id — expandDisabledToolIds resolves capabilities first, so the app could never be banned`,
     )
   }
+})
+
+console.log('\n-- declarations: tool jobs and how apps describe themselves (client-tool placement Phase 1) --')
+
+await test('🔍 TOOL_JOBS names only Nest tools, with a known job, on the server', async () => {
+  for (const [name, { job, place }] of Object.entries(TOOL_JOBS)) {
+    assert(nestToolNames.has(name), `TOOL_JOBS lists "${name}", which no Nest capability serves`)
+    assert(JOBS.includes(job), `"${name}" has job "${job}", which is not in JOBS`)
+    assert(place === 'server', `"${name}" acts in "${place}"; every Nest tool acts on the server`)
+    assert(toolJob(name) === job, `toolJob("${name}") is ${toolJob(name)}`)
+  }
+  assert(toolJob('git_status') === null && toolJob('fs_read_file') === null, 'a tool with no entry was given a job')
+  return `${Object.keys(TOOL_JOBS).length} tools with a job`
+})
+
+await test('🔍 every app tool with a job is the app\'s own, and every job it declares is one Nest does', async () => {
+  // A job Nest does not do could never hide anything (replace) or be told
+  // apart from Nest's (add): a typo here would silently do nothing.
+  const nestJobs = new Set(Object.values(TOOL_JOBS).map((e) => e.job))
+  for (const app of CLIENT_APPS) {
+    for (const name of Object.keys(app.tools ?? {})) {
+      assert(app.toolNames.includes(name), `${app.id} gives "${name}" a job but does not register it`)
+      const jobs = clientToolJobs(app, name)
+      assert(jobs.length > 0, `${app.id}'s "${name}" has an empty job list`)
+      for (const job of jobs) assert(nestJobs.has(job), `${app.id}'s "${name}" does "${job}", which no Nest tool does`)
+    }
+  }
+  assert(clientToolJobs(clientAppById('yellowscript'), 'ys_run_command').length === 0, 'a tool with no job got one')
+})
+
+await test('every app that declares jobs says where its tools act and how they relate to Nest\'s', async () => {
+  for (const app of CLIENT_APPS) {
+    if (!app.tools) continue
+    assert(['add', 'replace'].includes(app.mode), `${app.id} mode is ${app.mode}`)
+    assert(typeof app.filesystem?.kind === 'string' && app.filesystem.kind, `${app.id} has no filesystem kind`)
+    assert(typeof app.filesystem?.label === 'string' && app.filesystem.label, `${app.id} has no filesystem label for the prompt`)
+    if (app.nestPaths !== undefined) {
+      assert(app.mode === 'replace', `${app.id} routes Nest paths but adds a place; only a replacing app routes`)
+      assert(typeof app.nestPaths.prefix === 'string' && /^[a-z]+:$/.test(app.nestPaths.prefix), `${app.id}'s Nest path prefix "${app.nestPaths.prefix}" is not "<word>:"`)
+    }
+  }
+  assert(clientAppById('twig')?.mode === 'add' && clientAppById('yellowscript')?.mode === 'replace', 'Twig adds, Yellowscript replaces (D3)')
+  assert(clientAppById('yellowscript').nestPaths.prefix === 'nest:', 'U2 settled the prefix as nest:')
+  assert(clientAppById('some-editor') === null, 'an unknown id resolved to an app')
+})
+
+await test('🔍 each app\'s tools share one prefix, and no two apps share one', async () => {
+  // A prefix is how a name says whose it is; two apps on one prefix could not
+  // be told apart by a ban or by placement.
+  const owner = new Map()
+  for (const app of CLIENT_APPS) {
+    const prefixes = new Set(app.toolNames.map((n) => APP_PREFIXES.find((p) => n.startsWith(p))))
+    assert(prefixes.size === 1, `${app.id} spans prefixes ${[...prefixes].join(', ')}`)
+    const [prefix] = prefixes
+    assert(!owner.has(prefix), `${app.id} and ${owner.get(prefix)} share the prefix ${prefix}`)
+    owner.set(prefix, app.id)
+  }
+  return [...owner].map(([p, id]) => `${id}=${p}`).join(', ')
+})
+
+await test('every app tool is classified', async () => {
+  // classifyTool falls back to 'read' for a name it does not know, which is
+  // the wrong answer for a client app's delete or command.
+  for (const app of CLIENT_APPS) {
+    for (const name of app.toolNames) {
+      assert(app.classes && Object.hasOwn(app.classes, name), `${app.id}'s "${name}" has no class`)
+      assert(classifyTool(name) === app.classes[name], `classifyTool("${name}") is ${classifyTool(name)}`)
+    }
+  }
+  assert(classifyTool('ys_delete_file') === 'destructive' && classifyTool('ys_run_command') === 'execute', 'Yellowscript\'s delete or command is mis-classed')
 })
 
 console.log('\n-- installed plugins (T21 / plan Test plan: "namespace collision does not displace a built-in") --')

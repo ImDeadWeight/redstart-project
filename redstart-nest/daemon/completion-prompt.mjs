@@ -16,7 +16,7 @@
 
 import { createHash } from 'node:crypto'
 import { getExternalServers } from './tools-storage.mjs'
-import { CLIENT_APP_TOOL_NAMES } from './tools-definitions.mjs'
+import { CLIENT_APPS } from './tools-definitions.mjs'
 import { memoriesFor, recordRecall, scopeKey } from './memory-storage.mjs'
 import { cachedVectors } from './memory-vectors.mjs'
 import { composePrompt, buildRecallNote } from './system-prompt.mjs'
@@ -166,11 +166,18 @@ export function _resetNotebookPins() {
 //
 // This is the same rule the rest of the prompt follows: a claim is made only
 // when the request substantiates it.
+//
+// Only apps that ADD a place (Twig, mode 'add'). buildLocality's text is about
+// a folder granted to the desktop app, which is wrong for Yellowscript's
+// workspace, and Yellowscript hides Nest's file tools rather than sitting
+// beside them. The placement rule (client-tool placement plan, Phase 2)
+// replaces this with text generated from each app's declaration.
 export function clientToolNamesIn(parsed) {
   const present = new Set(toolNamesIn(parsed))
   const local = []
-  for (const names of Object.values(CLIENT_APP_TOOL_NAMES)) {
-    for (const name of names) if (present.has(name)) local.push(name)
+  for (const app of CLIENT_APPS) {
+    if (app.mode !== 'add') continue
+    for (const name of app.toolNames) if (present.has(name)) local.push(name)
   }
   return local
 }

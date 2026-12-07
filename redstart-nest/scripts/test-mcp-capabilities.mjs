@@ -69,7 +69,7 @@ const { startMcpServer, stopMcpServer } = await import('../daemon/mcp-server.mjs
 const approvalLedger = await import('../daemon/approval-ledger.mjs')
 const { approvalRequired, APPROVAL_ID_META_KEY, APPROVAL_RULE_META_KEY, APPROVAL_ENFORCED_META_KEY } = await import('../../shared/agent-core/approval.mjs')
 const { setAuthRequired } = await import('../daemon/auth.mjs')
-const { capabilityForTool, classifyTool, expandDisabledToolIds, setPluginCapabilityProvider } = await import('../daemon/tools-definitions.mjs')
+const { capabilityForTool, classifyTool, expandDisabledToolIds, setPluginCapabilityProvider, toolJob } = await import('../daemon/tools-definitions.mjs')
 const { addPlugin, removePlugin, pluginCapabilities } = await import('../daemon/plugin-registry.mjs')
 
 // Real app startup wires this in daemon.mjs; this suite imports
@@ -1467,6 +1467,23 @@ async function main() {
           `${tool.name} claims class ${tool._meta['redstart/class']}, expected ${classifyTool(tool.name)}`,
         )
       }
+    })
+
+    await test('🔍 a tool with a job carries it in _meta, and a tool without one carries none', async () => {
+      // Client-tool placement Phase 1: a Redstart app matches its own tools to
+      // Nest's by this, instead of keeping a table of Nest's names.
+      const res = await client.call('tools/list')
+      let withJob = 0
+      for (const tool of res.result.tools) {
+        const job = toolJob(tool.name)
+        if (job) withJob++
+        assert(
+          job ? tool._meta['redstart/job'] === job : !Object.prototype.hasOwnProperty.call(tool._meta, 'redstart/job'),
+          `${tool.name} carries job ${tool._meta['redstart/job']}, expected ${job ?? 'none'}`,
+        )
+      }
+      assert(res.result.tools.find((t) => t.name === 'read_file')?._meta['redstart/job'] === 'file.read', 'read_file is not served with its job')
+      return `${withJob} of ${res.result.tools.length} with a job`
     })
 
     await test('standard MCP annotation hints mirror the class', async () => {

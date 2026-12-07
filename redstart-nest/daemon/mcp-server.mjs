@@ -55,6 +55,8 @@ import {
   META_CAPABILITY_KEY,
   META_CLASS_KEY,
   META_DEFERRED_KEY,
+  META_JOB_KEY,
+  toolJob,
   approvalRule,
   isApprovalEnforced,
 } from './tools-definitions.mjs'
@@ -267,6 +269,9 @@ function annotateTool(tool, cfg) {
       ...(tool._meta || {}),
       [META_CAPABILITY_KEY]: capabilityForTool(tool.name),
       [META_CLASS_KEY]: cls,
+      // The job, for a tool that has one (TOOL_JOBS), so a Redstart app
+      // matches its own tools to Nest's without a table of its own.
+      ...(toolJob(tool.name) ? { [META_JOB_KEY]: toolJob(tool.name) } : {}),
       // Approvals (agent-runtime Phase 2): the rule, and whether this server
       // refuses an unapproved call, so a client can show its card first.
       [APPROVAL_RULE_META_KEY]: approvalRule(tool.name),

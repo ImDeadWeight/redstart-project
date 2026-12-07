@@ -641,6 +641,31 @@ async function main() {
     updateGatewayConfig(baseConfig)
   })
 
+  await test('🔍 Yellowscript\'s tools: no Twig locality text, its delete is named as approved, and "yellowscript" bans the set', async () => {
+    // Client-tool placement Phase 1 registers Yellowscript. Its workspace is
+    // not a folder granted to the desktop app, so the locality paragraph
+    // (Twig's) must not appear until Phase 2 generates one for it.
+    updateGatewayConfig(baseConfig)
+    await completions({
+      messages: [{ role: 'user', content: 'tidy the repo' }],
+      tools: [toolDef('ys_read_file'), toolDef('ys_delete_file'), toolDef('git_status')],
+    })
+    const system = systemOf()
+    assert(!/Two different computers/.test(system), 'Yellowscript got the Twig locality paragraph')
+    assert(/Every call to ys_delete_file needs the user's approval/.test(system), 'ys_delete_file is not classed destructive')
+
+    const { expandDisabledToolIds, CLIENT_APPS } = await import('../daemon/tools-definitions.mjs')
+    updateGatewayConfig({ ...baseConfig, disabledTools: expandDisabledToolIds(['yellowscript']) })
+    await completions({
+      messages: [{ role: 'user', content: 'tidy the repo' }],
+      tools: [toolDef('ys_read_file'), toolDef('ys_run_command'), toolDef('git_status')],
+    })
+    const names = (lastForwarded.tools || []).map(t => t.function.name)
+    assert(names.length === 1 && names[0] === 'git_status', `banning "yellowscript" left ${names.join(', ')}`)
+    assert(CLIENT_APPS.find((a) => a.id === 'yellowscript').toolNames.includes('ys_process'), 'the ban misses a tool the extension can add')
+    updateGatewayConfig(baseConfig)
+  })
+
   // ---------------------------------------------------------------------------
   // Tool retrieval. It sits between the ban filter and the prompt composer, so
   // these are the only tests that can say it never widened what the ban filter
