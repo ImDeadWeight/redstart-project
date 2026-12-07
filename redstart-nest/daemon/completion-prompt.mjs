@@ -16,7 +16,6 @@
 
 import { createHash } from 'node:crypto'
 import { getExternalServers } from './tools-storage.mjs'
-import { CLIENT_APPS } from './tools-definitions.mjs'
 import { memoriesFor, recordRecall, scopeKey } from './memory-storage.mjs'
 import { cachedVectors } from './memory-vectors.mjs'
 import { composePrompt, buildRecallNote } from './system-prompt.mjs'
@@ -158,29 +157,11 @@ export function _resetNotebookPins() {
   notebookPins.clear()
 }
 
-// Tool names in this request that execute on the CLIENT'S machine — Redstart
-// Twig's fs_* file tools, which act on a folder the user granted on their own
-// PC. Read from the payload rather than inferred from the surface: a Twig user
-// who has granted no folder sends none of them, and for that session there is
-// only one machine to talk about.
-//
-// This is the same rule the rest of the prompt follows: a claim is made only
-// when the request substantiates it.
-//
-// Only apps that ADD a place (Twig, mode 'add'). buildLocality's text is about
-// a folder granted to the desktop app, which is wrong for Yellowscript's
-// workspace, and Yellowscript hides Nest's file tools rather than sitting
-// beside them. The placement rule (client-tool placement plan, Phase 2)
-// replaces this with text generated from each app's declaration.
-export function clientToolNamesIn(parsed) {
-  const present = new Set(toolNamesIn(parsed))
-  const local = []
-  for (const app of CLIENT_APPS) {
-    if (app.mode !== 'add') continue
-    for (const name of app.toolNames) if (present.has(name)) local.push(name)
-  }
-  return local
-}
+// Which tools in this request act on the client's machine, and so what the
+// locality block says, is the placement rule's now (tool-placement.mjs,
+// client-tool placement plan Phase 2): the gateway passes its decision as
+// facts.placement. clientToolNamesIn, which read Twig's fs_* names from the
+// payload, went with it.
 
 // Every tool name in the payload, in both shapes the gateway sees: OpenAI's
 // { function: { name } } on the wire and MCP's flat { name }.

@@ -27,7 +27,8 @@ import { builtinCapabilityName, capabilityForTool } from './tools-definitions.mj
 import { catalogContents, isDeferredTool } from './tool-deferral.mjs'
 import { handleFilesRequest } from './files-api.mjs'
 import { answerRouteFailure } from './gateway/http-json.mjs'
-import { resolveProject, resolveArtifact, injectSystemContext, clientToolNamesIn, toolNamesIn, latestUserText } from './completion-prompt.mjs'
+import { resolveProject, resolveArtifact, injectSystemContext, toolNamesIn, latestUserText } from './completion-prompt.mjs'
+import { detectClientApp, placementFor } from './tool-placement.mjs'
 import { recallQueryVector } from './memory-vectors.mjs'
 import { isCompletionRoute, handleCompletionRoute } from './gateway/completion-route.mjs'
 import { rebindHttpServer } from './listener-rebind.mjs'
@@ -245,6 +246,25 @@ export async function prepareCompletion(parsed, { account, surface, effectiveCon
   const toolsOffered = Array.isArray(parsed.tools) ? parsed.tools.length : 0
 
   parsed = enforceToolAllowList(parsed, effectiveConfig)
+  const toolsAfterBans = Array.isArray(parsed.tools) ? parsed.tools.length : 0
+
+  // PLACEMENT, after bans and before the catalog (client-tool placement plan
+  // §4). Which Redstart app this is (tool-placement detectClientApp: the
+  // credential's surface, then `redstart_client`, then the app's tool names
+  // in the payload), and so which of Nest's tools the model must not see
+  // because the app's own tool does that job. Read from the post-ban names,
+  // so a banned app's tools make no place. Narrowing only, like retrieval: a
+  // forged `redstart_client` can only take tools out of its own request
+  // (D5). Before the catalog, so a hidden tool is never in the catalog line
+  // or its example either. Consumed so llama-server never sees the field.
+  const clientApp = detectClientApp({ surface, declared: parsed.redstart_client, toolNames: toolNamesIn(parsed) })
+  delete parsed.redstart_client
+  const placement = placementFor({ clientApp, toolNames: toolNamesIn(parsed) })
+  if (placement.hidden.size > 0 && Array.isArray(parsed.tools)) {
+    parsed.tools = parsed.tools.filter((t) => !placement.hidden.has(toolName(t)))
+    if (parsed.tools.length === 0) delete parsed.tools
+  }
+  const toolsAfterPlacement = Array.isArray(parsed.tools) ? parsed.tools.length : 0
 
   // RETRIEVAL THIRD, and strictly between the two. Bans are a boundary;
   // this narrows what survives one, so it can only ever shrink the post-ban
@@ -256,7 +276,6 @@ export async function prepareCompletion(parsed, { account, surface, effectiveCon
   // deferred tools are reached through search_tools and call_tool. No
   // embedder and no per-conversation state, and nothing a client sends
   // changes the list, beyond opting out.
-  const toolsAfterBans = Array.isArray(parsed.tools) ? parsed.tools.length : 0
   const retrievalOn = !retrievalOptOut && retrievalEnabled(effectiveConfig.toolRetrieval)
   // What the catalog took out, by name, for the prompt's catalog line
   // (catalogContents). Post-ban, so it never names a banned tool.
@@ -273,9 +292,11 @@ export async function prepareCompletion(parsed, { account, surface, effectiveCon
 
   // Did the catalog actually take anything away? Counted rather than
   // inferred from the setting: with nothing deferred in the request, it
-  // removes nothing, and the prompt must not say it did.
+  // removes nothing, and the prompt must not say it did. Measured from after
+  // placement: a tool placement hid is not in the catalog either, so it must
+  // not make the prompt say one holds more.
   const toolsSent = Array.isArray(parsed.tools) ? parsed.tools.length : 0
-  const toolsFiltered = toolsAfterBans > toolsSent
+  const toolsFiltered = toolsAfterPlacement > toolsSent
 
   const systemCharsBefore = systemChars(parsed.messages)
   // The latest message's vector for the recall note (agent-memory D12): one
@@ -294,7 +315,9 @@ export async function prepareCompletion(parsed, { account, surface, effectiveCon
     mode: requestedMode, project, selectedArtifact,
     surface,
     timeZone,
-    clientToolNames: clientToolNamesIn(parsed),
+    // The places the locality block describes and how Nest paths are spelled,
+    // from the same decision that hid the tools above.
+    placement,
     // Read here, after enforceToolAllowList and the catalog have both had
     // their say, so the capability claims describe the payload
     // the model is actually about to receive.

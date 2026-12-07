@@ -3,6 +3,7 @@
 import { listPlugins } from './plugin-registry.mjs'
 import { BUILTIN_CAPABILITY_TOOL_NAMES, classifyTool } from './tools-definitions.mjs'
 import { sessionDateLine } from './session-time.mjs'
+import { appForTools, placementFor } from './tool-placement.mjs'
 import { ENGINE_LABELS, engineHost } from './web-search-engines.mjs'
 import { lookupGuidance } from '../../shared/agent-core/lookup.mjs'
 import { ARM_B_PROMPT_LINE, ARM_C_ASK_PROMPT_LINE, armCRoutingMap, toolTextArm } from './tool-text-arms.mjs'
@@ -601,7 +602,7 @@ function noSaveNote(toolNames) {
 // The project's name always (so the model can say which project it is in),
 // its instructions when there are any. User-tier: placed after the
 // precedence clause by composePrompt, and said to be the user's.
-function buildProject(project, toolNames) {
+function buildProject(project, toolNames, placement = null) {
   if (!project || typeof project.name !== 'string') return null
   // A closing tag inside the text would end the framing early and leave the
   // rest reading as the server's own words; it is defused, not refused.
@@ -611,9 +612,13 @@ function buildProject(project, toolNames) {
   // Where the project's shared files are, when this request can read them
   // (unified-files plan Phase 3). filesPath is server-made, "project/<slug>":
   // completion-prompt resolveProject, for this caller.
-  const canRead = Array.isArray(toolNames) && toolNames.includes('read_file')
-  const files = canRead && typeof project.filesPath === 'string' && /^project\/[a-z0-9-]+$/.test(project.filesPath)
-    ? ` Its shared files are in "${project.filesPath}/": list_files and read_file open them there.`
+  //
+  // In an app that replaces Nest's file tools (client-tool placement, Phase
+  // 2) read_file is hidden: the path is spelled the app's way
+  // (nestPathPrefix, "nest:project/<slug>/") and the tools named are the
+  // app's for those jobs.
+  const files = typeof project.filesPath === 'string' && /^project\/[a-z0-9-]+$/.test(project.filesPath)
+    ? projectFilesLine(project.filesPath, toolNames, placement)
     : ''
   const head = `This conversation is in the user's project "${project.name}".${files}`
   if (!instructions) return head
@@ -623,6 +628,17 @@ function buildProject(project, toolNames) {
     instructions,
     '</project_instructions>',
   ].join('\n')
+}
+
+function projectFilesLine(filesPath, toolNames, placement) {
+  const names = Array.isArray(toolNames) ? toolNames : []
+  const prefix = placement?.nestPathPrefix
+  if (prefix) {
+    const readers = [...new Set([...(placement.insteadOf?.list_files ?? []), ...(placement.insteadOf?.read_file ?? [])])]
+      .filter((n) => names.includes(n))
+    return readers.length ? ` Its shared files are in "${prefix}${filesPath}/": ${andList(readers)} open them there.` : ''
+  }
+  return names.includes('read_file') ? ` Its shared files are in "${filesPath}/": list_files and read_file open them there.` : ''
 }
 
 function buildProjectMemories(project, memories, omitted, toolNames, now) {
@@ -905,16 +921,36 @@ export function deriveEgressFacts(config, externalServers, hasTools) {
 // user who has granted no folder has no local tools, and for them there is
 // only one machine. Same rule as every other claim here — substantiated by
 // the request, never assumed from configuration (spec §7).
-function buildLocality(clientToolNames) {
-  if (!clientToolNames || clientToolNames.length === 0) return null
+//
+// GENERATED FROM THE APP'S DECLARATION (client-tool placement plan, Phase 2).
+// `places` is tool-placement placementFor's, so the same rule that hides
+// tools writes the words that explain them:
+//   'add' (Twig): two places, both tool sets kept. The text is what it was
+//       before the registry wrote it, word for word.
+//   'replace' (Yellowscript): one tool per job, the app's. Nest's file tools
+//       are not in the list, so the text says where files are reached, and
+//       how to spell a path on the server (nestPathPrefix), never names one.
+function buildLocality(places, nestPathPrefix) {
+  const place = Array.isArray(places) ? places.find((p) => Array.isArray(p?.tools) && p.tools.length > 0) : null
+  if (!place) return null
 
-  const names = clientToolNames.join(', ')
+  const names = place.tools.join(', ')
+  if (place.mode === 'replace') {
+    const nest = typeof nestPathPrefix === 'string' && nestPathPrefix
+      ? ` The same tools reach files on the Redstart server with a path that starts with "${nestPathPrefix}": "${nestPathPrefix}notes.md" is the user's own notes.md on the server, and "${nestPathPrefix}project/<name>/" a project's shared files. A path without "${nestPathPrefix}" is in ${place.label}.`
+      : ''
+    return [
+      `File tools act in ${place.label}, where the user's work is: ${names}.`,
+      `That may not be the machine the Redstart server runs on.${nest}`,
+      'Every other data and repository tool acts on the Redstart server. Say which machine you mean wherever an answer could be read either way.',
+    ].join(' ')
+  }
   // Four synonyms rather than five: "my downloads" was the most specific and
   // the least load-bearing of them, and the list is a prompt for the model's
   // own judgement rather than an exhaustive matcher.
   return [
     'Two different computers are involved here, and file tools are split between them.',
-    `These act on the USER'S OWN computer, in a folder they granted to the Redstart desktop app: ${names}.`,
+    `These act on the USER'S OWN computer, in ${place.label}: ${names}.`,
     'Every other file, data and repository tool acts on the Redstart server, possibly a different machine on the network.',
     'The words "locally", "my computer", "this machine" and "my desktop" mean the user\'s own computer — the tools above. Say which machine you mean wherever an answer could be read either way, and never describe the server\'s files as being on the user\'s machine.',
   ].join(' ')
@@ -1087,6 +1123,12 @@ export function composePrompt(input = {}) {
     // than the server. Resolved by the caller from the request payload — see
     // buildLocality for why it is derived from the request, not the surface.
     clientToolNames = [],
+    // What the placement rule decided for this request (tool-placement.mjs
+    // placementFor): the places the locality block describes and how Nest
+    // paths are spelled. The gateway passes it. Absent, it is worked out
+    // from clientToolNames, the way a caller that names only those (the
+    // prompt preview, older tests) always got its locality block.
+    placement: placementIn = null,
     // Every tool name the request carries, not just the client-side ones.
     // buildToolPolicy substantiates against this; see the note there for why
     // config alone stopped being enough once retrieval could narrow a payload.
@@ -1128,6 +1170,7 @@ export function composePrompt(input = {}) {
     budget = DEFAULT_TOKEN_BUDGET,
   } = input
   const memoryNow = memoriesAsOf ?? now
+  const placement = placementIn ?? placementFor({ clientApp: appForTools(clientToolNames), toolNames: clientToolNames })
 
   const egress = deriveEgressFacts(config, externalServers, hasTools)
 
@@ -1146,7 +1189,7 @@ export function composePrompt(input = {}) {
     // After tool_policy (it is about tools) and before the style/data blocks,
     // so the model knows which machine a tool touches before it is told where
     // data is stored. Spec §3.
-    ['locality', buildLocality(clientToolNames)],
+    ['locality', buildLocality(placement.places, placement.nestPathPrefix)],
     // After locality (it is about tools), before the style and data blocks.
     ['artifacts', buildArtifacts(toolNames)],
     ['style', admin.style],
@@ -1177,7 +1220,7 @@ export function composePrompt(input = {}) {
   // D9): the USER wrote them. They direct this project's work and cannot
   // reach above the clause into guidelines or permissions.
   const userTier = [
-    ['project', buildProject(project, toolNames)],
+    ['project', buildProject(project, toolNames, placement)],
     ['memories', buildMemories(memories, memoriesOmitted, toolNames, memoryNow)],
     ['project_memories', project ? buildProjectMemories(project, projectMemories, projectMemoriesOmitted, toolNames, memoryNow) : null],
     // The notebook's index: data, like the project's memories it follows.

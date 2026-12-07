@@ -337,7 +337,9 @@ export const CLIENT_APPS = [
     // Said plainly because this is the one tool set in the system that acts on
     // a machine the server does not control and cannot police.
     description: 'Read, write and delete files on the user\'s own PC, in a folder they granted inside Twig. These run on that machine, not on this server, so no server-side policy applies to them — banning is the only control.',
-    filesystem: { kind: 'granted-folder', label: 'a folder the user granted on their own computer' },
+    // The label is the prompt's own words (system-prompt buildLocality: "in
+    // <label>"), so it reads after "the USER'S OWN computer".
+    filesystem: { kind: 'granted-folder', label: 'a folder they granted to the Redstart desktop app' },
     mode: 'add',
     // fs_get_file_info has no job: Nest has no tool for it.
     tools: {
@@ -386,13 +388,12 @@ export const CLIENT_APPS = [
     // plan, Phase 1). Its ys_* tools act in the workspace open in the editor,
     // on the machine VS Code runs on. Registered so an admin can block the set
     // by name like Twig's, and so Nest knows which of its own tools they
-    // replace. Until the placement rule lands (Phase 2) Yellowscript still
-    // hides Nest's file tools itself (SHADOWED_NEST_TOOLS in its
-    // src/tools/registry.ts). The one prompt change this entry makes: with
-    // its class known, ys_delete_file joins the line that says each
-    // destructive call is approved by the app (system-prompt buildToolPolicy),
-    // which is true there. The locality paragraph stays Twig's alone until
-    // Phase 2 generates it (completion-prompt clientToolNamesIn).
+    // replace (tool-placement.mjs). Yellowscript still hides Nest's file
+    // tools itself too (SHADOWED_NEST_TOOLS in its src/tools/registry.ts),
+    // until its routing lands (plan Phase 4) and that table is deleted.
+    // With its class known, ys_delete_file is in the line that says each
+    // destructive call is approved by the app (system-prompt
+    // buildToolPolicy), which is true there.
     id: 'yellowscript',
     name: 'Redstart Yellowscript — workspace tools',
     description: 'Read, search, edit and delete files in the workspace open in VS Code, and run commands there, on the machine VS Code runs on. They run there, not on this server, so no server-side policy applies to them — banning is the only control.',

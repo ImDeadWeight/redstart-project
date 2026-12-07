@@ -61,6 +61,7 @@ import {
   isApprovalEnforced,
 } from './tools-definitions.mjs'
 import { retrievalEnabled } from './tool-filter.mjs'
+import { sessionPlacement } from './tool-placement.mjs'
 import { isDeferredTool } from './tool-deferral.mjs'
 import { toolTextArm, toolTextArmDeclared, withArmText } from './tool-text-arms.mjs'
 import { logEvent, logPolicy } from './logger.mjs'
@@ -481,6 +482,11 @@ async function handleRpc(msg, send, ctx = { account: null }) {
     // is never offered a host-resolved tool.
     if (ctx.session) ctx.session.hostTools = interactionTools.hostToolsDeclared(params)
     if (ctx.session) ctx.session.toolTextArm = toolTextArmDeclared(params)
+    // Which Redstart app this session is, and so which of Nest's tools
+    // search_tools and call_tool keep from the model (tool-placement.mjs).
+    // tools/list is unchanged: hiding is the model's view, not a ban, and
+    // the app may call a hidden tool directly (plan D4).
+    if (ctx.session) ctx.session.placement = sessionPlacement(params, ctx.surface)
     send({ jsonrpc: '2.0', id, result: {
       protocolVersion: '2024-11-05',
       // prompts = the account's workflows (workflows-storage.mjs). chat-ui's
@@ -666,7 +672,7 @@ export function startMcpServer(port, config, { bindHost = '127.0.0.1' } = {}) {
       const session = { hostTools: [], toolTextArm: null, appOrigin: mcpAppOrigin(req.headers, listeningPort) }
 
       transport.onmessage = async (message, extra) => {
-        const ctx = { account: extra.authInfo?.account ?? null, session }
+        const ctx = { account: extra.authInfo?.account ?? null, surface: extra.authInfo?.surface ?? null, session }
         await handleRpc(message, (response) => {
           transport.send(response).catch((err) => {
             console.error('MCP response send error:', err)
