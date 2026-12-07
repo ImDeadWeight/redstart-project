@@ -388,9 +388,10 @@ export const CLIENT_APPS = [
     // plan, Phase 1). Its ys_* tools act in the workspace open in the editor,
     // on the machine VS Code runs on. Registered so an admin can block the set
     // by name like Twig's, and so Nest knows which of its own tools they
-    // replace (tool-placement.mjs). Yellowscript still hides Nest's file
-    // tools itself too (SHADOWED_NEST_TOOLS in its src/tools/registry.ts),
-    // until its routing lands (plan Phase 4) and that table is deleted.
+    // replace (tool-placement.mjs). Yellowscript leaves the same tools out
+    // of its own merge by their `_meta['redstart/job']`, and reaches them for
+    // a `nest:` path through its ys_* tools (its src/tools/nest-routing.ts,
+    // plan Phase 4).
     // With its class known, ys_delete_file is in the line that says each
     // destructive call is approved by the app (system-prompt
     // buildToolPolicy), which is true there.
@@ -402,6 +403,7 @@ export const CLIENT_APPS = [
     // (ys_process, ys_check_page) included, so a ban covers them all.
     toolNames: [
       'ys_read_file',
+      'ys_view_image',
       'ys_list_directory',
       'ys_glob',
       'ys_grep',
@@ -423,10 +425,11 @@ export const CLIENT_APPS = [
     filesystem: { kind: 'workspace', label: 'the workspace open in VS Code' },
     mode: 'replace',
     // ys_write_file creates the folders a new file needs, so it does
-    // create_directory's job too. No ys_ tool views an image yet, so
-    // view_image keeps its place (Phase 4 routes it).
+    // create_directory's job too. ys_view_image (placement Phase 4) looks at
+    // a workspace image, and a nest: path reaches view_image through it.
     tools: {
       ys_read_file: 'file.read',
+      ys_view_image: 'image.view',
       ys_list_directory: 'file.list',
       ys_glob: 'file.search',
       ys_grep: 'file.search',
@@ -441,6 +444,7 @@ export const CLIENT_APPS = [
     // and a command is asked about every time.
     classes: {
       ys_read_file: 'read',
+      ys_view_image: 'read',
       ys_list_directory: 'read',
       ys_glob: 'read',
       ys_grep: 'read',

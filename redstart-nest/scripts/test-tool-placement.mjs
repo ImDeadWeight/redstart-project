@@ -85,6 +85,13 @@ await test('🔍 Yellowscript replaces: every Nest file tool but view_image is h
   return `${p.hidden.size} hidden`
 })
 
+await test('🔍 with ys_view_image in the request (Phase 4), view_image is hidden too; without it, it stays (D6)', async () => {
+  const p = placementFor({ clientApp: 'yellowscript', toolNames: [...YS_TOOLS, 'ys_view_image', ...NEST] })
+  assert(sorted(p.hidden) === sorted(NEST_FILE_TOOLS), `hidden: ${sorted(p.hidden)}`)
+  assert(p.insteadOf.view_image?.[0] === 'ys_view_image', `view_image -> ${p.insteadOf.view_image}`)
+  assert(!placementFor(CLIENTS.yellowscript).hidden.has('view_image'), 'view_image hidden with no ys_view_image present')
+})
+
 await test('🔍 Twig adds: nothing hidden, one place with every fs_* tool present, no Nest path prefix', async () => {
   const p = placementFor(CLIENTS.twig)
   assert(p.hidden.size === 0, `Twig hid ${sorted(p.hidden)}`)
