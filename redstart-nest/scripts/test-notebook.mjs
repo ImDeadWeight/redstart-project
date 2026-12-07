@@ -317,6 +317,25 @@ await test('the gateway composes it from the store, only with the capability on'
   assert(!off[0].content.includes('decision-log'), 'index with the capability off')
 })
 
+await test('a chat keeps the index it started with: a page written mid-run does not change the prompt prefix', () => {
+  // Until 2026-12-07 the index was read on every request, so a notebook_write
+  // during a run changed the system prompt and the next turn re-processed
+  // the whole conversation.
+  const project = newProject()
+  nb.writePage(docs, project, 'status', '# Status\nDrafting.')
+  const cfg = { notebook: { enabled: true, documentsRoot: docs } }
+  const facts = { account: OWNER, project: { id: project.id, name: 'Pins', instructions: '' }, hasTools: true, toolNames: ALL, now: Date.now() }
+  const chat = (...more) => [{ role: 'user', content: 'Where are we on the site?' }, ...more]
+  const before = injectSystemContext(chat(), cfg, facts)[0].content
+  assert(before.includes('- status: Drafting.') && before.includes('from the start of the chat'), 'index or its age line missing')
+  nb.writePage(docs, project, 'decisions', '# Decisions\nHugo.', { by: 'assistant' })
+  nb.writePage(docs, project, 'status', '# Status\nShipped.', { by: 'assistant' })
+  const later = injectSystemContext(chat({ role: 'assistant', content: 'noted' }, { role: 'user', content: 'and now?' }), cfg, facts)[0].content
+  assert(later === before, 'the same chat, a later turn: the system prompt changed')
+  const fresh = injectSystemContext([{ role: 'user', content: 'A new chat.' }], cfg, facts)[0].content
+  assert(fresh.includes('- decisions: Hugo.') && fresh.includes('- status: Shipped.'), 'a new chat reads the notebook as it is')
+})
+
 // ---------------------------------------------------------------------------
 // The routes (N7)
 // ---------------------------------------------------------------------------
