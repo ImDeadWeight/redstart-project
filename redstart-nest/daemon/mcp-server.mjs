@@ -42,7 +42,7 @@ import * as redstartInfoTool from './redstart-info-tool.mjs'
 import * as launchProfileTool from './launch-profile-tool.mjs'
 import { mcpAppOrigin } from './artifact-session-origin.mjs'
 import { getConversation } from './conversations-storage.mjs'
-import { canWrite, getProject, isProjectId } from './projects-storage.mjs'
+import { getProject, isProjectId } from './projects-storage.mjs'
 import { isWellFormedConversationId } from './conversation-workspace.mjs'
 import * as searchToolsProvider from './search-tools-provider.mjs'
 import * as interactionTools from './interaction-tools.mjs'
@@ -308,18 +308,27 @@ export function verifiedConversationId(account, claimed) {
 // Yellowscript keeps its chats in the editor, so it cannot name a stored
 // conversation; it sends the workspace's linked project as
 // params._meta['redstart/projectId'] instead. Like the conversation id it is
-// a CLAIM: it must be a project this account may write, or it resolves to
+// a CLAIM: it must be a project this account may read, or it resolves to
 // none. A forged id resolves inside the caller's own scope (getProject never
-// returns another account's project). Tools take the conversation's project
-// first (projects-storage projectForCall).
+// returns a project the caller cannot read). Tools take the conversation's
+// project first (projects-storage projectForCall).
+//
+// READ, NOT WRITE (client-tool placement plan, Phase 0, 2026-12-07). This
+// used to require write, so a project's viewer in Yellowscript saw the
+// notebook index and project memories in the prompt (completion-prompt
+// resolveProject takes any member) while every notebook and memory call
+// failed as "outside a project". A stored chat's project has always reached
+// its viewers, so every tool that writes to a project already checks write
+// itself: notebook-tool, memory-tool, project-paths (project/ writes),
+// artifacts-storage createArtifact and the assignments store. A
+// client-named project now goes through those same checks.
 // ---------------------------------------------------------------------------
 export const META_PROJECT_KEY = 'redstart/projectId'
 
 export function verifiedProjectId(account, claimed) {
   if (!isProjectId(claimed)) return null
   if (!account && getAuthRequired()) return null
-  const project = getProject(account, claimed)
-  return project && canWrite(project, account) ? project.id : null
+  return getProject(account, claimed)?.id ?? null
 }
 
 let mcpServer = null

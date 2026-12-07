@@ -143,6 +143,36 @@ await test('🔍 project memory is shared: what the editor saved, the owner and 
   assert(!memory.listMemories(CAROL).some((m) => m.text === 'Deploys on Fridays are banned'), 'it went into carol\'s own memory too')
 })
 
+await test('🔍 a project the client names (Yellowscript): a viewer reads it, writes are refused, an outsider gets none', async () => {
+  // Client-tool placement Phase 0: the named project needed write, so a
+  // viewer's prompt showed the project while every tool call saw none.
+  const { verifiedProjectId } = await import('../daemon/mcp-server.mjs')
+  const notebookTool = await import('../daemon/notebook-tool.mjs')
+  assert(verifiedProjectId(BOB, project.id) === project.id, 'a viewer\'s named project was dropped')
+  assert(verifiedProjectId(CAROL, project.id) === project.id, 'an editor\'s named project was dropped')
+  assert(verifiedProjectId(DAVE, project.id) === null, 'an outsider named the project')
+  assert(store.projectForCall(BOB, { projectId: project.id })?.id === project.id, 'projectForCall dropped a viewer\'s named project')
+  assert(store.projectForCall(DAVE, { projectId: project.id }) === null, 'projectForCall took an outsider\'s claim')
+
+  const nbCfg = { notebook: { enabled: true, documentsRoot: DOCS } }
+  const as = (account) => ({ account, conversationId: null, projectId: project.id })
+  const wrote = await notebookTool.callTool('notebook_write', { page: 'decisions', text: 'Postgres, not MySQL.' }, nbCfg, as(CAROL))
+  assert(!wrote.isError, `the editor could not write: ${JSON.stringify(wrote)}`)
+  const read = await notebookTool.callTool('notebook_read', { page: 'decisions' }, nbCfg, as(BOB))
+  assert(!read.isError && read.content[0].text.includes('Postgres, not MySQL.'), `the viewer cannot read the notebook: ${JSON.stringify(read)}`)
+  const bobWrites = await notebookTool.callTool('notebook_write', { page: 'decisions', text: 'MySQL.' }, nbCfg, as(BOB))
+  assert(bobWrites.isError && /viewer/.test(bobWrites.content[0].text), `the viewer wrote the notebook: ${JSON.stringify(bobWrites)}`)
+  const daveReads = await notebookTool.callTool('notebook_read', {}, nbCfg, as(DAVE))
+  assert(daveReads.isError && !daveReads.content[0].text.includes('Postgres'), 'an outsider read the notebook')
+
+  const memCfg = { memory: { enabled: true } }
+  const found = await memoryTool.callTool('memory_search', { query: 'fridays' }, memCfg, as(BOB))
+  assert(!found.isError && found.content[0].text.includes('Deploys on Fridays are banned'), `the viewer cannot search project memory: ${JSON.stringify(found)}`)
+  const saved = await memoryTool.callTool('memory_save', { text: 'viewer via meta', scope: 'project' }, memCfg, as(BOB))
+  assert(saved.isError && /view the project/.test(saved.content[0].text), `the viewer saved project memory: ${JSON.stringify(saved)}`)
+  assert(!memory.listMemories(ALICE, { projectId: project.id }).some((m) => m.text === 'viewer via meta'), 'the viewer\'s save landed')
+})
+
 await test('🔍 chats stay private: bob\'s chat in the project is not alice\'s', async () => {
   assert(convs.getConversation(BOB.id, 'bob-chat'), 'bob lost his chat')
   assert(!convs.getConversation(ALICE.id, 'bob-chat'), 'the owner reached a member\'s chat')
