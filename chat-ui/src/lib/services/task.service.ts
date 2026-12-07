@@ -1,4 +1,5 @@
 import { resolveApiPath } from '$lib/utils/api-fetch';
+import { redstartClientId } from '$lib/utils/twig';
 import { browserTimeZone } from '$lib/utils/api-headers';
 import { conversationHeaders } from './database.service';
 import type { AskRequest } from '$lib/agent-core';
@@ -225,13 +226,17 @@ export class TaskService {
 		toolLimits?: TaskToolLimits,
 		origin?: TaskOrigin
 	): Promise<TaskRecord> {
+		const client = redstartClientId();
 		return post<TaskRecord>('/tasks', {
 			conversationId,
 			content,
 			generation,
 			...(clientTools?.length ? { clientTools } : {}),
 			...(toolLimits ? { toolLimits } : {}),
-			...(origin ? { origin } : {})
+			...(origin ? { origin } : {}),
+			// The app, for the task's placement (as on a completion): stored on the
+			// task and sent back to the gateway with each of its turns.
+			...(client ? { redstart_client: client } : {})
 		});
 	}
 

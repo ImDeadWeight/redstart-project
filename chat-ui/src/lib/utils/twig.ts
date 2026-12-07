@@ -261,6 +261,16 @@ export function inTwig(): boolean {
 	return twigApi() !== null;
 }
 
+/**
+ * The `redstart_client` id this page sends: 'twig' inside Twig, else null.
+ * Nest places tools by it (client-tool placement, connector-contract §3), and
+ * only narrows: with no `fs_*` tools in the request (no folder granted, or
+ * Android) it changes nothing. A browser tab is Nest's own page: no id.
+ */
+export function redstartClientId(): 'twig' | null {
+	return inTwig() ? 'twig' : null;
+}
+
 /** Which Twig, or null outside one. */
 export function twigPlatform(): 'windows' | 'macos' | 'android' | null {
 	const api = twigApi() as (TwigApi & { shell?: { platform?: 'windows' | 'macos' } }) | null;
