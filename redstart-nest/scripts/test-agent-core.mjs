@@ -1360,6 +1360,63 @@ await test('runCompaction: the tokenizer total is used, and its throw is the hos
   assert(threw, 'propagates, so the host sends the original')
 })
 
+/**
+ * Runs `turns` requests the way the task runner does (one runCompaction per
+ * turn over the stored branch, the summary stored when one is written) and
+ * reports each payload, so a test can check the prompt prefix carries over.
+ */
+async function compactTurns({ turns, userEvery = 0, usable = 20000 }) {
+  const messages = [msg('sys', 'system'), msg('u0', 'user', 'do the task')]
+  let stored = null
+  let summaries = 0
+  const payloads = []
+  for (let turn = 1; turn <= turns; turn++) {
+    messages.push({ id: `a${turn}`, role: 'assistant', content: `step ${turn}`, reasoningContent: 'r'.repeat(900), toolCalls: JSON.stringify([call(`c${turn}`, 'read_file')]) })
+    messages.push({ id: `t${turn}`, role: 'tool', toolCallId: `c${turn}`, content: 'x'.repeat(2700) })
+    if (userEvery && turn % userEvery === 0) messages.push(msg(`u${turn}`, 'user', `next ${turn}`))
+    const r = await compaction.runCompaction({
+      messages, usable, stored, tokenize: noCount,
+      summarize: async () => { summaries++; return `Goal: g\nNext: n${turn}` },
+    })
+    if (r.contextSummary) stored = r.contextSummary
+    payloads.push({ folded: r.folded, wire: r.messages.map((m) => JSON.stringify([m.role, m.content, m.reasoningContent ?? '', m.toolCalls ?? ''])) })
+  }
+  return { summaries, payloads }
+}
+
+/** Does `next` begin with every message of `prev`? */
+const extends_ = (prev, next) => prev.every((m, i) => next[i] === m)
+
+await test('compaction over many turns: one summary per fold, and the prefix carries over between folds', async () => {
+  // A single agentic run, no new user message. Until 2026-12-07 the trigger
+  // read the whole stored branch, so after the first fold every turn
+  // summarized again and sent a new summary at the front: 0% prefix reuse.
+  const { summaries, payloads } = await compactTurns({ turns: 40 })
+  const folds = payloads.filter((p) => p.folded > 0).length
+  assert(folds >= 2, `it does fold (${folds})`)
+  assert(summaries === folds, `one summarizer call per fold (${summaries} for ${folds})`)
+  assert(folds <= 40 / 3, `folds come in steps, not every turn (${folds} in 40)`)
+  for (let i = 1; i < payloads.length; i++) {
+    if (payloads[i].folded > 0) continue
+    assert(extends_(payloads[i - 1].wire, payloads[i].wire), `turn ${i + 1} re-sent a changed prefix`)
+  }
+})
+
+await test('compaction over many turns: trimming earlier turns holds still while a run goes on', async () => {
+  // With earlier user turns to trim, no summary is needed; the trim's cut is
+  // the last user message, so it moves only when the person writes again.
+  // Until 2026-12-07 it stripped "until it fits", one message further each
+  // turn, and the prefix broke part way down on every request.
+  const { summaries, payloads } = await compactTurns({ turns: 40, userEvery: 8 })
+  eq(summaries, 0, 'trimming was enough')
+  const breaks = []
+  for (let i = 1; i < payloads.length; i++) {
+    if (!extends_(payloads[i - 1].wire, payloads[i].wire)) breaks.push(i + 1)
+  }
+  assert(breaks.every((turn) => turn === breaks[0] || turn % 8 === 0), `breaks only when the trigger is first crossed or a user message arrives: ${breaks}`)
+  assert(breaks.length <= 1 + 40 / 8, `few breaks (${breaks})`)
+})
+
 await test('runManualCompaction: nothing, failed, or the summary to store', async () => {
   eq(await compaction.runManualCompaction({ messages: chat(1), usable: 1000, stored: null, tokenize: noCount, summarize: async () => 'S' }), { nothing: 'fits' }, 'fits')
   eq(await compaction.runManualCompaction({ messages: big(12), usable: 1000, stored: null, tokenize: noCount, summarize: async () => null }), { failed: true }, 'no summary')
