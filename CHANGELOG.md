@@ -4,6 +4,14 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2026-12-11
+
+Yellowscript's model kept reaching for Nest's Python sandbox to look at the user's project:
+
+- **`run_python` is hidden from Yellowscript when it sends `ys_run_script`.** In five Yellowscript chats the model called `run_python` 13 times. Every call tried to open a workspace file or reach the user's dev server on `localhost`, and the sandbox can see neither. One run reported a store file missing that was there, and the model chased it for six rounds. `run_python` now has a job (`code.run`, `_meta['redstart/job']`), and Yellowscript's registry entry gives that job to its new `ys_run_script`, which runs Python or Node in the workspace. Placement hides `run_python` the way it hides the file tools: in the list, the catalog, `search_tools`, and `call_tool`, whose refusal names `ys_run_script` without the `nest:` path advice it gives for a file tool. Twig and the chat app keep `run_python`.
+- **A call to `bash` or `python` in Yellowscript is pointed at its own tools.** agent-core's table of tool names models bring from training sent `bash`, `shell`, `run_command` and the like to `run_python`, with "There is no shell here". In Yellowscript that was false. Each entry now lists Yellowscript's tool first (`ys_run_command`, `ys_run_script`), filtered by what the caller has, and the "no shell" note is said only when `run_python` is the answer.
+- Tests: `test-tool-placement` (hidden only with `ys_run_script` present, Twig unchanged, the refusal's wording), `test-agent-core` (the two names in Yellowscript).
+
 ## 2026-12-07
 
 Three places where the prompt prefix changed when it did not have to, found by checking an outside architectural review of the agent runtime against the code.
