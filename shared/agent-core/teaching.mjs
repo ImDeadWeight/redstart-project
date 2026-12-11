@@ -31,15 +31,17 @@
 /**
  * Tool names a model brings from training, and the Redstart tools that do the
  * job, best first. Only the ones the caller has are offered. `note` is said
- * whichever tool is offered, for when the job itself works differently here.
+ * whichever tool is offered, for when the job itself works differently here;
+ * `notes` is said only when its tool is the first one offered (run_python's
+ * "no shell here" is false in Yellowscript, which has ys_run_command).
  *
  * Keys are compared after normalizeToolName (lowercase, separators removed),
  * so "readFile", "read-file" and "Read_File" are one key.
  *
- * @type {Record<string, { tools: string[], job: string, note?: string }>}
+ * @type {Record<string, { tools: string[], job: string, note?: string, notes?: Record<string, string> }>}
  */
 const TRAINED = (() => {
-  /** @type {Array<[string[], { tools: string[], job: string, note?: string }]>} */
+  /** @type {Array<[string[], { tools: string[], job: string, note?: string, notes?: Record<string, string> }]>} */
   const groups = [
     [
       [
@@ -125,7 +127,9 @@ const TRAINED = (() => {
         "python_repl",
         "jupyter",
       ],
-      { tools: ["run_python"], job: "run code" },
+      // ys_run_script runs it where the files are (Yellowscript); Nest's
+      // sandbox is the fallback where an app has no runner of its own.
+      { tools: ["ys_run_script", "run_python"], job: "run code" },
     ],
     [
       [
@@ -143,9 +147,12 @@ const TRAINED = (() => {
         "computer",
       ],
       {
-        tools: ["run_python"],
+        tools: ["ys_run_command", "run_python"],
         job: "run a command",
-        note: "There is no shell here, and run_python cannot start other programs either, so write the work itself in Python.",
+        notes: {
+          run_python:
+            "There is no shell here, and run_python cannot start other programs either, so write the work itself in Python.",
+        },
       },
     ],
     [
@@ -273,7 +280,7 @@ const TRAINED = (() => {
       { tools: ["use_skill"], job: "use a saved skill" },
     ],
   ];
-  /** @type {Record<string, { tools: string[], job: string, note?: string }>} */
+  /** @type {Record<string, { tools: string[], job: string, note?: string, notes?: Record<string, string> }>} */
   const map = {};
   for (const [names, entry] of groups)
     for (const n of names) map[normalizeToolName(n)] = entry;
@@ -371,7 +378,12 @@ export function suggestTools(name, available) {
   if (trained) {
     const tools = trained.tools.filter((t) => have.includes(t));
     if (tools.length > 0)
-      return { kind: "trained", tools, job: trained.job, note: trained.note };
+      return {
+        kind: "trained",
+        tools,
+        job: trained.job,
+        note: trained.notes?.[tools[0]] ?? trained.note,
+      };
   }
 
   // A near-miss: "raed_file", "web_serach", or a name sharing a word.

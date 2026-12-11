@@ -1461,6 +1461,11 @@ await test('teaching: an unknown tool is answered with the caller\'s real tool f
   eq(unknownToolText('functions.read_file', have), `${head('functions.read_file')} Call it by its plain name: read_file.`, 'a namespace in front')
   eq(suggestTools('Read-Document', have).tools, ['read_file'], 'another spelling')
   assert(/use run_python\. There is no shell here/.test(unknownToolText('bash', have)), unknownToolText('bash', have))
+  // Where the app has its own runner (Yellowscript), "bash" is its shell and
+  // "python" its script tool, and nothing says there is no shell.
+  const ys = ['ys_run_command', 'ys_run_script', 'ys_read_file']
+  eq(unknownToolText('bash', ys), `${head('bash')} To run a command here, use ys_run_command.`, 'a shell name in Yellowscript')
+  eq(unknownToolText('python', ys), `${head('python')} To run code here, use ys_run_script.`, 'a python name in Yellowscript')
   eq(unknownToolText('web_serach', have), `${head('web_serach')} Did you mean web_search?`, 'a typo')
   eq(suggestTools('TodoWrite', have).tools, ['update_plan'], 'case and separators ignored')
   // Only tools the caller has: without the first choice the second is

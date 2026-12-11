@@ -33,7 +33,7 @@
 // Pure: no I/O, no config. The gateway and the MCP server call it.
 // =============================================================================
 
-import { CLIENT_APPS, TOOL_JOBS, clientAppById, clientToolJobs } from './tools-definitions.mjs'
+import { CLIENT_APPS, TOOL_JOBS, clientAppById, clientToolJobs, toolJob } from './tools-definitions.mjs'
 
 const EMPTY = Object.freeze({
   app: null,
@@ -151,7 +151,9 @@ export function hiddenToolText(name, placement) {
   const doers = placement?.insteadOf?.[name] ?? []
   const place = placement?.places?.[0]?.label ?? 'this app'
   const use = doers.length ? doers.join(' or ') : 'this app\'s own tools'
-  const nest = placement?.nestPathPrefix
+  // The nest: path is how a file on the server is still reached; it says
+  // nothing about running code (code.run).
+  const nest = placement?.nestPathPrefix && toolJob(name) !== 'code.run'
     ? ` To reach a file on the Redstart server, give it a path that starts with "${placement.nestPathPrefix}".`
     : ''
   return `Not run: ${name} is not available in this app. ${use} does that job, in ${place}.${nest}`

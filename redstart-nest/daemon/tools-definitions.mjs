@@ -282,7 +282,12 @@ export const CAPABILITY_TOOL_NAMES = BUILTIN_CAPABILITY_TOOL_NAMES
 // Sent on tools/list as _meta['redstart/job'] (META_JOB_KEY), so a client
 // reads it instead of keeping a copy.
 // ---------------------------------------------------------------------------
-export const JOBS = Object.freeze(['file.read', 'file.list', 'file.search', 'file.write', 'file.edit', 'file.mkdir', 'file.delete', 'image.view'])
+// code.run: run a script. run_python's sandbox is on this server, with no way
+// to the app's files or its machine's network; an app that runs code where its
+// files are (Yellowscript's ys_run_script) replaces it (yellowscript-tools
+// plan, Phase 2: 13 run_python calls in five Yellowscript chats, every one
+// trying to open a workspace file or reach the user's dev server).
+export const JOBS = Object.freeze(['file.read', 'file.list', 'file.search', 'file.write', 'file.edit', 'file.mkdir', 'file.delete', 'image.view', 'code.run'])
 
 export const TOOL_JOBS = Object.freeze({
   read_file:        { job: 'file.read',   place: 'server' },
@@ -293,6 +298,7 @@ export const TOOL_JOBS = Object.freeze({
   create_directory: { job: 'file.mkdir',  place: 'server' },
   delete_file:      { job: 'file.delete', place: 'server' },
   view_image:       { job: 'image.view',  place: 'server' },
+  run_python:       { job: 'code.run',    place: 'server' },
 })
 
 /** A Nest tool's job, or null when it has none. */
@@ -420,6 +426,7 @@ export const CLIENT_APPS = [
       'ys_note',
       'ys_delete_file',
       'ys_run_command',
+      'ys_run_script',
       'ys_process',
     ],
     filesystem: { kind: 'workspace', label: 'the workspace open in VS Code' },
@@ -437,6 +444,7 @@ export const CLIENT_APPS = [
       ys_edit_file: 'file.edit',
       ys_replace: 'file.edit',
       ys_delete_file: 'file.delete',
+      ys_run_script: 'code.run',
     },
     nestPaths: { prefix: 'nest:' },
     // Yellowscript's own approval tiers (its src/tools/approval.ts): reads run
@@ -461,6 +469,7 @@ export const CLIENT_APPS = [
       ys_note: 'write',
       ys_delete_file: 'destructive',
       ys_run_command: 'execute',
+      ys_run_script: 'execute',
       ys_process: 'execute',
     },
   },

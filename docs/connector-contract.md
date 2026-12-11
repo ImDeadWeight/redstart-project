@@ -248,8 +248,11 @@ both sides.
 
 **Nest's tools declare their job.** Each file tool carries it on `tools/list`
 as `_meta['redstart/job']`: `file.read`, `file.list`, `file.search`,
-`file.write`, `file.edit`, `file.mkdir`, `file.delete`, `image.view`. A tool
-with no counterpart has no job and no key.
+`file.write`, `file.edit`, `file.mkdir`, `file.delete`, `image.view`. So does
+`run_python`, with `code.run`: its sandbox is on the server and can't see an
+app's files, so an app that runs scripts where its files are
+(Yellowscript's `ys_run_script`) replaces it. A tool with no counterpart has
+no job and no key.
 
 **Apps are declared in Nest's registry** (`CLIENT_APPS` in
 `redstart-nest/daemon/tools-definitions.mjs`). Each entry gives its tool

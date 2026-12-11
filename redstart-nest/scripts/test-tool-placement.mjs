@@ -58,7 +58,8 @@ function assert(cond, message) { if (!cond) throw new Error(message) }
 const sorted = (xs) => [...xs].sort().join(',')
 
 // Nest's file tools, plus a few that have no job.
-const NEST_FILE_TOOLS = Object.keys(TOOL_JOBS)
+// The file and image tools; run_python (code.run) is its own case below.
+const NEST_FILE_TOOLS = Object.keys(TOOL_JOBS).filter((n) => TOOL_JOBS[n].job !== 'code.run')
 const NEST_OTHER = ['git_log', 'web_fetch', 'memory_search', 'search_tools', 'call_tool']
 const YS_TOOLS = ['ys_read_file', 'ys_list_directory', 'ys_glob', 'ys_grep', 'ys_write_file', 'ys_replace', 'ys_delete_file', 'ys_run_command']
 const TWIG_TOOLS = ['fs_read_file', 'fs_write_file', 'fs_list_directory', 'fs_get_file_info', 'fs_delete_file']
@@ -90,6 +91,19 @@ await test('🔍 with ys_view_image in the request (Phase 4), view_image is hidd
   assert(sorted(p.hidden) === sorted(NEST_FILE_TOOLS), `hidden: ${sorted(p.hidden)}`)
   assert(p.insteadOf.view_image?.[0] === 'ys_view_image', `view_image -> ${p.insteadOf.view_image}`)
   assert(!placementFor(CLIENTS.yellowscript).hidden.has('view_image'), 'view_image hidden with no ys_view_image present')
+})
+
+await test('🔍 run_python is hidden only when ys_run_script is in the request, and its notice gives no nest: advice', async () => {
+  // Phase 2 of the yellowscript-tools plan: Nest's sandbox cannot see the
+  // workspace, so an app that runs code there replaces it.
+  assert(!placementFor(CLIENTS.yellowscript).hidden.has('run_python'), 'run_python hidden with no ys_run_script present')
+  const p = placementFor({ clientApp: 'yellowscript', toolNames: [...YS_TOOLS, 'ys_run_script', ...NEST, 'run_python'] })
+  assert(p.hidden.has('run_python') && p.insteadOf.run_python?.[0] === 'ys_run_script', `run_python -> ${p.insteadOf.run_python}`)
+  const text = hiddenToolText('run_python', p)
+  assert(text.includes('ys_run_script does that job') && !text.includes('nest:'), text)
+  assert(hiddenToolText('read_file', p).includes('"nest:"'), 'a file tool lost its nest: advice')
+  const twig = placementFor({ clientApp: 'twig', toolNames: [...TWIG_TOOLS, 'run_python'] })
+  assert(!twig.hidden.has('run_python'), 'Twig lost run_python')
 })
 
 await test('🔍 Twig adds: nothing hidden, one place with every fs_* tool present, no Nest path prefix', async () => {
