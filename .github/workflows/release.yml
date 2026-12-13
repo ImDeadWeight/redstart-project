@@ -55,13 +55,13 @@ env:
   # daemon/llama-archs.json (the architectures this build knows; CI's
   # test-model-compat.mjs fails while its tag differs from LLAMA_TAG).
   LLAMA_REPO: ggml-org/llama.cpp
-  LLAMA_TAG: b12651
-  LLAMA_WIN_ASSET: llama-b12651-bin-win-cuda-12.4-x64.zip
-  LLAMA_WIN_SHA256: 1a6c090f76fab41260b5b7597c6fb1add1fad2efaac692ae2673a22366220a29
+  LLAMA_TAG: b13002
+  LLAMA_WIN_ASSET: llama-b13002-bin-win-cuda-12.4-x64.zip
+  LLAMA_WIN_SHA256: edbc0052f5fdb4e4c79d65a47a4eccdd0556128d88b4675f16b69e687364eb40
   LLAMA_WIN_CUDART_ASSET: cudart-llama-bin-win-cuda-12.4-x64.zip
   LLAMA_WIN_CUDART_SHA256: 8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6
-  LLAMA_MAC_ASSET: llama-b12651-bin-macos-arm64.tar.gz
-  LLAMA_MAC_SHA256: 264fd872de61679c45ad57e1e21c2a2a54e29b35734ecf3d50f24166447ab8d2
+  LLAMA_MAC_ASSET: llama-b13002-bin-macos-arm64.tar.gz
+  LLAMA_MAC_SHA256: b5bed83367d570b3ba97f44b72c0b7a3a91d1d1200ee6d6036282cf1e4fb6d5d
   # elevate.exe (firewall.mjs's UAC shim) is the one shipped inside
   # electron-builder's own pinned NSIS bundle — byte-identical to the copy
   # previous installers carried. Both the archive and the file are pinned.

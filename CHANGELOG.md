@@ -4,6 +4,11 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2026-12-13
+
+- **The bundled llama.cpp moves from b12651 to b13002, which can load Qwen4.** b12651 knew the `qwen4exp` architecture but not its `qwen4` pre-tokenizer, so every Qwen4 GGUF failed at load ("unknown pre-tokenizer type: 'qwen4'"). Support arrived in llama.cpp PR #33626 (merged 2026-12-03). b13002 is the build Qwen4-35B-A3B has been run on locally (RTX 3060, through Settings → System's own-binary path) since 2026-12-04, which is why it is pinned rather than the newest release. Every flag Nest builds was checked against b13002's `--help` (only `--mmap`/`--no-mmap` are absent, as on b12651, and Nest already uses `--load-mode`). New architectures: clef-omni, ergo, hy_v4_flash, minicpm5_moe, raon1; none removed. The Windows, macOS and Docker hashes are GitHub's published digests, and the two Windows archives were also hashed locally; the llama.cpp license is unchanged (MIT, read from the macOS archive).
+- Tests: `test-model-compat`, `test-server-help`, `test-packaging`, `test-kv-cache`, `test-llama-args`.
+
 ## 2026-12-11
 
 Yellowscript's model kept reaching for Nest's Python sandbox to look at the user's project:

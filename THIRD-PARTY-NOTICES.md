@@ -41,7 +41,7 @@ different routes and are verified differently:
 Redstart Nest bundles `llama-server.exe` and its accompanying runtime DLLs on
 Windows, and `llama-server` with its `lib*.dylib` set on macOS, from
 **llama.cpp**. Released installers carry the project's own prebuilt release
-binaries (currently `b12651`: `bin-win-cuda-12.4-x64` with its
+binaries (currently `b13002`: `bin-win-cuda-12.4-x64` with its
 `cudart-llama-bin-win-cuda-12.4-x64` runtime archive, and `bin-macos-arm64`),
 downloaded and SHA-256-verified by
 [`.github/workflows/release.yml`](.github/workflows/release.yml) rather than
@@ -51,7 +51,7 @@ compiled by this project.
 - License: MIT
 - Copyright (c) 2023-2026 The ggml authors
 
-Verified against the `LICENSE` file inside the `b12651` macOS release
+Verified against the `LICENSE` file inside the `b13002` macOS release
 archive.
 
 Nest can also run a llama-server the user points it at (Settings → System),
@@ -100,7 +100,7 @@ then had to carry; it no longer does.)
 - Copyright the BoringSSL authors and The OpenSSL Project Authors
 
 <!-- VERIFY BEFORE PUBLISHING: read BoringSSL's LICENSE at the revision
-     llama.cpp b12651 pins (vendor/ or its CMake FetchContent) and confirm the
+     llama.cpp b13002 pins (vendor/ or its CMake FetchContent) and confirm the
      license list above; carry its full text into licenses/ if required. -->
 
 ### LLVM OpenMP runtime (Windows only)

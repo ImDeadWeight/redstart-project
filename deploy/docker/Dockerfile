@@ -31,7 +31,7 @@
 
 ARG VARIANT=cpu
 # Must match LLAMA_TAG in .github/workflows/release.yml (test-packaging checks).
-ARG LLAMA_TAG=b12651
+ARG LLAMA_TAG=b13002
 ARG NODE_VERSION=26.13.0
 ARG UV_VERSION=0.13.12
 
@@ -84,10 +84,10 @@ RUN set -eux; \
     base="https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_TAG}"; \
     case "${VARIANT}" in \
       cpu) \
-        set -- "llama-${LLAMA_TAG}-bin-ubuntu-x64.tar.gz" 17b242259181d5b1b1f7719aba27929700a8b0dab39bfaef1b971a992b397b38 ;; \
+        set -- "llama-${LLAMA_TAG}-bin-ubuntu-x64.tar.gz" 8d88cbbc5b1b9aa4071163146145c8099e3fb920c9b95dcb8c2efabc1f3a0bbf ;; \
       cuda) \
-        set -- "llama-${LLAMA_TAG}-bin-ubuntu-cuda-12.8-x64.tar.gz" cb099350c6a025e67eefaa13f2b67b2dcce53e38a0da22476e070d166ef367ea \
-               "cudart-llama-${LLAMA_TAG}-bin-ubuntu-cuda-12.8-x64.tar.gz" 485df8f0b0ab30c15807d25fd23a821aeaef62a3947722c683429491a5e0d027 ;; \
+        set -- "llama-${LLAMA_TAG}-bin-ubuntu-cuda-12.8-x64.tar.gz" 12aa55a7011aa37c88c930a0b990caa56f3a9e1748c90a7e6a7df8a15fef2914 \
+               "cudart-llama-${LLAMA_TAG}-bin-ubuntu-cuda-12.8-x64.tar.gz" 7de28d03b83699b938857a14202398a1de6ad3ff879ba603896ee85b4a337fe9 ;; \
       *) echo "VARIANT must be cpu or cuda, not '${VARIANT}'" >&2; exit 1 ;; \
     esac; \
     while [ "$#" -gt 0 ]; do \
