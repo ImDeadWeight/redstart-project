@@ -24,7 +24,7 @@ Reserved app prefixes:
 | `fs_` | Redstart Twig — local file tools (historical; `twig_` would be clearer, but renaming a shipped tool set costs more than it buys) |
 | `ys_` | Yellowscript |
 | `bp_` | Blueprints |
-| `gh_` | Greenhouse |
+| `gh_` | Greenhouse (retired: Blueprints took its role; the prefix stays reserved) |
 
 **No client-app tool name may equal a Nest tool name.** That is the part the test enforces; the
 rest is convention the test cannot check.
