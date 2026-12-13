@@ -4,6 +4,21 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2026-12-13
+
+- **The bundled llama.cpp moves from b12651 to b13002, which can load Qwen4.** b12651 knew the `qwen4exp` architecture but not its `qwen4` pre-tokenizer, so every Qwen4 GGUF failed at load ("unknown pre-tokenizer type: 'qwen4'"). Support arrived in llama.cpp PR #33626 (merged 2026-12-03). b13002 is the build Qwen4-35B-A3B has been run on locally (RTX 3060, through Settings → System's own-binary path) since 2026-12-04, which is why it is pinned rather than the newest release. Every flag Nest builds was checked against b13002's `--help` (only `--mmap`/`--no-mmap` are absent, as on b12651, and Nest already uses `--load-mode`). New architectures: clef-omni, ergo, hy_v4_flash, minicpm5_moe, raon1; none removed. The Windows, macOS and Docker hashes are GitHub's published digests, and the two Windows archives were also hashed locally; the llama.cpp license is unchanged (MIT, read from the macOS archive).
+- Tests: `test-model-compat`, `test-server-help`, `test-packaging`, `test-kv-cache`, `test-llama-args`.
+
+The fit calculator was checked against real files (Ornith 9B and Qwen4-35B-A3B on an RTX 3060) and missed what newer models carry: Qwen4's 10.7 GiB n-gram table counted as GPU memory, the MTP head counted as a layer llama-server never loads, and a paired vision projector cost nothing. Rather than chase each new feature in arithmetic, launch profiles now use llama.cpp's own memory plan:
+
+- **`llama-fit-params` ships with llama-server and sizes the model.** `daemon/fit-probe.mjs` runs it at two context sizes (and once with `--cpu-moe` for a mixture of experts), reads its first `-lv 4` memory breakdown, and stops it: about a second per model, cached by file, failures cached too. The breakdown says what goes to the GPU, what stays memory-mapped on the CPU (cold tables, `token_embd`), and what the context and compute buffers cost; the slope between the two sizes gives the cost per token. When the planner cannot run, the header arithmetic is the fallback, with the MTP layers now left out of it. It ships in the Windows, macOS and Docker builds, and the Windows DLL closure check covers it.
+- **New verdict: experts in RAM.** For a mixture of experts too big for the GPU, a profile can keep attention, context and the dense layers on the GPU and run the remaining experts from RAM, tried before lowering the context.
+- **The vision projector is counted.** Its file plus the larger of 256 MiB and 35% of the file (llama-server reserved 1152 MiB for Ornith's 879 MiB projector); the card says whether vision is on.
+- **The approval card waits for the measurement.** The card's summary is synchronous, so a tool may now `prepare` its slow inputs first; the approval preview, the MCP gate and the task runner's gate all run it before the card is drawn.
+- **`redstart_info` reports the models drive.** Free space and whether it is an SSD or a hard disk (Get-PhysicalDisk, lsblk, diskutil), never its path; a hard disk gets a load-time warning.
+- **Tokens per minute counted prompt processing.** The `eval time` match also caught `prompt eval time`, so a long prompt's fast prefill showed as generation speed. The parser (`daemon/eval-speed.mjs`) now skips the prompt line.
+- Tests: `test-fit-calc`, `test-fit-probe` (new), `test-launch-profile`, `test-approvals`, `test-redstart-info`, `test-disk-info` (new), `test-eval-speed` (new), `test-packaging`.
+
 ## 2026-12-11
 
 Yellowscript's model kept reaching for Nest's Python sandbox to look at the user's project:

@@ -13,8 +13,9 @@
 // model (a file name from the models folder, never a path), what for (chat,
 // agent work, long documents), roughly how much context, and optionally how
 // hard to save memory. Nest computes the rest: the context from the fit
-// calculator (fit-calc.mjs) against the file's own header and this machine's
-// hardware, threads from the CPU (ipc/profiles.mjs inferenceThreads), batch
+// calculator (fit-calc.mjs) against this machine's hardware and llama.cpp's
+// own memory plan for the file (fit-probe.mjs; the file's header when the
+// bundled build has no planner), threads from the CPU (ipc/profiles.mjs inferenceThreads), batch
 // and port fixed. gpuLayers and nCpuMoe stay unset so llama-server's --fit
 // decides them at launch. additionalArgs is always empty: a field the model
 // could fill would be a way to hand llama-server any flag (plan, Gaps:
@@ -47,10 +48,10 @@
 
 import * as fs from 'fs'
 import * as path from 'path'
-import { fitContext, modelGeometry } from './fit-calc.mjs'
+import { fitContext, modelGeometry, projectorCostBytes } from './fit-calc.mjs'
 import { readGgufGeneral } from './gguf-meta.mjs'
 import { classifyArchitecture } from './model-compat.mjs'
-import { isProjectorFile } from './projector.mjs'
+import { isProjectorFile, resolveProjector } from './projector.mjs'
 import { isDraftHeadFile } from './hf-catalog.mjs'
 import { EMBED_MODEL } from './embed-model.mjs'
 import { PART_SUFFIX } from './model-download.mjs'
@@ -93,10 +94,24 @@ const gb = (b) => `${(b / GB).toFixed(1)} GB`
  *   scanHardware: () => Promise<object | null>,
  *   readMeta?: (filePath: string) => any,
  *   statFile?: (filePath: string) => { size: number, isFile: () => boolean },
+ *   measure?: (filePath: string, preset: string, meta: any) => Promise<void>,
+ *   measured?: (filePath: string, preset: string, meta: any) => import('./fit-calc.mjs').Measured | null,
+ *   projectorFor?: (filePath: string) => string | null,
  * }} Readers
  *   readMeta, statFile: tests only (a header and a size without a real
  *   multi-GB file)
+ *   measure / measured: llama.cpp's own memory plan for the file
+ *   (fit-probe.mjs fitReaders). measure() runs in prepare, before any card is
+ *   made; measured() is what computeProposal reads, so the card and the save
+ *   use the same figures. Absent, or null for a file: the arithmetic.
+ *   projectorFor: the vision projector a launch of this file would load (the
+ *   models folder's pairing, projector.mjs); tests replace it.
  */
+
+/** The projector a launch of this model loads, as ipc/server.mjs decides it (no profile override: a new profile has none). */
+function pairedProjector(filePath) {
+  return resolveProjector({ modelPath: filePath }).config.mmprojPath ?? null
+}
 
 /** @type {Readers | null} */
 let readers = null
@@ -220,6 +235,12 @@ export function computeProposal(args, r) {
   const hw = r.lastHardware()
   if (!hw) return { ok: false, error: 'This machine\'s hardware has not been scanned yet, so nothing can be computed. Try again in a moment.' }
   const asked = c.contextTarget ?? USE_CASES[c.useCase].ctx
+  // A paired projector loads with the profile (vision on), so it is costed.
+  const projector = (r.projectorFor ?? pairedProjector)(file.filePath)
+  let projectorBytes = 0
+  if (projector) {
+    try { projectorBytes = projectorCostBytes((r.statFile ?? fs.statSync)(projector).size) } catch {}
+  }
   const fit = fitContext({
     weightsBytes: file.weightsBytes,
     geometry: modelGeometry(file.meta.geometry),
@@ -227,6 +248,9 @@ export function computeProposal(args, r) {
     kvCache: c.kvCache === 'off' ? undefined : c.kvCache,
     targetCtx: asked,
     trainedCtx: file.meta.contextLength ?? null,
+    // The saved profile leaves memory-mapping on, so mmap is the default.
+    measured: r.measured?.(file.filePath, c.kvCache, file.meta) ?? null,
+    projectorBytes,
   })
   if (fit.verdict === 'wont-fit' || fit.ctx === null) {
     return { ok: false, error: `${c.model} will not fit on this machine.`, fit, model: c.model }
@@ -250,12 +274,30 @@ export function computeProposal(args, r) {
   // would load with every tool off. Copied as the launcher holds them; they
   // are the admin's own settings, not the model's.
   if (last.tools && typeof last.tools === 'object' && !Array.isArray(last.tools)) profile.tools = structuredClone(last.tools)
-  return { ok: true, profile, fit, asked, model: c.model }
+  return { ok: true, profile, fit, asked, model: c.model, projector: projector ? path.basename(projector) : null }
+}
+
+/**
+ * Ready what computeProposal reads that takes time: llama.cpp's memory plan
+ * for the named model (r.measure). Never throws; arguments that name no usable
+ * model need nothing (computeProposal refuses them itself).
+ *
+ * @param {unknown} args
+ * @param {Readers} r
+ */
+export async function prepareProposal(args, r) {
+  if (!r.measure) return
+  const c = checkArgs(args)
+  if (!c.ok) return
+  const file = resolveModelFile(r.modelsDir(), c.model, r.readMeta ?? readGgufGeneral, r.statFile)
+  if (!file.ok) return
+  try { await r.measure(file.filePath, c.kvCache, file.meta) } catch {}
 }
 
 const VERDICT_WORDS = {
   comfortable: 'fits in GPU memory',
   tight: 'fits in GPU memory, with little to spare',
+  'experts-offload': 'experts that do not fit the GPU run from RAM (a little slower)',
   'partial-offload': 'part runs on the CPU (slower)',
 }
 
@@ -276,6 +318,7 @@ const REASON_WORDS = {
   'ctx-capped-to-trained': 'the context was capped to what the model was trained for',
   'ctx-reduced-to-fit': 'the context was lowered so the whole model stays in GPU memory',
   'ctx-reduced-to-memory': 'the context was lowered so the model fits in GPU memory and RAM at all',
+  'experts-offload': 'it is a mixture-of-experts model: its attention, context and shared layers stay in GPU memory and the experts that do not fit there run from RAM. Only a few experts are used for each token, so this costs much less speed than moving whole layers',
   'partial-offload': 'some layers will run on the CPU, which is slower',
   'moe-experts-offload': 'it is a mixture-of-experts model: llama-server moves experts to the CPU first, which costs less speed than moving whole layers',
   'moe-all-experts-resident': 'every expert is held in memory, not only the active ones',
@@ -286,6 +329,10 @@ const REASON_WORDS = {
   'hybrid-attention': 'only some of its layers keep a context cache, so long contexts cost less memory',
   'swa-counted-full': 'sliding-window layers were counted at the full context (an overestimate)',
   'kv-turbo-bound': 'the memory-saving cache was costed at an upper bound',
+  'measured-by-llama-cpp': 'the memory figures come from llama.cpp itself, which read the model file for this machine',
+  'tables-read-from-disk': 'part of the model is a large lookup table that llama.cpp reads from the model file a few rows at a time, so it does not have to fit in memory (a fast SSD helps)',
+  'vision-projector': 'its vision projector (for reading images) loads with it and was counted in the GPU memory',
+  'compute-upper-bound': 'the working memory is llama.cpp\'s upper bound; the server usually needs less, so there is some room to spare',
   'weights-exceed-memory': 'even the smallest context does not fit in GPU memory and RAM together',
   'geometry-missing': 'the model file\'s header does not say enough to compute its memory use',
   'hardware-unknown': 'this machine\'s memory is unknown',
@@ -303,7 +350,11 @@ function footprintLine(fit) {
   const where = b.unified
     ? `${gb(b.gpuBytes)} for the GPU, ${gb(b.ramBytes)} in all (shared memory)`
     : b.gpuBytes > 0 ? `${gb(b.gpuBytes)} GPU memory and ${gb(b.ramBytes)} RAM` : `${gb(b.ramBytes)} RAM (no usable GPU)`
-  return `Estimated memory: ${gb(f.totalBytes)} in all (model ${gb(f.weightsBytes)}, context cache ${gb(f.kvBytes)}, working memory ${gb(f.computeBytes + f.overheadBytes + f.recurrentBytes)}), against ${where} usable on this machine.`
+  const lead = fit.confidence === 'measured' ? 'Memory, as llama.cpp measured it' : 'Estimated memory'
+  const cold = f.coldBytes ? `, tables kept on the CPU ${gb(f.coldBytes)}` : ''
+  const vision = f.projectorBytes ? `, vision projector ${gb(f.projectorBytes)}` : ''
+  const experts = f.expertBytes ? ` Of the model, ${gb(f.expertBytes)} is experts, which can run from RAM.` : ''
+  return `${lead}: ${gb(f.totalBytes)} in all (model ${gb(f.weightsBytes)}${cold}${vision}, context cache ${gb(f.kvBytes)}, working memory ${gb(f.computeBytes + f.overheadBytes + f.recurrentBytes)}), against ${where} usable on this machine.${experts}`
 }
 
 // ---------------------------------------------------------------------------
@@ -312,11 +363,14 @@ function footprintLine(fit) {
 
 setApprovalSummarizer(TOOL_NAME, {
   summarize: (args) => (readers ? summarize(computeProposal(args, readers)) : null),
-  // The preview route (gateway/approval-routes.mjs) awaits this first: an
-  // administrator only, and the hardware scanned, so the card can show numbers.
-  prepare: async (account) => {
+  // Awaited before any card is made (approval-ledger prepareApproval: the
+  // preview route, the MCP gate, the task runner): an administrator only, the
+  // hardware scanned and the model measured, so the card can show numbers
+  // and the save that follows computes the same ones.
+  prepare: async (account, args) => {
     if (!readers || !hasAssistantAdminAccess(account ?? null)) return false
     if (!readers.lastHardware()) await readers.scanHardware().catch(() => null)
+    await prepareProposal(args, readers)
     return true
   },
 })
@@ -390,6 +444,7 @@ export async function callTool(name, args, cfg, ctx) {
     `- Memory saving: ${KV_LABEL[pr.kvCache]}`,
     `- Threads: ${pr.threads}, batch size ${pr.batchSize}`,
     '- GPU layers: automatic (llama-server fits them when it starts)',
+    p.projector ? `- Vision: on (projector ${p.projector}, paired in the models folder)` : '- Vision: off (no projector is paired with this model)',
     pr.tools ? '- Tools: the launcher\'s current tool settings' : '- Tools: none set (the launcher\'s were not available)',
     `Fit: ${VERDICT_WORDS[p.fit.verdict] ?? p.fit.verdict}.`,
   ]

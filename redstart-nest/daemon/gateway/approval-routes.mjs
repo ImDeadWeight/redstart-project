@@ -32,7 +32,7 @@
 // =============================================================================
 
 import { sendJson, readJsonBody } from './http-json.mjs'
-import { decide, getApprovalSummarizer, approvalSummary } from '../approval-ledger.mjs'
+import { decide, getApprovalSummarizer, approvalSummary, prepareApproval } from '../approval-ledger.mjs'
 import { listGrants, addGrant, revokeGrant } from '../approval-grants.mjs'
 import { approvalRule, isApprovalEnforced } from '../tools-definitions.mjs'
 import { memoryKey } from '../memory-storage.mjs'
@@ -130,8 +130,8 @@ export async function handleApprovalRoute(req, res, urlPath, account) {
       const tool = typeof body?.tool === 'string' ? body.tool : ''
       const entry = tool ? getApprovalSummarizer(tool) : null
       if (!entry) { sendJson(res, 404, NOT_FOUND); return true }
-      if (entry.prepare && !(await entry.prepare(account))) { sendJson(res, 404, NOT_FOUND); return true }
       const args = body?.args && typeof body.args === 'object' && !Array.isArray(body.args) ? body.args : {}
+      if (!(await prepareApproval(tool, args, account))) { sendJson(res, 404, NOT_FOUND); return true }
       sendJson(res, 200, { tool, summary: approvalSummary(tool, args) })
       return true
     }

@@ -66,7 +66,7 @@ import { isDeferredTool } from './tool-deferral.mjs'
 import { toolTextArm, toolTextArmDeclared, withArmText } from './tool-text-arms.mjs'
 import { logEvent, logPolicy } from './logger.mjs'
 import { memoryKey } from './memory-storage.mjs'
-import { requestApproval, consume as consumeApproval, getApprovalSummarizer } from './approval-ledger.mjs'
+import { requestApproval, consume as consumeApproval, getApprovalSummarizer, prepareApproval } from './approval-ledger.mjs'
 import { covers as grantCovers } from './approval-grants.mjs'
 import {
   APPROVAL_RULE_META_KEY, APPROVAL_ENFORCED_META_KEY, APPROVAL_PREVIEW_META_KEY, APPROVAL_META_KEY, APPROVAL_ID_META_KEY, APPROVAL_NEEDED_TEXT,
@@ -427,6 +427,10 @@ export async function callToolAs(account, toolName, args, { conversationId, proj
   // enforceApproval: call_tool's inner call (U-S6), enforced for every rule
   // but 'none', since the client's card saw only "call_tool".
   if (isApprovalEnforced(toolName) || (enforceApproval && approvalRule(toolName) !== 'none')) {
+    // A tool whose card is computed (propose_launch_profile) readies its
+    // inputs first, so the pending approval's summary and the call that
+    // follows it read the same ones. A no-op for every other tool.
+    await prepareApproval(toolName, args, ctx?.account ?? null)
     const gate = approvalGate(toolName, args, approvalId, ctx)
     if (!gate.ok) {
       logEvent('tool', 'approval_needed', { tool: toolName, class: policy.cls })

@@ -117,18 +117,20 @@ function main() {
   copyDir(path.join(REPO, 'chat-ui', 'dist'), out('chat-ui'))
 
   // llama-server and exactly what it loads (the release workflow stages these;
-  // on Windows check-dll-closure.mjs proves the set is closed).
+  // on Windows check-dll-closure.mjs proves the set is closed), and llama.cpp's
+  // memory planner beside it (fit-probe.mjs looks for it there; optional: an
+  // install without it sizes profiles with the arithmetic instead).
   if (win) {
     const dll = (p) => /\.dll$/i.test(p)
     copyDir(path.join(NEST, 'llama-cpp', 'build', 'bin', 'Release'), out('bin'),
-      (p) => dll(p) || /llama-server\.exe$/i.test(p))
+      (p) => dll(p) || /(llama-server|llama-fit-params)\.exe$/i.test(p))
     copyDir(path.join(NEST, 'deps', 'windows'), out('bin'), dll)
     need(out('bin', 'llama-server.exe'))
     fs.copyFileSync(need(path.join(NEST, 'deps', 'windows', 'elevate.exe')), out('elevate.exe'))
   } else {
     // build/bin, not Release/: the POSIX layout electron-builder's mac build used.
     copyDir(path.join(NEST, 'llama-cpp', 'build', 'bin'), out('bin'),
-      (p) => /\.dylib$/.test(p) || path.basename(p) === 'llama-server')
+      (p) => /\.dylib$/.test(p) || path.basename(p) === 'llama-server' || path.basename(p) === 'llama-fit-params')
     need(out('bin', 'llama-server'))
   }
 

@@ -60,14 +60,28 @@ export function argsDigest(args) {
  * arguments; the summarizer must be deterministic in them, so the card and
  * the call agree.
  *
- *   summarize(args)   sync; the card's text, or null for the default
- *   prepare(account)  async, optional; run by the preview route
- *                     (gateway/approval-routes.mjs) before summarize: false
- *                     refuses the preview (not this account's to see)
+ *   summarize(args)         sync; the card's text, or null for the default
+ *   prepare(account, args)  async, optional; run before summarize wherever a
+ *                           card's text is made (prepareApproval: the preview
+ *                           route, the MCP gate, the task runner's gate), so
+ *                           slow inputs the summary needs are ready and the
+ *                           card and the call read the same ones. False from
+ *                           the preview route refuses the preview (not this
+ *                           account's to see); elsewhere it is ignored.
  *
- * @type {Map<string, { summarize: (args: unknown) => string | null, prepare?: (account: object | null) => Promise<boolean> }>}
+ * @type {Map<string, { summarize: (args: unknown) => string | null, prepare?: (account: object | null, args?: unknown) => Promise<boolean> }>}
  */
 const summarizers = new Map()
+
+/**
+ * Run a tool's prepare(account, args) if it has one. True when there is none.
+ * Never throws: a failing prepare is false.
+ */
+export async function prepareApproval(tool, args, account) {
+  const own = summarizers.get(tool)
+  if (!own?.prepare) return true
+  try { return (await own.prepare(account ?? null, args)) === true } catch { return false }
+}
 
 /** Register a tool's card summarizer (at its module's import). */
 export function setApprovalSummarizer(tool, entry) {

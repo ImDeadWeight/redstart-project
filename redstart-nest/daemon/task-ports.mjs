@@ -747,6 +747,9 @@ export function gatePort(pass) {
       if (!target) {
         try { args = parseArgs(call.function.arguments) } catch { return true } // execute reports the bad arguments
       }
+      // A computed card (propose_launch_profile) readies its inputs before
+      // the summary is made, as the MCP gate and the preview route do.
+      await ledger.prepareApproval(name, args, turnCtx.account ?? null)
       const pending = ledger.requestApproval({ accountKey: t.accountKey, tool: name, args, holder: task.id })
       l.heldApprovals.add(pending.id)
       const decision = await awaitDecision(pass, pending, call, name, rule, sig)

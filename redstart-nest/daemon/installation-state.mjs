@@ -49,7 +49,10 @@ export const MAX_MODELS_LISTED = 25
  *   network: () => { lan: object, discovery: { networkMode: boolean, gatewayPort: number } },
  *   modelsDir: () => string,
  *   trainedContext?: (filePath: string) => number | null,
+ *   modelsDisk?: () => Promise<{ freeBytes: number, totalBytes: number, kind: 'ssd' | 'hdd' | 'unknown' } | null>,
  * }} Sources
+ *   modelsDisk: the drive the models folder is on (disk-info.mjs). Space and
+ *   kind only, never the path, so it is shown to everyone with the models.
  */
 
 /** @type {Sources | null} */
@@ -75,7 +78,7 @@ export function isAvailable() {
 
 const TOPICS = {
   hardware: /\b(gpus?|vram|graphics|cuda|vulkan|metal|rocm|cpus?|processor|cores?|threads?|ram|hardware|specs?|slow|slowly|speed|fast|faster|performance|tokens? per second)\b/i,
-  models: /\b(models?|gguf|downloaded|download|quant\w*|context|loaded|running|load|vision)\b/i,
+  models: /\b(models?|gguf|downloaded|download|quant\w*|context|loaded|running|load|vision|disk|drive|storage|space|ssd|hdd)\b/i,
   profiles: /\b(profiles?|presets?|launch settings|launcher settings)\b/i,
   network: /\b(network|lan|wi-?fi|https?|tls|certificate|cert|caddy|address|url|domain|duckdns|desec|discover\w*|connect\w*|phone|twig|port|firewall|reach\w*|remote\w*|outside|internet)\b/i,
 }
@@ -128,8 +131,11 @@ export async function gatherState({ sections, admin, hardwareWaitMs = HARDWARE_W
     settle(() => within(Promise.resolve(s.hardware()), hardwareWaitMs, 'pending')),
     settle(() => s.server()),
   ])
-  const state = { hardware, server, models: null, profiles: null, network: null, modelsDir: null }
+  const state = { hardware, server, models: null, modelsDisk: null, profiles: null, network: null, modelsDir: null }
   if (sections.has('models')) {
+    // The first ask on Windows takes ~2 s (the storage cmdlets); past the
+    // hardware wait it is left out this time, and cached for the next.
+    if (s.modelsDisk) state.modelsDisk = await settle(() => within(Promise.resolve(s.modelsDisk()), hardwareWaitMs, null))
     const listing = await settle(() => s.models())
     state.models = listing?.ok
       ? listing.files.map((f) => (isChatModel(f) && !f.partial ? { ...f, contextLength: trainedContextOf(f) } : f))
@@ -219,7 +225,14 @@ function hardwareSection(hw) {
   return out.join('\n')
 }
 
-function modelsSection(files) {
+/** "803 GB free of 1908 GB on the models folder's drive (SSD)." Pure. */
+export function diskPhrase(disk) {
+  if (!disk || !(disk.totalBytes > 0)) return null
+  const kind = { ssd: ' (SSD)', hdd: ' (a hard disk, not an SSD: models that read from disk as they run are slow on it)' }[disk.kind] ?? ''
+  return `Space for models: ${Math.round(disk.freeBytes / 1024 ** 3)} GB free of ${Math.round(disk.totalBytes / 1024 ** 3)} GB on the models folder's drive${kind}.`
+}
+
+function modelsSection(files, disk = null) {
   if (!files) return 'Models on disk: the models folder could not be read.'
   const chat = files.filter((f) => isChatModel(f) && !f.partial)
   const partial = files.filter((f) => f.partial)
@@ -238,6 +251,8 @@ function modelsSection(files) {
   if (files.some((f) => f.embedding)) out.push('- also the embedding model document search uses (not a chat model)')
   const helpers = files.filter((f) => f.projector || f.mtpHead).length
   if (helpers) out.push(`- also ${helpers} helper file${helpers === 1 ? '' : 's'} (vision projectors, draft heads), not chat models`)
+  const space = diskPhrase(disk)
+  if (space) out.push(space)
   return out.join('\n')
 }
 
@@ -328,7 +343,7 @@ export function formatInstallation(state, { sections, admin }) {
     const h = hardwareSection(state.hardware)
     if (h) blocks.push(h)
   }
-  if (sections.has('models')) blocks.push(modelsSection(state.models))
+  if (sections.has('models')) blocks.push(modelsSection(state.models, state.modelsDisk))
   if (admin) {
     if (sections.has('profiles')) blocks.push(profilesSection(state.profiles, state.modelsDir))
     if (sections.has('network')) blocks.push(networkSection(state.network))

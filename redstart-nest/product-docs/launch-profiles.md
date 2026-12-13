@@ -55,10 +55,18 @@ cannot start, change or delete a profile, and it cannot write over one that exis
 - **What the assistant chooses:** the profile's name, which model on disk, what it is for (`chat`,
   `agent` for tools and longer tasks, or `long_documents`), roughly how much context, and optionally
   the memory saving.
-- **What Nest works out:** the context size that fits, from the model file's own header and this
-  computer's total GPU memory and RAM (never capped above what the model was trained for), the
-  threads from the CPU, batch size 512, the current port, and the current Tools settings. GPU layers
-  are left to llama-server. Extra llama-server flags are always left empty.
+- **What Nest works out:** the context size that fits this computer's total GPU memory and RAM
+  (never capped above what the model was trained for), the threads from the CPU, batch size 512,
+  the current port, and the current Tools settings. To size the model, Nest asks llama.cpp's own
+  planner (`llama-fit-params`, bundled with llama-server) how much memory the weights, the context
+  and the working buffers take; this takes about a second and is remembered. If the planner cannot
+  run, Nest works it out from the model file's header instead, erring high. GPU layers are left to
+  llama-server. Extra llama-server flags are always left empty.
+- **What the measurement adds:** large lookup tables some new models carry (such as Qwen4's n-gram
+  table) are read from disk as needed, so they do not count against RAM. For a mixture-of-experts
+  model too big for the GPU, the profile can keep attention and context on the GPU and run the
+  experts that do not fit from RAM, which is only a little slower. A vision model's projector is
+  counted when it is paired, and the card says whether vision is on.
 - **Approving it:** every save asks an administrator on an approval card that shows the profile Nest
   computed, for example `ctx 32768, memory saving Balanced, 8 threads, batch 512; fits in GPU
   memory`. There is no "always allow" for it. A model that will not fit is refused with the reasons.
