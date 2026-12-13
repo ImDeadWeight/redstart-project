@@ -236,11 +236,15 @@ jobs:
           deps=redstart-nest/deps/windows
           mkdir -p "$bin" "$deps"
           # The server and exactly the libraries it loads — not the archive's
-          # ~20 other tools, which nothing in Nest spawns. ggml*.dll includes
+          # ~20 other tools, which nothing in Nest spawns — plus llama.cpp's
+          # memory planner (llama-fit-params + its -impl DLL; the rest of what
+          # it loads is the server's set), which fit-probe.mjs runs to size a
+          # launch profile. ggml*.dll includes
           # the per-CPU backends (ggml-cpu-haswell.dll, ...), which ggml picks
           # between at load time. libomp.dll is LLVM's OpenMP runtime: the
           # upstream build links it instead of MSVC's VCOMP140.
           7z e -y "$dl/$LLAMA_WIN_ASSET" -o"$bin" llama-server.exe llama-server-impl.dll \
+            llama-fit-params.exe llama-fit-params-impl.dll \
             llama-common.dll llama.dll mtmd.dll libomp.dll 'ggml*.dll'
           7z e -y "$dl/$LLAMA_WIN_CUDART_ASSET" -o"$deps" 'cublas64_*.dll' 'cublasLt64_*.dll' 'cudart64_*.dll'
 
@@ -262,6 +266,7 @@ jobs:
           # GPU-less runner. Instead prove the staged set is closed under its
           # own imports — what an install's single bin/ has to be.
           node redstart-nest/scripts/check-dll-closure.mjs "$bin/llama-server.exe" "$bin" "$deps"
+          node redstart-nest/scripts/check-dll-closure.mjs "$bin/llama-fit-params.exe" "$bin" "$deps"
 
       - name: Stage llama-server + dylibs (macOS)
         if: matrix.app == 'nest' && runner.os == 'macOS'
@@ -281,7 +286,7 @@ jobs:
           # -L: the archive's libfoo.dylib / libfoo.1.dylib are symlinks.
           # Dereferenced, every name the loader may ask for is a real file,
           # and electron-builder never has to carry a symlink into the bundle.
-          cp -L "$dl/llama-$LLAMA_TAG/llama-server" "$dl/llama-$LLAMA_TAG/"*.dylib "$bin/"
+          cp -L "$dl/llama-$LLAMA_TAG/llama-server" "$dl/llama-$LLAMA_TAG/llama-fit-params" "$dl/llama-$LLAMA_TAG/"*.dylib "$bin/"
 
           # Upstream links BoringSSL statically and sets @loader_path, so this
           # should find nothing to copy. It stays as the guard: it relinks any
@@ -290,11 +295,13 @@ jobs:
           # one cannot be resolved. The smoke below cannot catch that — on
           # this runner /opt/homebrew is there.
           node redstart-nest/scripts/bundle-mac-dylibs.mjs "$bin/llama-server" "$bin"
+          node redstart-nest/scripts/bundle-mac-dylibs.mjs "$bin/llama-fit-params" "$bin"
 
           # Smoke, with the extracted archive gone: proves the binary finds its
           # dylibs beside itself (@loader_path), not at the path it unpacked to.
           rm -rf "$dl"
           "$bin/llama-server" --version
+          "$bin/llama-fit-params" --version
 
       # ── Nest's TLS front door ──────────────────────────────────────────────
       # The Caddy build .github/workflows/caddy.yml published, pinned by tag

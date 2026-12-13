@@ -368,6 +368,21 @@ test('🔍 the mac release job bundles and closure-checks dylibs before the smok
   assert(bundle < smoke, 'bundle-mac-dylibs.mjs must run before the --version smoke')
 })
 
+test("🔍 llama.cpp's planner (llama-fit-params) ships beside llama-server on every build", () => {
+  // fit-probe.mjs looks for it next to the server binary. Missing, nothing
+  // fails: launch profiles fall back to the header arithmetic, which errs
+  // (Qwen4's n-gram table counted as memory) where the planner does not.
+  const yml = fs.readFileSync(path.join(REPO, '.github', 'workflows', 'release.yml'), 'utf8').replace(/\r\n/g, '\n')
+  assert(/llama-fit-params\.exe llama-fit-params-impl\.dll/.test(yml), 'Windows: the planner and its -impl DLL are not extracted')
+  assert(yml.includes('check-dll-closure.mjs "$bin/llama-fit-params.exe" "$bin" "$deps"'), 'Windows: the planner\'s DLL closure is not checked')
+  assert(yml.includes('"$dl/llama-$LLAMA_TAG/llama-fit-params"'), 'macOS: the planner is not copied')
+  assert(yml.includes('bundle-mac-dylibs.mjs "$bin/llama-fit-params" "$bin"'), 'macOS: the planner\'s dylibs are not closure-checked')
+  assert(STAGE_SRC.includes('(llama-server|llama-fit-params)\\.exe$/i'), 'stage-shell-bundle.mjs drops llama-fit-params.exe')
+  assert(STAGE_SRC.includes("path.basename(p) === 'llama-fit-params'"), 'stage-shell-bundle.mjs drops the mac llama-fit-params')
+  const docker = fs.readFileSync(path.join(REPO, 'deploy', 'docker', 'Dockerfile'), 'utf8')
+  assert(docker.includes('-name llama-fit-params') && docker.includes('test -x /llama/bin/llama-fit-params'), 'Docker: the planner is not copied and checked')
+})
+
 // ---------------------------------------------------------------------------
 // The bundled Caddy (TLS plan C1)
 // ---------------------------------------------------------------------------

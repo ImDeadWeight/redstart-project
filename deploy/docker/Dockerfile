@@ -99,8 +99,8 @@ RUN set -eux; \
     mkdir -p /llama/bin /llama/licenses; \
     # llama-server and every shared library, following symlinks: the sonames
     # (libcudart.so.12 -> ...) are links, and copying only regular files loses them.
-    find /dl \( -type f -o -type l \) \( -name llama-server -o -name '*.so*' \) -exec cp -L {} /llama/bin/ \; ; \
-    test -x /llama/bin/llama-server; \
+    find /dl \( -type f -o -type l \) \( -name llama-server -o -name llama-fit-params -o -name '*.so*' \) -exec cp -L {} /llama/bin/ \; ; \
+    test -x /llama/bin/llama-server; test -x /llama/bin/llama-fit-params; \
     find /dl -maxdepth 3 -type f -iname 'LICENSE*' -exec cp {} /llama/licenses/llama.cpp-LICENSE \; -quit
 
 # -----------------------------------------------------------------------------

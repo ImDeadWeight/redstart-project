@@ -40,7 +40,8 @@ different routes and are verified differently:
 
 Redstart Nest bundles `llama-server.exe` and its accompanying runtime DLLs on
 Windows, and `llama-server` with its `lib*.dylib` set on macOS, from
-**llama.cpp**. Released installers carry the project's own prebuilt release
+**llama.cpp**, together with llama.cpp's memory planner `llama-fit-params`
+(and its `-impl` library) from the same archive. Released installers carry the project's own prebuilt release
 binaries (currently `b13002`: `bin-win-cuda-12.4-x64` with its
 `cudart-llama-bin-win-cuda-12.4-x64` runtime archive, and `bin-macos-arm64`),
 downloaded and SHA-256-verified by
