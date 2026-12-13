@@ -272,6 +272,8 @@ function toolReaders(extra) {
     scanHardware: async () => HW,
     readMeta: () => QWEN4_META,
     statFile: (p) => { if (!(p in files)) throw new Error('ENOENT'); return { size: files[p], isFile: () => true } },
+    // Never the real disk: the fake folder can resolve to a real models folder.
+    tensorSplit: () => null,
     ...extra,
   }
 }
@@ -286,8 +288,8 @@ await test('propose: measured numbers give the measured answer (Qwen4 keeps 128k
   assert(/run from RAM/.test(lp.summarize(p)), lp.summarize(p))
 })
 
-await test('propose: without a measurement the arithmetic answers, as before', () => {
-  const p = lp.computeProposal(ARGS, toolReaders({ measured: () => null }))
+await test('propose: with neither a measurement nor a readable tensor list, the arithmetic answers, as before', () => {
+  const p = lp.computeProposal(ARGS, toolReaders({ measured: () => null, tensorSplit: () => null }))
   eq(p.fit?.confidence, 'exact', 'arithmetic')
 })
 
