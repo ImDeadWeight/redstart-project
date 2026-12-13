@@ -310,6 +310,7 @@ await test('🔍 a question picks its sections by its words; "this server" picks
   eq('why is it so slow', ['hardware'])
   eq('how much VRAM does my GPU have', ['hardware'])
   eq('which models do I have downloaded', ['models'])
+  eq('how much disk space is left', ['models'])
   eq('what does my launch profile do', ['profiles'])
   eq('how do I set up HTTPS with DuckDNS', ['network'])
   eq('what does Memory saving do', [])
@@ -427,6 +428,21 @@ await test('no matching passage, but an installation block: the model is told it
   assert(text.includes('If "This installation" above answers the question, answer from it'), text)
   const bare = tool.formatResult([], { query: 'zzz', header: 'H', titles: new Map() })
   assert(!bare.includes('This installation'), 'the docs-only wording mentions an installation block')
+})
+
+await test('🔍 the models folder\'s drive: space and kind for everyone, never its path', async () => {
+  const GiB = 1024 ** 3
+  live._setSources(fixtureSources({ modelsDisk: async () => ({ freeBytes: 804 * GiB, totalBytes: 1908 * GiB, kind: 'ssd' }) }))
+  const t = await asWho('which models do I have downloaded', MEMBER)
+  assert(t.includes("Space for models: 804 GB free of 1908 GB on the models folder's drive (SSD)."), t)
+  assert(!t.includes(MODELS_DIR), 'the path is shown to a member')
+  live._setSources(fixtureSources({ modelsDisk: async () => ({ freeBytes: 50 * GiB, totalBytes: 1000 * GiB, kind: 'hdd' }) }))
+  assert((await asWho('which models do I have', OWNER)).includes('a hard disk, not an SSD'), 'hdd not said')
+  live._setSources(fixtureSources({ modelsDisk: () => new Promise(() => {}) }))
+  const slow = await live.gatherState({ sections: new Set(['models']), admin: false, hardwareWaitMs: 20 })
+  assert(slow.modelsDisk === null && Array.isArray(slow.models), 'a slow drive probe held up the answer')
+  assert(live.diskPhrase(null) === null, 'nothing known: nothing said')
+  live._setSources(fixtureSources())
 })
 
 await test('one hardware scan is shared by every reader, and the launcher\'s scan refreshes it', async () => {

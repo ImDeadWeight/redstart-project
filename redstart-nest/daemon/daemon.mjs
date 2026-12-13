@@ -64,6 +64,7 @@ import { initInstallationState } from './installation-state.mjs'
 import { initLaunchProfileTool } from './launch-profile-tool.mjs'
 import { fitReaders } from './fit-probe.mjs'
 import { parseEvalTokensPerSec } from './eval-speed.mjs'
+import { modelsDiskInfo } from './disk-info.mjs'
 import { probeServerHelp } from './server-help.mjs'
 import { startEmbedServer, stopEmbedServer, embedServerStatus, embedTexts } from './embed-server.mjs'
 import { configureVectorFill, scheduleFill, warmAllScopes } from './memory-vectors.mjs'
@@ -477,6 +478,7 @@ function setupAdminApi() {
     profiles: readProfiles,
     network: () => ({ lan: lanStatus(), discovery: lastKnownDiscovery(readSettings()) }),
     modelsDir: resolveModelsDir,
+    modelsDisk: () => modelsDiskInfo(resolveModelsDir(), { execFileAsync }),
   })
   // propose_launch_profile (redstart-info piece 4): reads the same, and
   // writes profiles.json through the launcher's own writer. Hardware from the
