@@ -452,6 +452,28 @@ await test('measured: anything malformed is not used; the arithmetic answers ins
   }
 })
 
+await test('projector: costed at or above llama-server\'s own worst case, within 5%', () => {
+  // Ornith 9B's BF16 projector, 879.006 MiB on disk; llama-server b13002 logged
+  // "estimated worst-case memory usage of mmproj is 1152.01 MiB".
+  const c = fc.projectorCostBytes(879.006 * MiB)
+  assert(c >= 1152.01 * MiB && c <= 1152.01 * MiB * 1.05, `${(c / MiB).toFixed(1)} MiB`)
+  eq([fc.projectorCostBytes(0), fc.projectorCostBytes(NaN)], [0, 0], 'none')
+  eq(fc.projectorCostBytes(100 * MiB), 356 * MiB, 'a small projector still gets the minimum compute')
+})
+
+await test('projector: it takes GPU memory from the context, in both tiers, and says so', () => {
+  const p = fc.projectorCostBytes(879 * MiB)
+  const a = fc.fitContext({ weightsBytes: 0, geometry: null, hw: HW_3060, targetCtx: 262144, measured: ORNITH_MEASURED })
+  const b = fc.fitContext({ weightsBytes: 0, geometry: null, hw: HW_3060, targetCtx: 262144, measured: ORNITH_MEASURED, projectorBytes: p })
+  // 1187 MiB at 32 KiB a token is 37,984 tokens: 138,240 → 100,352.
+  eq([a.ctx, b.ctx], [138240, 100352], 'measured')
+  assert(b.reasons.includes('vision-projector') && !a.reasons.includes('vision-projector'), b.reasons.join(','))
+  const geo = fc.modelGeometry(ORNITH_9B)
+  const c = fc.fitContext({ weightsBytes: W_9B, geometry: geo, hw: HW_3060, targetCtx: 262144 })
+  const d = fc.fitContext({ weightsBytes: W_9B, geometry: geo, hw: HW_3060, targetCtx: 262144, projectorBytes: p })
+  assert(d.ctx < c.ctx && d.footprint.projectorBytes === p, `arithmetic: ${c.ctx} → ${d.ctx}`)
+})
+
 // ---------------------------------------------------------------------------
 // Tier 3 — the header read (gguf-meta.mjs)
 // ---------------------------------------------------------------------------

@@ -294,6 +294,18 @@ await test('propose: the card\'s prepare measures the named model before any sum
   lp._setReaders(null)
 })
 
+await test('propose: a paired vision projector is costed and named; none is said too', () => {
+  const m = fp.measuredFrom({ low: fp.parseBreakdown(QWEN4_LOW.join('\n')), high: fp.parseBreakdown(QWEN4_HIGH.join('\n')), cpuMoe: fp.parseBreakdown(QWEN4_CMOE.join('\n')), ctxLow: 4096, ctxHigh: 65536 })
+  const proj = 'D:\\Models\\unsloth_Qwen4-35B-A3B-GGUF.mmproj-F16.gguf'
+  const base = toolReaders({ measured: () => m })
+  const r = { ...base, projectorFor: () => proj, statFile: (p) => (p === proj ? { size: 880 * MiB, isFile: () => true } : base.statFile(p)) }
+  const p = lp.computeProposal(ARGS, r)
+  eq([p.ok, p.projector, p.fit.footprint.projectorBytes], [true, 'unsloth_Qwen4-35B-A3B-GGUF.mmproj-F16.gguf', fc.projectorCostBytes(880 * MiB)], 'costed')
+  assert(p.fit.reasons.includes('vision-projector'), p.fit.reasons.join(','))
+  const none = lp.computeProposal(ARGS, { ...base, projectorFor: () => null })
+  eq([none.projector, none.fit.reasons.includes('vision-projector')], [null, false], 'none')
+})
+
 await test('ledger: prepareApproval is true for a tool without prepare, false when prepare throws', async () => {
   eq(await ledger.prepareApproval('no_such_tool', {}, null), true, 'none')
   ledger.setApprovalSummarizer('test_throwing', { summarize: () => null, prepare: async () => { throw new Error('x') } })

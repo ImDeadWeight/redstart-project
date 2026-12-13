@@ -115,6 +115,21 @@ export const PARALLEL_SLOTS = 4
 export const COMPUTE_BASE_BYTES = 256 * MiB
 /** The GPU runtime's own context (CUDA/Metal/Vulkan). UNCALIBRATED estimate. */
 export const GPU_RUNTIME_BYTES = 400 * MiB
+/**
+ * A vision projector (mmproj) on the GPU: its file, plus the image encoder's
+ * compute buffer as a share of it, at least PROJECTOR_COMPUTE_MIN. One
+ * measurement (b13002, RTX 3060): Ornith 9B's 879 MiB BF16 projector,
+ * llama-server's own worst case 1152 MiB (file + 248 MiB GPU + 25 MiB CPU
+ * compute); this rule gives 1187 MiB. The planner does not take --mmproj, so
+ * this is a rule in both tiers.
+ */
+export const PROJECTOR_COMPUTE_SHARE = 0.35
+export const PROJECTOR_COMPUTE_MIN = 256 * MiB
+/** What a projector file of this size costs on the GPU, in bytes (0 for none). */
+export function projectorCostBytes(fileBytes) {
+  if (!(Number.isFinite(fileBytes) && fileBytes > 0)) return 0
+  return Math.ceil(fileBytes + Math.max(PROJECTOR_COMPUTE_MIN, fileBytes * PROJECTOR_COMPUTE_SHARE))
+}
 /** Kept back on a GPU for the display and other programs: this share, at least GPU_RESERVE_MIN. */
 export const GPU_RESERVE_SHARE = 0.05
 export const GPU_RESERVE_MIN = 512 * MiB
@@ -269,7 +284,7 @@ export function kvBytesPerToken(geo, kvCache) {
  * @param {{ weightsBytes: number, geometry: Geometry, ctx: number, kvCache?: string, gpu: boolean }} p
  *   gpu: false leaves out the GPU runtime's overhead (a CPU-only machine)
  */
-export function estimateFootprint({ weightsBytes, geometry, ctx, kvCache, gpu }) {
+export function estimateFootprint({ weightsBytes, geometry, ctx, kvCache, gpu, projectorBytes = 0 }) {
   const kvBytes = Math.ceil(ctx * kvBytesPerToken(geometry, kvCache))
   const recurrentBytes = geometry.recurrentLayers * geometry.recurrentStateBytes * PARALLEL_SLOTS
   // Logits for a micro-batch, f32. A file with no vocabulary count gets a
@@ -282,7 +297,8 @@ export function estimateFootprint({ weightsBytes, geometry, ctx, kvCache, gpu })
     recurrentBytes,
     computeBytes,
     overheadBytes,
-    totalBytes: weightsBytes + kvBytes + recurrentBytes + computeBytes + overheadBytes,
+    projectorBytes,
+    totalBytes: weightsBytes + kvBytes + recurrentBytes + computeBytes + overheadBytes + projectorBytes,
   }
 }
 
@@ -398,12 +414,12 @@ export function isMeasured(m) {
  * @param {number} ctx
  * @param {boolean} gpu false leaves out the GPU runtime's overhead
  */
-export function measuredFootprint(m, ctx, gpu) {
+export function measuredFootprint(m, ctx, gpu, projectorBytes = 0) {
   const kvBytes = Math.ceil(ctx * m.contextPerTokenBytes)
   const recurrentBytes = m.contextBaseBytes
   const overheadBytes = gpu ? GPU_RUNTIME_BYTES : 0
   const context = kvBytes + recurrentBytes
-  const gpuNeedBytes = m.weightsBytes + context + m.gpuComputeBytes + overheadBytes
+  const gpuNeedBytes = m.weightsBytes + context + m.gpuComputeBytes + overheadBytes + projectorBytes
   const moe = m.denseBytes !== null && m.denseComputeBytes !== null && m.denseBytes < m.weightsBytes
   return {
     weightsBytes: m.weightsBytes,
@@ -412,9 +428,10 @@ export function measuredFootprint(m, ctx, gpu) {
     recurrentBytes,
     computeBytes: m.gpuComputeBytes + m.hostComputeBytes,
     overheadBytes,
-    totalBytes: m.weightsBytes + m.coldBytes + context + m.gpuComputeBytes + m.hostComputeBytes + overheadBytes,
+    projectorBytes,
+    totalBytes: m.weightsBytes + m.coldBytes + context + m.gpuComputeBytes + m.hostComputeBytes + overheadBytes + projectorBytes,
     gpuNeedBytes,
-    denseNeedBytes: moe ? m.denseBytes + context + m.denseComputeBytes + overheadBytes : null,
+    denseNeedBytes: moe ? m.denseBytes + context + m.denseComputeBytes + overheadBytes + projectorBytes : null,
     expertBytes: moe ? m.weightsBytes - m.denseBytes : 0,
   }
 }
@@ -434,7 +451,7 @@ export function measuredVerdict(f, budget, { mmap, gpuDevices }) {
   const coldInRam = mmap ? 0 : f.coldBytes
   if (gpuDevices === 0 || budget.gpuBytes <= 0) {
     // The CPU runs it. With no GPU split, cold is every weight, all of it read.
-    const total = f.coldBytes + f.weightsBytes + f.kvBytes + f.recurrentBytes + f.computeBytes
+    const total = f.coldBytes + f.weightsBytes + f.kvBytes + f.recurrentBytes + f.computeBytes + f.projectorBytes
     if (total <= budget.ramBytes * COMFORTABLE_SHARE) return 'comfortable'
     return total <= budget.ramBytes ? 'tight' : 'wont-fit'
   }
@@ -497,6 +514,7 @@ export const COLD_REASON_BYTES = 1 * GiB
  *                           read a few rows a token, not loaded into memory
  *   compute-upper-bound     (measured) the working memory is the planner's
  *                           upper bound; llama-server uses less
+ *   vision-projector        the model's paired vision projector is costed on the GPU
  *   weights-exceed-memory   even the smallest context does not fit
  */
 
@@ -520,9 +538,11 @@ export const COLD_REASON_BYTES = 1 * GiB
  *   when given, weightsBytes, geometry and kvCache are not used for the sizes.
  *   mmap: false when the profile turns memory-mapping off (cold tables then
  *   load into RAM). Default true.
+ *   projectorBytes: projectorCostBytes() of the vision projector the launch
+ *   will load (projector.mjs), or 0.
  * @returns {FitResult}
  */
-export function fitContext({ weightsBytes, geometry, hw, kvCache, targetCtx, trainedCtx = null, measured = null, mmap = true }) {
+export function fitContext({ weightsBytes, geometry, hw, kvCache, targetCtx, trainedCtx = null, measured = null, mmap = true, projectorBytes = 0 }) {
   const budget = memoryBudget(hw)
   const m = isMeasured(measured) ? measured : null
   const refuse = (reason) => ({ ctx: null, verdict: 'wont-fit', confidence: 'estimated', reasons: [reason], footprint: null, budget })
@@ -541,11 +561,11 @@ export function fitContext({ weightsBytes, geometry, hw, kvCache, targetCtx, tra
   const gpu = budget.gpuBytes > 0
   const at = m
     ? (ctx) => {
-      const footprint = measuredFootprint(m, ctx, gpu && m.gpuDevices > 0)
+      const footprint = measuredFootprint(m, ctx, gpu && m.gpuDevices > 0, projectorBytes)
       return { ctx, footprint, verdict: measuredVerdict(footprint, budget, { mmap, gpuDevices: m.gpuDevices }) }
     }
     : (ctx) => {
-      const footprint = estimateFootprint({ weightsBytes, geometry, ctx, kvCache, gpu })
+      const footprint = estimateFootprint({ weightsBytes, geometry, ctx, kvCache, gpu, projectorBytes })
       return { ctx, footprint, verdict: verdictFor(footprint.totalBytes, budget) }
     }
   /** The largest ctx in [lo, hi] (CTX_STEP multiples) whose verdict passes, or null. */
@@ -591,6 +611,7 @@ export function fitContext({ weightsBytes, geometry, hw, kvCache, targetCtx, tra
   if (!gpu && !budget.unified) reasons.push('no-gpu')
   if (budget.unified) reasons.push('unified-memory')
   if (budget.gpuReserveBytes > 0) reasons.push('gpu-reserve')
+  if (projectorBytes > 0) reasons.push('vision-projector')
   if (m) {
     reasons.push('measured-by-llama-cpp')
     if (mmap && m.gpuDevices > 0 && m.coldBytes >= COLD_REASON_BYTES) reasons.push('tables-read-from-disk')
