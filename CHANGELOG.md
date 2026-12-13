@@ -17,7 +17,15 @@ The fit calculator was checked against real files (Ornith 9B and Qwen4-35B-A3B o
 - **The approval card waits for the measurement.** The card's summary is synchronous, so a tool may now `prepare` its slow inputs first; the approval preview, the MCP gate and the task runner's gate all run it before the card is drawn.
 - **`redstart_info` reports the models drive.** Free space and whether it is an SSD or a hard disk (Get-PhysicalDisk, lsblk, diskutil), never its path; a hard disk gets a load-time warning.
 - **Tokens per minute counted prompt processing.** The `eval time` match also caught `prompt eval time`, so a long prompt's fast prefill showed as generation speed. The parser (`daemon/eval-speed.mjs`) now skips the prompt line.
-- Tests: `test-fit-calc`, `test-fit-probe` (new), `test-launch-profile`, `test-approvals`, `test-redstart-info`, `test-disk-info` (new), `test-eval-speed` (new), `test-packaging`.
+- Tests: `test-fit-calc`, `test-fit-probe` (new), `test-launch-profile`, `test-approvals`, `test-redstart-info`, `test-disk-info` (new), `test-eval-speed` (new), `test-packaging`.
+The Hugging Face browser judged a download by its size alone: a file set larger than RAM drew a grey bar, so Qwen4-35B-A3B (a 34 GB Q4 download on a 31 GB machine) looked too big though it runs well there. Its size hides an 11 GB n-gram table llama-server reads from disk, and experts that can sit in RAM. Only the file's tensor list says that, so the browser can now read it before downloading:
+
+- **Check fit on each size.** `daemon/hub-fit.mjs` reads that size's GGUF headers from Hugging Face with range requests: 4 MB first, doubling until the tensor list ends (about 20 MB for Qwen4, which has a large tokenizer), capped at 64 MB a file, held in memory only. Same host policy as downloads, and each file's size comes from the server's `Content-Range`. A result is kept per repo revision and size; a failure is not. On a click only, like Connect.
+- **The tensor list gives llama.cpp's own split.** `daemon/gguf-tensors.mjs` walks the whole header and sizes each tensor from the offsets (no table of quant types to keep current), then sorts them: the dense part for the GPU, experts, tables kept on the CPU (`token_embd`, `per_layer_token_embd`) and the MTP block llama-server does not load. On Qwen4-35B-A3B Q4 and Ornith 9B this equals the planner's figures to the MiB (22,724 / 2,324 / 11,259 MiB; 6,212 / 795.70 MiB). fit-calc turns it into a verdict with `tensorMeasured()` (confidence `tensors`, reason `from-tensor-list`), with the arithmetic's context and compute terms, at 32K and Balanced.
+- **The bar no longer greys out a file bigger than RAM**, and after a check splits into GPU, RAM and read-from-disk parts, with a line such as "Runs with some experts in RAM (a little slower) · at 32K context · 11.4 GB GPU, 13.8 GB RAM, 11.0 GB read from disk".
+- **A sparse-attention indexer's keys are costed.** Qwen4's `attention.indexer.*` keys (4 heads x 128) add 10,240 bytes a token at f16 to the arithmetic's 20,480, which was 20% under the planner's measured 25,600. Errs high.
+- security.md's list of outbound connections gains Hugging Face, which the browser, downloads and Add vision already reached.
+- Tests: `test-hub-fit` (new; a fake Hugging Face that honours Range), `test-fit-calc`, `test-model-download`.
 
 ## 2026-12-11
 
