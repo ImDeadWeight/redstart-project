@@ -11,6 +11,13 @@
 
 import { EventEmitter } from 'events'
 import { PassThrough } from 'stream'
+import path from 'path'
+
+// Native paths, so the code's path.dirname/join/resolve behave on every OS the suite runs on.
+const LLAMA = path.resolve('/llama')
+const CUSTOM = path.resolve('/custom')
+const MODELS = path.resolve('/Models')
+const EVIL = path.resolve('/evil.gguf')
 
 const fp = await import('../daemon/fit-probe.mjs')
 const fc = await import('../daemon/fit-calc.mjs')
@@ -139,10 +146,10 @@ function fakeSpawn(plays) {
 
 await test('run: resolves with the first block and stops the planner', async () => {
   const f = fakeSpawn([{ lines: [...QWEN4_LOW, ...LATER] }])
-  const b = await fp.runPlanner('C:\\llama\\llama-fit-params.exe', ['-m', 'x'], { spawn: f.spawn })
+  const b = await fp.runPlanner(path.join(LLAMA, 'llama-fit-params.exe'), ['-m', 'x'], { spawn: f.spawn })
   eq(b.devices[0].modelMiB, 22724, 'first block')
   assert(f.calls[0].child.killed, 'killed once it had the block')
-  eq(f.calls[0].opts.cwd, 'C:\\llama', 'runs in its own folder (its DLLs)')
+  eq(f.calls[0].opts.cwd, LLAMA, 'runs in its own folder (its DLLs)')
   assert(f.calls[0].opts.windowsHide === true, 'no console window')
 })
 
@@ -229,17 +236,17 @@ await test('cache: an unreadable file or a model trained too short is not run', 
 await test('readers: no planner beside the binary means no measurement and nothing run', async () => {
   fp._clearMeasurements()
   const f = fakeSpawn([])
-  const r = fp.fitReaders({ serverBin: () => 'C:\\custom\\llama-server.exe', probeHelp: async () => ({ cacheTypes: null }), spawn: f.spawn, statSync })
+  const r = fp.fitReaders({ serverBin: () => path.join(CUSTOM, 'llama-server.exe'), probeHelp: async () => ({ cacheTypes: null }), spawn: f.spawn, statSync })
   await r.measure('M', 'balanced', { contextLength: 32768, geometry: { ints: {} } })
   eq([r.measured('M', 'balanced', {}), f.calls.length], [null, 0], 'arithmetic it is')
 })
 
 await test('readers: the planner beside the binary, the launch\'s cache types, MoE from the header', async () => {
   fp._clearMeasurements()
-  const planner = `C:\\llama\\${fp.PLANNER_NAME}`
+  const planner = path.join(LLAMA, fp.PLANNER_NAME)
   stats.set(planner, { size: 1, mtimeMs: 1 })
   const f = fakeSpawn([{ lines: QWEN4_LOW }, { lines: QWEN4_HIGH }, { lines: QWEN4_CMOE }])
-  const r = fp.fitReaders({ serverBin: () => 'C:\\llama\\llama-server.exe', probeHelp: async () => ({ cacheTypes: null }), spawn: f.spawn, statSync })
+  const r = fp.fitReaders({ serverBin: () => path.join(LLAMA, 'llama-server.exe'), probeHelp: async () => ({ cacheTypes: null }), spawn: f.spawn, statSync })
   const meta = { contextLength: 1048576, geometry: { ints: { expert_count: 256 } } }
   eq(r.measured('M', 'balanced', meta), null, 'not before measure()')
   await r.measure('M', 'balanced', meta)
@@ -256,9 +263,9 @@ const QWEN4_META = { architecture: 'qwen4exp', contextLength: 1048576, geometry:
 const NAME = 'Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf'
 
 function toolReaders(extra) {
-  const files = { [`D:\\Models\\${NAME}`]: 24718000000, 'D:\\Models\\Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf': 11521000000 }
+  const files = { [path.join(MODELS, NAME)]: 24718000000, [path.join(MODELS, 'Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf')]: 11521000000 }
   return {
-    modelsDir: () => 'D:\\Models',
+    modelsDir: () => MODELS,
     readProfiles: () => ({ profiles: {}, last: { config: { port: 19080, tools: {} } } }),
     writeProfiles: () => {},
     lastHardware: () => HW,
@@ -275,7 +282,7 @@ await test('propose: measured numbers give the measured answer (Qwen4 keeps 128k
   const seen = []
   const p = lp.computeProposal(ARGS, toolReaders({ measured: (file, preset, meta) => { seen.push([file, preset, meta === QWEN4_META]); return m } }))
   eq([p.ok, p.fit.confidence, p.fit.verdict, p.profile.ctxSize], [true, 'measured', 'experts-offload', 131072], 'proposal')
-  eq(seen[0], [`D:\\Models\\${NAME}`, 'balanced', true], 'asked for the resolved file, preset and header')
+  eq(seen[0], [path.join(MODELS, NAME), 'balanced', true], 'asked for the resolved file, preset and header')
   assert(/run from RAM/.test(lp.summarize(p)), lp.summarize(p))
 })
 
@@ -289,14 +296,14 @@ await test('propose: the card\'s prepare measures the named model before any sum
   lp._setReaders(toolReaders({ measure: async (file, preset) => { calls.push([file, preset]) }, measured: () => null }))
   const admin = { id: 'owner-1', username: 'owner', tier: 'owner' }
   await ledger.prepareApproval(lp.TOOL_NAME, ARGS, admin)
-  await ledger.prepareApproval(lp.TOOL_NAME, { ...ARGS, model: 'C:\\evil.gguf' }, admin)
-  eq(calls, [[`D:\\Models\\${NAME}`, 'balanced']], 'measured once, for the valid model only')
+  await ledger.prepareApproval(lp.TOOL_NAME, { ...ARGS, model: EVIL }, admin)
+  eq(calls, [[path.join(MODELS, NAME), 'balanced']], 'measured once, for the valid model only')
   lp._setReaders(null)
 })
 
 await test('propose: a paired vision projector is costed and named; none is said too', () => {
   const m = fp.measuredFrom({ low: fp.parseBreakdown(QWEN4_LOW.join('\n')), high: fp.parseBreakdown(QWEN4_HIGH.join('\n')), cpuMoe: fp.parseBreakdown(QWEN4_CMOE.join('\n')), ctxLow: 4096, ctxHigh: 65536 })
-  const proj = 'D:\\Models\\unsloth_Qwen4-35B-A3B-GGUF.mmproj-F16.gguf'
+  const proj = path.join(MODELS, 'unsloth_Qwen4-35B-A3B-GGUF.mmproj-F16.gguf')
   const base = toolReaders({ measured: () => m })
   const r = { ...base, projectorFor: () => proj, statFile: (p) => (p === proj ? { size: 880 * MiB, isFile: () => true } : base.statFile(p)) }
   const p = lp.computeProposal(ARGS, r)
