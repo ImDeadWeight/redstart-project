@@ -34,7 +34,7 @@ and says whether it will run on this computer, before you download it: in GPU me
 experts in RAM, partly on the CPU, or not at all, and at what context. The bar then shows what goes
 on the GPU, in RAM, and what stays on disk. Some models carry large tables that are read from disk
 as needed rather than loaded (Qwen4's n-gram table is about 11 GB of its download), so a download
-bigger than your RAM can still run well. The check assumes a 32K context with Balanced memory saving
+bigger than your RAM can still run well. The check assumes a 64K context with Balanced memory saving
 and errs high.
 
 ## Hardware

@@ -6,6 +6,12 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ## 2026-12-13
 
+Launch profiles and Check fit now read the same numbers:
+
+- **When llama.cpp's planner cannot run, a launch profile uses the file's tensor list.** That happens with a custom llama-server whose folder has no `llama-fit-params`, or a planner that failed or took over 30 s. The fallback summed every byte of the model as weights, so Qwen4-35B-A3B Q4 (an 11 GB n-gram table read from disk, experts that can sit in RAM) came out as "partly on the CPU" at a 12K context on a 12 GB GPU with 31 GB of RAM, while Check fit said it runs at 64K with experts in RAM. Now `computeProposal` tries the planner, then the local headers (`gguf-tensors.mjs` `readLocalSplit`, about 125 ms for Qwen4, cached per file version), then size alone. The card says "Memory, from the model file's tensor list".
+- **Check fit asks for a 64K context** (was 32K): closer to what agent work and long documents use. A model that cannot hold it on the GPU still gets the largest context that does, named in the verdict line.
+- Tests: `test-hub-fit` (local reads, the fallback order), `test-fit-probe` (its fake readers no longer reach the real disk).
+
 - **The bundled llama.cpp moves from b12651 to b13002, which can load Qwen4.** b12651 knew the `qwen4exp` architecture but not its `qwen4` pre-tokenizer, so every Qwen4 GGUF failed at load ("unknown pre-tokenizer type: 'qwen4'"). Support arrived in llama.cpp PR #33626 (merged 2026-12-03). b13002 is the build Qwen4-35B-A3B has been run on locally (RTX 3060, through Settings → System's own-binary path) since 2026-12-04, which is why it is pinned rather than the newest release. Every flag Nest builds was checked against b13002's `--help` (only `--mmap`/`--no-mmap` are absent, as on b12651, and Nest already uses `--load-mode`). New architectures: clef-omni, ergo, hy_v4_flash, minicpm5_moe, raon1; none removed. The Windows, macOS and Docker hashes are GitHub's published digests, and the two Windows archives were also hashed locally; the llama.cpp license is unchanged (MIT, read from the macOS archive).
 - Tests: `test-model-compat`, `test-server-help`, `test-packaging`, `test-kv-cache`, `test-llama-args`.
 
