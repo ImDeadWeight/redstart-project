@@ -1,7 +1,7 @@
 # Redstart Connector Contract
 
 For anyone building an application that talks to **Redstart Nest** — Twig,
-Blueprints, Yellowscript, Greenhouse, or anything after them.
+Blueprints, Yellowscript, or anything after them.
 
 Connectors are standalone applications. They do not share code with Nest's
 chat-ui and are not expected to track its changes. That makes this HTTP
@@ -182,7 +182,7 @@ it is not part of the system prompt. Show it next to the conversation facts,
 not inside them.
 
 **A connector displaying privacy information must read it from `/egress`.**
-Do not hardcode a privacy claim in your UI. Blueprints' README currently says
+Do not hardcode a privacy claim in your UI. The earlier Blueprints README says
 "no data leaving the building"; that is a property of a *configuration*, not of
 Redstart, and a deployment with web tools or a remote MCP server has already
 outgrown it.
@@ -224,7 +224,7 @@ defeats llama-server's prompt cache). chat-ui sends it on every completions
 call.
 
 Surfaces: `nest-chat`, `twig`, `blueprints`, `yellowscript`, `greenhouse`.
-A registered surface may have no behavioural text yet — `greenhouse` does not —
+A registered surface may have no behavioural text yet — `greenhouse` (retired; Blueprints took its role) does not —
 in which case it authenticates normally and contributes nothing to the prompt.
 
 ### Apps that bring their own tools
@@ -300,7 +300,7 @@ header, which is unauthenticated and acceptable only in that posture. Send one.
 
 ## 7. Tasks
 
-The tasks people give each other, which a planning client (Greenhouse) builds
+The tasks people give each other, which a planning client (Blueprints) builds
 on. Nest keeps the only copy: a client reads and writes them here and stores
 none of its own. They live under `/assignments` (people see them as "tasks"; `/tasks` is the
 assistant's background tasks, a different thing).
