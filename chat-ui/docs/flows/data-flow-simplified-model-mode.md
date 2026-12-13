@@ -1,3 +1,5 @@
+> **Inherited from the upstream llama.cpp web UI.** This diagram was drawn for that design and has not been redrawn for Redstart. It shows the shape of the code, not a current map: in Redstart, conversations are stored by Nest rather than in IndexedDB, and there is no router (multi-model) mode in use. See [the chat-ui README](../../README.md).
+
 ```mermaid
 %% MODEL Mode Data Flow (single model)
 %% Detailed flows: ./flows/server-flow.mmd, ./flows/models-flow.mmd, ./flows/chat-flow.mmd

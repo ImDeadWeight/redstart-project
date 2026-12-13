@@ -30,12 +30,13 @@ redstart-project/
 │   └── shell/             # The desktop shell (Tauri, Rust): window, tray, updater, installer
 ├── redstart-twig/
 │   ├── desktop/           # Redstart Twig desktop (Windows and macOS)
-│   └── android/           # Redstart Twig for Android (Tauri; shell/gen/android is the Android project)
-│       ├── bin/twigd.mjs  # twigd: Twig's Node half, run by the shell
-│       ├── daemon/        # what twigd does: the granted folder, local MCP, LAN scan
-│       │   └── fs/        # Twig's own local file tools (fs_*) — see below
-│       ├── shell/         # The Tauri shell (Rust): window, chat-ui origin, updater, installer
-│       └── SMOKE.md       # Manual checklist for what the suites cannot reach
+│   │   ├── bin/twigd.mjs  # twigd: Twig's Node half, run by the shell
+│   │   ├── daemon/        # what twigd does: the granted folder, local MCP, LAN scan
+│   │   │   └── fs/        # Twig's own local file tools (fs_*) — see below
+│   │   ├── shell/         # The Tauri shell (Rust): window, chat-ui origin, updater, installer
+│   │   └── SMOKE.md       # Manual checklist for what the suites cannot reach
+│   └── android/           # Redstart Twig for Android (Tauri, no twigd)
+│       └── shell/         # The Tauri shell (Rust); shell/gen/android is the Android project
 ├── shared/                # Modules more than one app imports
 │   ├── agent-core/        # the agent loop (chat-ui, the bench, the daemon)
 │   ├── command-exec.mjs   # running a child program with no shell, for both apps
@@ -48,7 +49,7 @@ redstart-project/
 │   ├── caddy-dns-duckdns/ # Redstart's own DuckDNS module for the bundled Caddy (Go)
 │   └── name-service/      # the Automatic HTTPS name service (a Cloudflare Worker)
 ├── deps/node/             # (gitignored) the pinned Node 26, staged by tooling/stage-node.mjs
-├── deploy/                # Service units, SCM procedure and Caddyfile for appliance installs
+├── deploy/                # Service units, SCM procedure, Caddyfile, and the Docker image (deploy/docker)
 └── docs/                  # This documentation, plus contracts and specs
 ```
 
@@ -146,7 +147,7 @@ npm install
 npm run dev               # Vite on :5174, hot-reloads on save
 ```
 
-This is the fast loop for UI work: Redstart Nest keeps running and serving the API, the chat-ui hot-reloads, and neither a bundle build nor a shell restart is needed. The dev server proxies the API routes (`/v1`, `/props`, `/models`, `/tools`, `/slots`, `/auth`, `/files`, `/redstart`) to a Nest on `http://localhost:19080`; override with `VITE_PUBLIC_SERVER_ORIGIN`.
+This is the fast loop for UI work: Redstart Nest keeps running and serving the API, the chat-ui hot-reloads, and neither a bundle build nor a shell restart is needed. The dev server proxies the API routes (`/v1`, `/props`, `/models`, `/tools`, `/slots`, `/cors-proxy`, `/auth`, `/files`, `/redstart`) to a Nest on `http://localhost:19080`; override with `VITE_PUBLIC_SERVER_ORIGIN`.
 
 For component work with no server at all:
 
@@ -165,7 +166,7 @@ npm run storybook                # interactive, per-component
 cd redstart-nest
 npm run test:security     # the full invariant suite — see docs/security.md
 npm run test:fast         # the same, without the suites that download packages
-npm run typecheck         # tsc --noEmit for the launcher
+npm run typecheck         # tsc --noEmit for the launcher and shared/agent-core
 npm run check:mjs         # node --check across daemon + shared + bin + tooling
 ```
 
@@ -194,7 +195,7 @@ hardware.
 
 Every suite in `test:security` must also appear as a step in `.github/workflows/ci.yml` — `scripts/test-ci-parity.mjs` fails the build otherwise, because a suite that runs locally but not in CI gates nothing. When you add a suite, add it in both places.
 
-In CI the suites run as four parallel jobs: `security` (daemon access, tools and runtime, plus typecheck and the parity check), `security-platform` (network, TLS, the shell, plugins; it fetches Caddy), `plugin-installs` (real npm and PyPI installs) and `chat-ui` (its vitest projects, svelte-check, browser render tests). A new suite goes in whichever job keeps them balanced; the parity check also fails if a suite is listed in two jobs, or a Caddy suite sits in a job that does not fetch Caddy.
+In CI the suites run as four parallel jobs: `security` (daemon access, tools and runtime, plus typecheck and the parity check), `security-platform` (network, TLS, the shell, plugins; it fetches Caddy), `plugin-installs` (real npm and PyPI installs) and `chat-ui` (its vitest projects, svelte-check, browser render tests). Other jobs build and test the Tauri shells (`shell`, `twig`, `twig-shell`, `twig-android-shell`) and the name service (`name-service`). A new suite goes in whichever of the four suite jobs keeps them balanced; the parity check also fails if a suite is listed in two jobs, or a Caddy suite sits in a job that does not fetch Caddy.
 
 `npm run test:fast` (`scripts/run-fast.mjs`) runs the `test:security` list minus the suites in its `SKIP` map, today only `test-plugin-install-network.mjs` (about two minutes of downloads). It reads the list from `package.json` each time, so there is nothing to keep in step. Use it while working; `test:security` is the full run before a push.
 
@@ -393,9 +394,9 @@ npm run build
 Output: `shell/target/release/bundle/nsis/Redstart Nest_<version>_x64-setup.exe` and its `.sig`. The release workflow renames it to `Redstart-Nest-Setup-<version>.exe` and writes the update manifests (`tooling/make-shell-manifests.mjs`).
 
 The version comes from `package.json` (`shell/tauri.conf.json` reads it). Don't bump it by hand — the [release workflow](#releases)
-does that each time it is run, in `redstart-nest/package.json` and
-`redstart-twig/desktop/package.json` together (it refuses to run if they
-disagree).
+does that each time it is run, in `redstart-nest/package.json`,
+`redstart-twig/desktop/package.json` and `redstart-twig/android/package.json`
+together, plus the APK's `versionCode` (it refuses to run if they disagree).
 
 On a Mac, `npm run build` produces `shell/target/release/bundle/dmg/*.dmg`
 and the updater's `.app.tar.gz`, ad-hoc signed. Nest is Apple Silicon only,
@@ -418,9 +419,9 @@ Twig is a Tauri app built the way Nest is: `npm run build` builds the chat-ui, s
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs **only when started by hand**: Actions → Release → *Run workflow*. Merging a pull request into `main` releases nothing, so a release is cut when there is something worth shipping and small PRs cost no installer builds. It works from `main` as it is when started, and:
 
-1. bumps `-alpha.N` in both `package.json` files, commits `chore(release): <version>` to `main` and pushes a matching tag — `1.0.0-alpha.4`, etc.;
-2. builds four installers from that tag: Nest and Twig, each for Windows (NSIS `.exe`) and macOS (`.dmg`);
-3. publishes one GitHub **prerelease** titled `Nest/Twig <version>` with all of them attached, plus GitHub's generated list of merged PRs.
+1. bumps `-alpha.N` in the three `package.json` files (Nest, Twig desktop, Twig Android) and the APK's `versionCode`, commits `chore(release): <version>` to `main` and pushes a matching tag — `1.0.0-alpha.4`, etc.;
+2. builds from that tag: four installers (Nest and Twig, each for Windows (NSIS `.exe`) and macOS (`.dmg`)), Twig for Android's signed `.apk`, and the Docker images (`ghcr.io/imdeadweight/redstart-nest:cpu` and `:cuda`, also tagged with the version, pushed with an attestation);
+3. publishes one GitHub **prerelease** titled `Nest/Twig <version>` with the installers and the APK attached, plus GitHub's generated list of merged PRs. It waits for the images too, so a release never names an image that failed to push.
 
 Things worth knowing:
 

@@ -73,8 +73,9 @@ injection. §5 resolves this.
 ## 2. Architecture
 
 `composePrompt()` runs **server-side in Nest** and injects the assembled prompt
-on every inference request. Clients do not send a system prompt; a client-supplied
-one is ignored, not merged.
+on every inference request. A client-supplied system message is not
+authoritative: it is kept, below the precedence clause (see the correction in §5,
+which replaced this section's original "ignored, not merged").
 
 Rationale: admin-authored policy is only policy if the user cannot edit it.
 Composing in `chat-ui` puts assembly in code the user's browser runs, which
@@ -98,6 +99,7 @@ Assembled in this order. Every block is optional except `identity` and `session`
 | 6 | `tool_policy` | admin + code | per-request | Preference, confirmation, failure handling. Never signatures. |
 | 6b | `retrieval` | derived | per-request | The tool list is a subset. Emitted only when the request carries `search_tools` (§6b). |
 | 6c | `locality` | derived | per-request | Which computer a tool acts on. Emitted only when the request carries client-side tools (§7b). |
+| 6d | `artifacts` | code | per-request | How to use the artifact tools. Emitted only when the request carries them. |
 | 7 | `style` | admin | snapshot | Template §3 — format conventions. |
 | 8 | `data_handling` | derived | per-request | §7. Generated from config, never hand-written. |
 | 9 | `preferences` | user | snapshot | Tone and formatting only. **Not emitted yet.** |
@@ -106,7 +108,9 @@ Assembled in this order. Every block is optional except `identity` and `session`
 | 11 | `project` | user | per-chat | The chat's project name, where its shared files are (`project/<name>/`, when `read_file` is offered), and its instructions when it has any (followed, within the guidelines). |
 | 12 | `memories` | user | per-chat | The account's memories by kind (below). |
 | 13 | `project_memories` | user | per-chat | The project's memories, split the same way, on their own budget. |
+| 13b | `notebook` | user | per-chat | The project notebook's pages (name and first line), framed as notes, never instructions. Emitted only in a project chat whose request carries the notebook tools. |
 | 14 | `skills` | user | per-chat | The skills (workflows) the account can load with `use_skill`, one line each: name and description. User-tier because the user or their organization wrote them. |
+| 15 | `selected_artifact` | user | per-request | The artifact open beside the chat, its title quoted as data (a model wrote it). |
 
 `context`, `policy`, and `style` are the template's static sections and are
 edited as discrete fields in Settings — never as one blob.
@@ -271,8 +275,9 @@ Code contributes the invariants; admins append deployment-specific preferences.
 Every other block in this spec exists to stop the assistant claiming something
 the request does not support. This one exists to stop the opposite error.
 
-With tool retrieval enabled the payload carries a **selection** — scored
-against the conversation, cut to a budget — and nothing in the request says so.
+With tool retrieval enabled the payload carries a **subset**: the catalog-only
+capabilities' tools are left out (the same list on every turn, so the prompt
+cache holds), and nothing in the request says so.
 A model reasons from what it can see, so an absent tool reads as a capability
 the deployment does not have, and it reports it that way. That is the same
 failure recorded in §7's derivation notes, where a data-handling block that

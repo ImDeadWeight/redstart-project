@@ -11,8 +11,13 @@ imports only itself and the repo's `shared/` (the agent loop core in
 as an artifact and never import its source. See `docs/development.md` for
 which app owns what.
 
-It began as a fork of llama.cpp's web UI (see `THIRD-PARTY-NOTICES.md`), so
-parts of the architecture notes below still describe that design.
+It began as a fork of llama.cpp's web UI (see `THIRD-PARTY-NOTICES.md`). The
+Architecture, Data Flows and Architectural Patterns sections below, and the
+diagrams in `docs/`, were written for that upstream design and have not been
+redrawn for Redstart. They are a guide to the shape of the code, not a current
+map: Redstart adds projects, tasks, artifacts, memory, workflows, server-run
+chats and an agent loop (`shared/agent-core`), and keeps conversations on the
+server rather than in the browser.
 
 ---
 
@@ -20,7 +25,6 @@ parts of the architecture notes below still describe that design.
 
 - [Features](#features)
 - [Getting Started](#getting-started)
-- [Tech Stack](#tech-stack)
 - [Build](#build)
 - [Architecture](#architecture)
 - [Data Flows](#data-flows)
@@ -35,7 +39,7 @@ parts of the architecture notes below still describe that design.
 
 - **Streaming responses** with real-time updates
 - **Reasoning content** - Support for models with thinking/reasoning blocks
-- **Dark/light theme** with system preference detection
+- **Dark theme** (the light and system themes were removed; see the changelog)
 - **Responsive design** for desktop and mobile
 
 ### File Attachments
@@ -51,6 +55,7 @@ parts of the architecture notes below still describe that design.
 - **Branching** - Branch messages conversations at any point by editing messages or regenerating responses, navigate between branches
 - **Regeneration** - Regenerate responses with optional model switching (ROUTER mode)
 - **Import/Export** - JSON format for backup and sharing
+- **Server-side storage** - conversations are kept by Nest, per account, so they follow you between devices
 - **Search** - Find conversations by title or content
 
 ### Advanced Rendering
@@ -75,6 +80,7 @@ parts of the architecture notes below still describe that design.
 | `Shift+Ctrl/Cmd+D` | Delete conversation  |
 | `Ctrl/Cmd+K`       | Search conversations |
 | `Ctrl/Cmd+B`       | Toggle sidebar       |
+| `Shift+Ctrl/Cmd+↑` / `↓` | Previous / next conversation |
 
 ### Developer Experience
 
@@ -525,9 +531,15 @@ flowchart TB
     end
 ```
 
-- **IndexedDB**: Conversations and messages (large, structured data)
-- **LocalStorage**: Settings, user parameter overrides, theme (small key-value data)
-- **Memory only**: Server props, model list (fetched fresh on each session)
+> **Redstart:** the diagram above is the upstream design. In Redstart,
+> conversations and messages are stored by Nest (`/conversations`, per account,
+> or per device id with sign-in off), and `DatabaseService` is a client for those
+> routes. IndexedDB (Dexie) is read only once, by `migration.service.ts`, to move
+> conversations an older browser-side install kept.
+
+- **Nest**: conversations and messages, projects, tasks, memories, artifacts
+- **LocalStorage**: settings, user parameter overrides, the session token, the device id
+- **Memory only**: server props, model list (fetched fresh on each session)
 
 ---
 
@@ -540,7 +552,7 @@ flowchart TB
 | **Unit**      | Vitest             | `tests/unit/`    | `npm run test:unit` |
 | **UI/Visual** | Storybook + Vitest | `tests/stories/` | `npm run test:ui`   |
 | **E2E**       | Playwright         | `tests/e2e/`     | `npm run test:e2e`  |
-| **Client**    | Vitest             | `tests/client/`. | `npm run test:unit` |
+| **Client**    | Vitest (Chromium)  | `tests/client/`  | `npm run test:client` |
 
 ### Running Tests
 
@@ -549,9 +561,9 @@ flowchart TB
 npm run test
 
 # Individual test suites
-npm run test:e2e      # End-to-end (requires llama-server)
-npm run test:client   # Client-side unit tests
-npm run test:server   # Server-side unit tests
+npm run test:e2e      # End-to-end (Playwright)
+npm run test:client   # Component tests in a real browser
+npm run test:unit     # Unit tests
 npm run test:ui       # Storybook visual tests
 ```
 
@@ -575,7 +587,7 @@ npm run check         # TypeScript type checking
 ## Project Structure
 
 ```text
-tools/ui/
+chat-ui/
 ├── src/
 │   ├── lib/
 │   │   ├── components/   # UI components (app/, ui/)
@@ -598,6 +610,5 @@ tools/ui/
 
 ## Related Documentation
 
-- [llama.cpp Server README](../server/README.md) - Full server documentation
-- [Multimodal Documentation](../../docs/multimodal.md) - Image and audio support
-- [Function Calling](../../docs/function-calling.md) - Tool use capabilities
+- [Redstart documentation](../docs/README.md) - architecture, security, configuration, development
+- [llama.cpp server README](https://github.com/ggml-org/llama.cpp/tree/master/tools/server) - the upstream server the gateway forwards to

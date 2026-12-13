@@ -40,14 +40,14 @@ applied unchecked. `scripts/test-chat-template-choice.mjs` fails if a
 
 ### Use it
 Point a profile at it. Either set `chatTemplateFile` in the profile config
-(handles paths with spaces), or add to the profile's **Additional Arguments**:
+(handles paths with spaces), or add to the profile's **Extra llama-server flags** (Model → Advanced settings):
 
 ```
 --chat-template-file <abs-path>/redstart-nest/chat-templates/qwen3.6-tools.jinja
 ```
 
-Then fully restart the app (main-process arg changes need a real restart, not
-HMR) and launch the server. Confirm success: a tool request returns a populated
+Then stop and start the model (llama-server reads its arguments only at
+launch). Confirm success: a tool request returns a populated
 `tool_calls` field with empty `content`, not a ```json block in the message.
 
 > If llama-server logs a template **render error** at startup, the model's args

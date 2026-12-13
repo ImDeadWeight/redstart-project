@@ -292,18 +292,20 @@ await test(`🔍 installs unseen for ${UNSEEN_DAYS} days are forgotten, records 
   assert(names.length === 3 && names.every((n) => n.includes(`${fresh.id}.nest.`)), JSON.stringify(names))
 })
 
-await test('🔍 a proxied record under nest. is turned back to DNS-only and reported; one that is not an install\'s is reported as failed', async () => {
+await test('🔍 a proxied record under nest. (device, admin or art name) is turned back to DNS-only and reported; one that is not an install\'s is reported as failed', async () => {
   const w = world()
   const inst = await w.register()
   await w.call('PUT', '/v1/ip', { body: { ipv4: '10.0.0.1' }, headers: w.bearer(inst) })
   const rec = [...w.cf.records.values()].find((r) => r.name === `${inst.id}.nest.${ZONE}`)
   const adm = [...w.cf.records.values()].find((r) => r.name === `admin.${inst.id}.nest.${ZONE}`)
+  const art = [...w.cf.records.values()].find((r) => r.name === `art.${inst.id}.nest.${ZONE}`)
   rec.proxied = true // someone clicked the orange cloud in the dashboard
   adm.proxied = true // on the admin name too
+  art.proxied = true // and the artifact content name
   w.cf.records.set('manual', { id: 'manual', type: 'A', name: `test.nest.${ZONE}`, content: '10.9.9.9', proxied: true })
   const rep = await w.svc.housekeeping()
-  assert(JSON.stringify([...rep.unproxied].sort()) === JSON.stringify([rec.name, adm.name].sort()), JSON.stringify(rep))
-  assert(w.cf.records.get(rec.id).proxied === false && w.cf.records.get(adm.id).proxied === false, 'still proxied')
+  assert(JSON.stringify([...rep.unproxied].sort()) === JSON.stringify([rec.name, adm.name, art.name].sort()), JSON.stringify(rep))
+  assert([rec, adm, art].every((x) => w.cf.records.get(x.id).proxied === false), 'still proxied')
   assert(JSON.stringify(rep.unproxyFailed) === JSON.stringify([`test.nest.${ZONE}`]), 'a foreign proxied record was not reported')
   assert(w.logs.some((l) => l.e === 'ALERT_proxied_records'), 'no alert')
 })

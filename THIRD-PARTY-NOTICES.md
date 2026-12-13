@@ -23,13 +23,13 @@ under what terms, as those licenses require.
 Two categories matter, and they are kept separate because they arrive by
 different routes and are verified differently:
 
-1. **Bundled native binaries**: copied into the installer (by
-   `scripts/stage-shell-bundle.mjs` for Nest, `electron-builder.json` for Twig)
-   from paths that are *not* in this repository. These
+1. **Bundled native binaries**: copied into the installer (by each app's
+   `scripts/stage-shell-bundle.mjs`) from paths that are *not* in this
+   repository. These
    are the ones a reader cannot verify from a clone, so they are enumerated
    here explicitly.
 2. **npm dependencies** — resolved from `package-lock.json` and packaged into the install
-   (`resources/app/node_modules` for Nest, `app.asar` for Twig). These are machine-enumerable; the summary and generation command
+   (`resources/app/node_modules`). These are machine-enumerable; the summary and generation command
    are below.
 
 ---
@@ -258,46 +258,45 @@ files nearly every native Windows application built with MSVC ships alongside
 itself — distributed unmodified, which is the ordinary case the redistributable
 license terms are written for.
 
-### Electron and Chromium
+### Node.js, the Tauri shells, and the system webview
 
-Redstart Nest and Redstart Twig are Electron applications; the installers
-include the Electron runtime, which embeds Chromium and Node.js.
+Redstart Nest and Redstart Twig are Tauri apps: a small native shell, written
+in Rust, around a Node.js process.
 
-- Electron — MIT, Copyright (c) Electron contributors and Copyright (c) 2013-2020 GitHub Inc.
-- Chromium — BSD-3-Clause and others, Copyright (c) The Chromium Authors
-- Node.js — MIT, Copyright Node.js contributors
-
-Electron ships its own `LICENSES.chromium.html` covering the full Chromium
-dependency set. `electron-builder` places it in the packaged output; it should
-remain there and must not be pruned.
+- **Node.js** — MIT, Copyright Node.js contributors. A pinned Node 26
+  (`tooling/stage-node.mjs`) ships in `resources/node/`, with its own
+  `LICENSE` beside the binary.
+- **The Tauri shells** — compiled from crates.io crates, listed with their
+  licences in each app's `licenses/rust-licenses.json` (see section 2).
+- **The webview** is the operating system's own (WebView2 on Windows,
+  WKWebView on macOS) and is not shipped in the installer.
 
 ---
 
 ## 2. npm dependencies
 
 The packaged application includes the non-development dependency tree resolved
-by `redstart-nest/package-lock.json` — **403 packages** as of the current
-lockfile.
+by `redstart-nest/package-lock.json` — **361 packages** in the appendix
+generated on 2026-12-13.
 
 License distribution:
 
 | License | Packages |
 |---|---|
-| MIT | 320 |
-| ISC | 38 |
+| MIT | 289 |
+| ISC | 29 |
 | BSD-2-Clause | 17 |
-| BlueOak-1.0.0 | 6 |
+| Apache-2.0 | 9 |
 | BSD-3-Clause | 6 |
-| Apache-2.0 | 5 |
-| MIT/X11 | 2 |
+| BlueOak-1.0.0 | 2 |
+| MIT (from the package's LICENSE file) | 2 |
+| Apache-2.0 OR MIT | 1 |
 | (MIT OR GPL-3.0-or-later) | 1 |
 | (MIT AND Zlib) | 1 |
-| Python-2.0 | 1 |
 | Unlicense | 1 |
-| 0BSD | 1 |
 | BSD (unversioned) | 1 |
 | Stated in package LICENSE file | 1 |
-| Not stated in package metadata | 2 |
+| Not stated in package metadata | 1 |
 
 All are permissive. `jszip` is dual-licensed MIT or GPL-3.0-or-later; **MIT is
 the license elected here.** No package in the shipped tree is copyleft-only.
@@ -335,7 +334,7 @@ included in the generated appendix described below rather than restated here.
 
 ### Full attribution appendix
 
-Enumerating 403 packages by hand guarantees drift. Generate the complete list —
+Enumerating some 360 packages by hand guarantees drift. Generate the complete list —
 package, version, license, copyright holder, and full license text — as part of
 the release process:
 
@@ -347,15 +346,14 @@ npx license-checker-rseidelsohn \
   --out licenses/npm-licenses.json
 ```
 
-The generated `licenses/` folder is included in the installer: through
-`electron-builder.json`'s `extraResources` for the Electron builds, and
-through `scripts/stage-shell-bundle.mjs` for the Windows Tauri installer.
+The generated `licenses/` folder is included in the installer by
+`scripts/stage-shell-bundle.mjs`.
 
-The Windows desktop shell (`redstart-nest/shell`) is a Rust binary compiled
-from crates.io crates. `tooling/rust-licenses.mjs` writes
-`licenses/rust-licenses.json`: every crate compiled into it for
+Each desktop shell (`redstart-nest/shell`, `redstart-twig/desktop/shell`) is a
+Rust binary compiled from crates.io crates. `tooling/rust-licenses.mjs` writes
+each app's `licenses/rust-licenses.json`: every crate compiled into it for
 `x86_64-pc-windows-msvc`, with its version, its SPDX licence expression and
-its repository. At the time of writing that is 287 crates, all under
+its repository. On 2026-12-13 that is 285 crates for Nest and 281 for Twig, all under
 permissive licences (MIT, Apache-2.0, BSD, Zlib, ISC, Unicode-3.0,
 Unlicense), apart from five under MPL-2.0. MPL-2.0 is file-level copyleft:
 those files are unmodified and their source is published on crates.io at
@@ -457,7 +455,7 @@ checklist:
 - [ ] Every bundled native binary in `bin/` has an entry in section 1 above.
       A DLL that appears in the build output with no entry here is a blocker,
       not a footnote.
-- [ ] Electron's `LICENSES.chromium.html` survived packaging.
+- [ ] Node's `LICENSE` is beside `resources/node/` in the installed app.
 - [ ] The NVIDIA CUDA EULA URL in the cuBLAS entry above still matches the
       EULA shipped inside the CUDA Toolkit installer actually used to build
       the current `cublas64_*.dll` / `cublasLt64_*.dll` / `cudart64_*.dll`.
@@ -468,5 +466,4 @@ checklist:
 ---
 
 *Corrections welcome. If you believe your work is included here without proper
-attribution, please open an issue or use the contact route in
-[SECURITY.md](SECURITY.md) and it will be fixed.*
+attribution, please open an issue and it will be fixed.*

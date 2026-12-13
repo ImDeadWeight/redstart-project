@@ -45,7 +45,7 @@ Only what a feature you turned on needs:
 - **Downloading a model** contacts Hugging Face, only when an administrator asks.
 - **HTTPS with an Automatic name** sends this computer's LAN address to Redstart's name service, a
   weekly "still here", and a certificate proof about every 60 days (see "HTTPS and admin names").
-- **Update checks** (desktop) send GitHub this computer's address and Redstart's version.
+- **Update checks** (the desktop apps and Twig for Android) send GitHub the device's address and Redstart's version.
 - **Plugins** and **external MCP servers** do whatever they are built to do.
 
 The admin panel's Overview says it in one line: nothing leaves this network unless a tool you turned

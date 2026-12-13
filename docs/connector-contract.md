@@ -57,7 +57,7 @@ still answer while HTTPS is coming up, unless the admin set Require HTTPS.
 | Auth | `Authorization: Bearer <token-or-api-key>` |
 | Token | from `POST /auth/login`, or a long-lived account API key |
 | Auth off | if the deployment sets `authRequired: false`, requests without a token succeed |
-| Preflight | `Content-Type`, `Authorization`, `X-Redstart-Device-Id` are allowed |
+| Preflight | `Content-Type`, `Authorization`, `X-Redstart-Device-Id`, `X-Redstart-Timezone` and `Last-Event-ID` are allowed |
 
 `GET /auth/config` is public and tells you whether auth is required. Call it
 before showing a login screen.
@@ -93,38 +93,22 @@ The gateway rewrites the request before forwarding:
   with its own short, curated list and no `search_tools` to recover a dropped
   tool. Bans apply either way. Only the literal booleans count; the field is
   consumed and never forwarded
-- `redstart_conversation_id` — your id for this conversation (a printable
-  ASCII string of at most 128 characters; anything else is ignored). Tool
-  retrieval keys the tool set it chose for the conversation on it, under your
-  account, so the set survives your client compacting or trimming the opening
-  message. Without it the key is a hash of the first user message. Consumed and
-  never forwarded
 - `redstart_retrieval_report: true` — report which tools were actually
   forwarded, after bans and retrieval. The response carries
   `x-redstart-tools-sent` (the tool names, comma-separated, each one
   percent-encoded), `x-redstart-tools-filtered` (`1` when retrieval removed
-  any tool, otherwise `0`) and `x-redstart-retrieval` (`on` when retrieval ran
+  any tool, otherwise `0`), `x-redstart-retrieval` (`on` when retrieval ran
   on this request, even if it kept every tool; `off` when it is disabled, the
   request opted out, or the request neither asked nor came from a Redstart
-  surface), `x-redstart-tools-origin` (for each tool sent, when it
-  came into this conversation and why, as `name=turn:why` comma-separated;
-  `turn` counts user messages, `why` is `first`, `scored`, `called`,
-  `search`, `describe`, `always` or `family`; empty when retrieval did not
-  select), `x-redstart-tools-would-add` (how many tools a frozen tool set
-  left out this turn) and `x-redstart-retrieval-config` (the retrieval
-  settings the request ran with, as fixed-order `key=value` pairs separated
-  by `;`: `mode` (`select` or `catalog`), `scorer`, `growth`, `text`, `min`,
-  `callTool`, `floor`, `rel`, `margin`; `off` when retrieval did not run); all six are listed in
+  surface), `x-redstart-retrieval-config` (`mode=catalog` when retrieval ran,
+  `off` otherwise) and `x-redstart-tool-text-arm` (which wording of the tool
+  text the prompt used, for the benchmarks); all of them are listed in
   `Access-Control-Expose-Headers`. Only the literal `true` asks; the field is
   consumed and never forwarded. The names go to the caller only, never to the
   log
-- `redstart_retrieval_withhold` — an array of up to 64 tool names that
-  retrieval leaves out of its selection. For testing discovery (the agent
-  bench uses it): a withheld tool is still found by `search_tools` and
-  `describe_tool`, and once one of them (or a call) brings it in, it stays.
-  The memory, discovery and host-resolved tools are never withheld. It can
-  only narrow the list, so bans are unaffected; anything but an array of
-  names is ignored. Consumed and never forwarded
+- `redstart_conversation_id` and `redstart_retrieval_withhold` — fields of the
+  per-turn tool selection that the fixed catalog replaced. Both are still
+  consumed, so llama-server never sees them, and otherwise ignored
 - `redstart_project` — the **id** of one of the caller's own projects (from
   `GET /projects`). Nest adds that project's instructions and memories to the
   prompt. An id the caller can't read adds nothing; the field is consumed and
@@ -136,6 +120,11 @@ The gateway rewrites the request before forwarding:
   the registry doesn't know is ignored. Consumed and never forwarded
 - unknown extra fields are tolerated and ignored, so a newer connector can
   talk to an older Nest
+
+Every completion response also carries `x-redstart-system-prompt-chars`: how
+many characters of system prompt the gateway prepended. The client never sees
+that prompt, so a connector sizing its own context budget should count it (in
+characters; the gateway has no tokenizer).
 
 ### What a connector must not rely on
 
@@ -172,7 +161,7 @@ connector that rendered it would eventually be tempted to edit it.
 | Route | Method | Who |
 |---|---|---|
 | `/prompt-blocks` | `GET` | any authenticated user |
-| `/prompt-blocks` | `PUT` | admin or owner only (`403` otherwise) |
+| `/prompt-blocks` | `PUT` | the Owner, or an account whose roles give `managePromptBlocks` (`403` otherwise) |
 | `/prompt-modes` | `GET` | any authenticated user |
 | `/egress` | `GET` | any authenticated user |
 
@@ -344,8 +333,8 @@ assistant's background tasks, a different thing).
   `delete`, `move`). Show what it allows; do not work the rules out yourself.
 - A task the caller may not see is `404`; one they may see but not change is
   `403`. A `PATCH` with one field the caller may not change is refused whole.
-- `startDate`, `estimate`, `blockedBy`, `milestoneId` and an assistant
-  assignee are reserved for later phases and refused (`400`) until then.
+- `startDate`, `estimate`, `blockedBy` and `milestoneId` are reserved for
+  later phases and refused (`400`) until then.
 
 ---
 

@@ -67,14 +67,14 @@ Two rules come out of that:
    every tool name. This is what lets an admin ban the app's whole set by naming the app, and it is
    what the collision test checks against.
 3. If any of its tools does a job a Nest tool does (reading, listing, searching, writing,
-   editing or deleting files, making folders, viewing images), declare it: the entry's `tools`
+   editing or deleting files, making folders, viewing images, running code), declare it: the entry's `tools`
    maps the tool to its job (`TOOL_JOBS`), and `filesystem` and `mode` say where it acts and
    whether it sits beside Nest's tools (`add`) or takes their place (`replace`). See
    [connector-contract §5](connector-contract.md#5-surface-identity), "Apps that bring their own
    tools". The test checks every declared job is one Nest has.
 4. Run `npm run test:security` in `redstart-nest`. A collision fails the build.
 
-Registering the app also makes it appear in **Tools → Banned Tools** automatically.
+Registering the app also makes it appear under **Tools → Blocked tools** automatically.
 
 ## Adding tools to a Nest capability
 

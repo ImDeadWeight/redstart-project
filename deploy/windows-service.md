@@ -9,12 +9,13 @@ policy, and the secrets re-key. Read each command before running it; they need a
 elevated prompt and they change how the box boots.
 
 **This is a source install, not the desktop installer's output.** The NSIS
-installer packages the Electron app (`daemon` + `dist`) and does not ship
-`bin/nestd.mjs`, `scripts/`, or a `node_modules` a plain `node` could resolve.
-The service therefore runs from a checkout with dependencies installed, which is
-also what the eventual Linux packaging will do — the same entry point, the same
-`--dir` contract, and no Electron in the picture. Do not point `sc.exe` at
-`C:\Program Files\Redstart Nest`; nothing under it is a headless daemon.
+installer packages the Tauri app, which carries `nestd` and a Node to run it,
+but only for its own window process to start under `--shell-pipe`: the daemon
+there expects the shell to hand it its paths and secrets key, and nothing in the
+installer registers or supports a service. The service therefore runs from a
+checkout with dependencies installed, which is the same shape the Linux path
+without Docker uses — the same entry point and the same `--dir` contract. Do not
+point `sc.exe` at `C:\Program Files\Redstart Nest`.
 
 **This is not the Windows desktop install.** The desktop app runs as you, at
 [level 2](#why-two-levels) — it outlives its window, starts at login, and needs
@@ -123,13 +124,15 @@ and install dependencies as an administrator:
 git clone <your remote> C:\Redstart\app
 cd C:\Redstart\app\redstart-nest
 npm ci
-npm run build      :: produces dist/ and ../chat-ui/dist, both of which the
-                   :: daemon serves; without it the admin page 404s
+npm ci --prefix ..\chat-ui
+npm run build:chat :: produces ../chat-ui/dist, the chat UI the daemon serves
+npx vite build     :: produces dist/, the admin page; without it the admin page 404s
 ```
 
-**The llama-server binary is not in the checkout.** The desktop installer gets
-it from `extraResources`, which is an Electron mechanism the headless daemon has
-no access to. `nestd` looks for it in the nest directory instead:
+**The llama-server binary is not in the checkout.** The desktop installer
+carries it in the app's own resources folder, which the shell names to the
+daemon at start-up and a headless daemon has no access to. `nestd` looks for it
+in the nest directory instead:
 
 ```
 mkdir C:\ProgramData\Redstart\config\bin
@@ -138,9 +141,9 @@ copy <your build>\*.dll           C:\ProgramData\Redstart\config\bin\
 ```
 
 `<config>\bin` is checked on every platform, and on a service install it is the
-only candidate that can match — the packaged branch needs `process.resourcesPath`
-(Electron only) and the development branch needs a `llama-cpp` build
-tree. A Linux package install has the same fallback plus `/usr/lib/redstart/bin`.
+only candidate that can match — the packaged branch needs the resources folder
+the desktop shell passes in, and the development branch needs a `llama-cpp`
+build tree. A Linux package install has the same fallback plus `/usr/lib/redstart/bin`.
 
 Skip this and Nest starts, serves the admin panel, and refuses to launch a model
 with no binary found — which is a survivable state, not a broken one, and the

@@ -18,11 +18,11 @@ All numbers below are from one machine: AMD Ryzen 7 7700X, NVIDIA RTX 3060 12 GB
 
 Three benchmarks, all in `redstart-nest/scripts/`, run against a real Nest with the model loaded:
 
-- **The agent bench** (`agent-bench/run.mjs`): 33 tasks in six groups (compute, documents, multi-step, asking and planning, approvals, workarounds), each scored on the outcome (a file, a number, a refusal), never on how many calls it took. Tasks and what a pass means: [`agent-bench/tasks/README.md`](../redstart-nest/scripts/agent-bench/tasks/README.md). `scripts/test-agent-bench-tasks.mjs` (in CI) checks every task's check against a right and a plausible wrong answer.
-- **The memory bench** (`memory-bench/`): 32 cases for the memory reviewer: facts, corrections, confirmations, state changes, and the ones that must produce nothing (injection, secrets).
+- **The agent bench** (`agent-bench/run.mjs`): 35 tasks in seven groups (compute, documents, multi-step, asking and planning, approvals, people's tasks, workarounds), each scored on the outcome (a file, a number, a refusal), never on how many calls it took. Tasks and what a pass means: [`agent-bench/tasks/README.md`](../redstart-nest/scripts/agent-bench/tasks/README.md). `scripts/test-agent-bench-tasks.mjs` (in CI) checks every task's check against a right and a plausible wrong answer.
+- **The memory bench** (`memory-bench/`): 39 cases (32 when the results below were measured) for the memory reviewer: facts, corrections, confirmations, state changes, and the ones that must produce nothing (injection, secrets).
 - **The cache and throughput scripts** (`measure-tool-cache.mjs`, `measure-memory-cache.mjs`, `measure-parallel.mjs`): prompt-cache reuse per turn, and what two requests at once cost.
 
-The task set grew over time (24 tasks on 2026-11-11, 32 from 2026-11-12, 33 from 2026-11-18), so compare rows on the same set only. Single runs swing: on the 4B one task has moved by a whole pass between identical runs, so the rows that decide anything are `--repeat 3` or more. `agent-bench/sets/signal.json` lists the tasks whose result moved across nine identical Ornith runs; use it with `--repeat 5` to compare two variants.
+The task set grew over time (24 tasks on 2026-11-11, 32 from 2026-11-12, 33 from 2026-11-18, 35 from 2026-11-27), so compare rows on the same set only. Single runs swing: on the 4B one task has moved by a whole pass between identical runs, so the rows that decide anything are `--repeat 3` or more. `agent-bench/sets/signal.json` lists the tasks whose result moved across nine identical Ornith runs; use it with `--repeat 5` to compare two variants.
 
 ## Results
 
@@ -86,4 +86,4 @@ From `redstart-nest/`, with Nest running and a model loaded:
 node scripts/agent-bench/run.mjs --model-label "<model> <quant>" --repeat 3
 ```
 
-The header of `scripts/agent-bench/run.mjs` lists every flag (`--plan`, `--retrieval`, `--runtime`, `--text-asks`, `--tasks`). Each run writes `runs.jsonl` and a summary under `scripts/agent-bench/results/`. Check that the account's capabilities are on before reading a pass rate: a task whose tool is off fails like a wrong answer.
+The header of `scripts/agent-bench/run.mjs` lists every flag (`--plan`, `--retrieval`, `--runtime`, `--text-asks`, `--tasks`, `--set`, `--arms`, `--thinking`). Each run writes `runs.jsonl` and a summary under `scripts/agent-bench/results/`. Check that the account's capabilities are on before reading a pass rate: a task whose tool is off fails like a wrong answer.
