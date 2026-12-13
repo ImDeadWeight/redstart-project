@@ -62,6 +62,8 @@ import { cachedHardwareScan, lastHardwareScan } from './ipc/hardware.mjs'
 import { listLocalModels } from './ipc/models.mjs'
 import { initInstallationState } from './installation-state.mjs'
 import { initLaunchProfileTool } from './launch-profile-tool.mjs'
+import { fitReaders } from './fit-probe.mjs'
+import { probeServerHelp } from './server-help.mjs'
 import { startEmbedServer, stopEmbedServer, embedServerStatus, embedTexts } from './embed-server.mjs'
 import { configureVectorFill, scheduleFill, warmAllScopes } from './memory-vectors.mjs'
 import { embedModelPath, hasEmbedModel } from './embed-model.mjs'
@@ -493,6 +495,9 @@ function setupAdminApi() {
     writeProfiles,
     lastHardware: lastHardwareScan,
     scanHardware: () => cachedHardwareScan(deps),
+    // llama.cpp's own memory plan, from the planner beside the llama-server
+    // this daemon runs (bundled or the admin's own build).
+    ...fitReaders({ serverBin: resolveBinary, probeHelp: (bin) => probeServerHelp(bin, { execFileAsync }) }),
   })
   initGpuLease({
     suspend: (opts) => suspendModel(deps, opts),

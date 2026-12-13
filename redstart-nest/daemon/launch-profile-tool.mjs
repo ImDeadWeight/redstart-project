@@ -13,8 +13,9 @@
 // model (a file name from the models folder, never a path), what for (chat,
 // agent work, long documents), roughly how much context, and optionally how
 // hard to save memory. Nest computes the rest: the context from the fit
-// calculator (fit-calc.mjs) against the file's own header and this machine's
-// hardware, threads from the CPU (ipc/profiles.mjs inferenceThreads), batch
+// calculator (fit-calc.mjs) against this machine's hardware and llama.cpp's
+// own memory plan for the file (fit-probe.mjs; the file's header when the
+// bundled build has no planner), threads from the CPU (ipc/profiles.mjs inferenceThreads), batch
 // and port fixed. gpuLayers and nCpuMoe stay unset so llama-server's --fit
 // decides them at launch. additionalArgs is always empty: a field the model
 // could fill would be a way to hand llama-server any flag (plan, Gaps:
@@ -93,9 +94,15 @@ const gb = (b) => `${(b / GB).toFixed(1)} GB`
  *   scanHardware: () => Promise<object | null>,
  *   readMeta?: (filePath: string) => any,
  *   statFile?: (filePath: string) => { size: number, isFile: () => boolean },
+ *   measure?: (filePath: string, preset: string, meta: any) => Promise<void>,
+ *   measured?: (filePath: string, preset: string, meta: any) => import('./fit-calc.mjs').Measured | null,
  * }} Readers
  *   readMeta, statFile: tests only (a header and a size without a real
  *   multi-GB file)
+ *   measure / measured: llama.cpp's own memory plan for the file
+ *   (fit-probe.mjs fitReaders). measure() runs in prepare, before any card is
+ *   made; measured() is what computeProposal reads, so the card and the save
+ *   use the same figures. Absent, or null for a file: the arithmetic.
  */
 
 /** @type {Readers | null} */
@@ -227,6 +234,8 @@ export function computeProposal(args, r) {
     kvCache: c.kvCache === 'off' ? undefined : c.kvCache,
     targetCtx: asked,
     trainedCtx: file.meta.contextLength ?? null,
+    // The saved profile leaves memory-mapping on, so mmap is the default.
+    measured: r.measured?.(file.filePath, c.kvCache, file.meta) ?? null,
   })
   if (fit.verdict === 'wont-fit' || fit.ctx === null) {
     return { ok: false, error: `${c.model} will not fit on this machine.`, fit, model: c.model }
@@ -251,6 +260,23 @@ export function computeProposal(args, r) {
   // are the admin's own settings, not the model's.
   if (last.tools && typeof last.tools === 'object' && !Array.isArray(last.tools)) profile.tools = structuredClone(last.tools)
   return { ok: true, profile, fit, asked, model: c.model }
+}
+
+/**
+ * Ready what computeProposal reads that takes time: llama.cpp's memory plan
+ * for the named model (r.measure). Never throws; arguments that name no usable
+ * model need nothing (computeProposal refuses them itself).
+ *
+ * @param {unknown} args
+ * @param {Readers} r
+ */
+export async function prepareProposal(args, r) {
+  if (!r.measure) return
+  const c = checkArgs(args)
+  if (!c.ok) return
+  const file = resolveModelFile(r.modelsDir(), c.model, r.readMeta ?? readGgufGeneral, r.statFile)
+  if (!file.ok) return
+  try { await r.measure(file.filePath, c.kvCache, file.meta) } catch {}
 }
 
 const VERDICT_WORDS = {
@@ -320,11 +346,14 @@ function footprintLine(fit) {
 
 setApprovalSummarizer(TOOL_NAME, {
   summarize: (args) => (readers ? summarize(computeProposal(args, readers)) : null),
-  // The preview route (gateway/approval-routes.mjs) awaits this first: an
-  // administrator only, and the hardware scanned, so the card can show numbers.
-  prepare: async (account) => {
+  // Awaited before any card is made (approval-ledger prepareApproval: the
+  // preview route, the MCP gate, the task runner): an administrator only, the
+  // hardware scanned and the model measured, so the card can show numbers
+  // and the save that follows computes the same ones.
+  prepare: async (account, args) => {
     if (!readers || !hasAssistantAdminAccess(account ?? null)) return false
     if (!readers.lastHardware()) await readers.scanHardware().catch(() => null)
+    await prepareProposal(args, readers)
     return true
   },
 })
