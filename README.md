@@ -525,7 +525,7 @@ Beyond Nest and Twig, other applications are being developed against the same se
 | App | Platform | Role | Status |
 |---|---|---|---|
 | **[Redstart Blueprints](https://github.com/ImDeadWeight/redstart-blueprints)** | Desktop, planned (Tauri 2 + SvelteKit, like Twig) | Project management over Nest's projects: a dashboard, project and task views and a timeline, over the projects, tasks, notebooks and files Nest already keeps. It keeps no data of its own | Being redesigned; the repo still holds the earlier Electron SQL workbench |
-| **[Redstart Yellowscript](https://github.com/ImDeadWeight/redstart-yellowscript)** | VS Code extension | A coding agent that connects to a local Nest | In progress |
+| **[Redstart Yellowscript](https://github.com/ImDeadWeight/redstart-yellowscript)** | VS Code extension | A coding agent that runs on your Nest instead of a cloud model: it reads, searches, edits and runs your project, with every write a reviewed, undoable diff | Alpha pre-releases (`.vsix` on GitHub Releases) |
 
 These applications are intended to use Nest as shared infrastructure rather than each managing a separate model server.
 
