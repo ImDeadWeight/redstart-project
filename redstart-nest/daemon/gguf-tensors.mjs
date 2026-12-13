@@ -33,8 +33,13 @@
 // u64 offset (relative to the data section). The data section starts at the
 // end of the tensor list, rounded up to general.alignment (default 32).
 //
-// Pure: buffers in, numbers out. Never throws on a bad header.
+// Pure: buffers in, numbers out. Never throws on a bad header. The one
+// exception is readLocalSplit() at the end, which reads files already in the
+// models folder for launch-profile-tool.mjs's fallback (when llama.cpp's
+// planner cannot run), so a profile and Check fit agree on the same file.
 // =============================================================================
+
+import * as nodeFs from 'fs'
 
 const FIXED = { 0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8 }
 const T_STRING = 8
@@ -200,5 +205,76 @@ export function splitTensors(tensors, { blockCount = null, nextn = null } = {}) 
   }
   // Tied output: the output layer reuses token_embd, on the GPU.
   if (!hasOutput) split.gpuBytes += embedBytes
+  return split
+}
+
+// ---------------------------------------------------------------------------
+// Files on disk (launch-profile-tool.mjs's fallback)
+// ---------------------------------------------------------------------------
+
+const MiB = 1024 ** 2
+/** The same bounds as hub-fit.mjs: 4 MB first, doubling, at most 64 MB a file. */
+export const LOCAL_FIRST_READ = 4 * MiB
+export const LOCAL_MAX_HEADER = 64 * MiB
+
+/**
+ * A local GGUF file's layout and the header bytes it was read from. Null when
+ * the file cannot be read, is not GGUF, or has a header past the cap.
+ *
+ * @param {string} filePath
+ * @param {{ openSync: typeof nodeFs.openSync, readSync: typeof nodeFs.readSync, closeSync: typeof nodeFs.closeSync }} [fsImpl]
+ */
+export function readFileLayout(filePath, fsImpl = nodeFs) {
+  let fd
+  try {
+    fd = fsImpl.openSync(filePath, 'r')
+    for (let want = LOCAL_FIRST_READ; ; want = Math.min(want * 2, LOCAL_MAX_HEADER)) {
+      const buf = Buffer.alloc(want)
+      const n = fsImpl.readSync(fd, buf, 0, want, 0)
+      const layout = parseGgufLayout(buf.subarray(0, n))
+      if (layout.complete) return { layout, buf: buf.subarray(0, n) }
+      if (layout.bad || n < want || want >= LOCAL_MAX_HEADER) return null
+    }
+  } catch {
+    return null
+  } finally {
+    if (fd !== undefined) try { fsImpl.closeSync(fd) } catch {}
+  }
+}
+
+const localSplits = new Map()
+/** Tests only. */
+export function _clearLocalSplits() { localSplits.clear() }
+
+/**
+ * Where a model's tensors go, from the files on disk: every part of a split
+ * model, in order. Cached by each part's size and modified time, so a card and
+ * the save after it read the headers once. Null when any part cannot be read.
+ *
+ * @param {string[]} paths the model's files, part 1 first
+ * @param {{ blockCount?: number | null, nextn?: number | null }} geo shard 1's header
+ * @param {{ statSync?: typeof nodeFs.statSync, fsImpl?: Parameters<typeof readFileLayout>[1] }} [o]
+ * @returns {TensorSplit | null}
+ */
+export function readLocalSplit(paths, geo, { statSync = nodeFs.statSync, fsImpl = nodeFs } = {}) {
+  let stats
+  try {
+    stats = paths.map((p) => statSync(p))
+  } catch {
+    return null
+  }
+  const key = paths.map((p, i) => `${p}|${stats[i].size}|${stats[i].mtimeMs}`).join('\n') + `|${geo.blockCount}|${geo.nextn}`
+  if (localSplits.has(key)) return localSplits.get(key)
+  /** @type {{ name: string, bytes: number }[]} */
+  const tensors = []
+  let split = null
+  for (let i = 0; i < paths.length; i++) {
+    const read = readFileLayout(paths[i], fsImpl)
+    const sizes = read ? tensorSizes(read.layout, stats[i].size) : null
+    if (!sizes) break
+    tensors.push(...sizes)
+    if (i === paths.length - 1) split = splitTensors(tensors, geo)
+  }
+  localSplits.set(key, split)
   return split
 }

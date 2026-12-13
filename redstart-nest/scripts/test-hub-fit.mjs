@@ -16,6 +16,10 @@ const gt = await import('../daemon/gguf-tensors.mjs')
 const hf = await import('../daemon/hub-fit.mjs')
 const fc = await import('../daemon/fit-calc.mjs')
 const models = await import('../daemon/ipc/models.mjs')
+const lp = await import('../daemon/launch-profile-tool.mjs')
+const nodeFs = await import('fs')
+const nodePath = await import('path')
+const os = await import('os')
 
 const results = []
 async function test(name, fn) {
@@ -120,12 +124,12 @@ await test('indexer: Qwen4\'s sparse-attention keys are costed (the arithmetic w
   eq(fc.modelGeometry({ ints: { block_count: 4, 'attention.head_count': 4, embedding_length: 512 } }).indexerKeyBytesPerToken, 0, 'none without an indexer')
 })
 
-await test('tensor tier: Qwen4 Q4 on a 12 GB GPU + 32 GB RAM runs at 32K with experts in RAM', () => {
+await test('tensor tier: Qwen4 Q4 on a 12 GB GPU + 32 GB RAM runs at 64K with experts in RAM', () => {
   const geometry = fc.modelGeometry(QWEN4_GEOMETRY)
   const measured = fc.tensorMeasured({ split: QWEN4_SPLIT, geometry, kvCache: 'balanced' })
   eq([measured.weightsBytes, measured.denseBytes, measured.coldBytes, measured.source], [22724 * MiB, 2324 * MiB, 11259 * MiB, 'tensors'], 'the planner\'s weight terms')
-  const fit = fc.fitContext({ geometry, hw: HW, kvCache: 'balanced', targetCtx: 32768, trainedCtx: 1048576, measured })
-  eq([fit.verdict, fit.ctx, fit.confidence], ['experts-offload', 32768, 'tensors'], 'verdict')
+  const fit = fc.fitContext({ geometry, hw: HW, kvCache: 'balanced', targetCtx: hf.CHECK_CTX, trainedCtx: 1048576, measured })
+  eq([fit.verdict, fit.ctx, fit.confidence, hf.CHECK_CTX], ['experts-offload', 65536, 'tensors', 65536], 'verdict, at the check\'s 64K')
   assert(fit.reasons.includes('from-tensor-list') && fit.reasons.includes('tables-read-from-disk'), fit.reasons.join(','))
   assert(!fit.reasons.includes('measured-by-llama-cpp') && !fit.reasons.includes('compute-upper-bound'), 'not the planner\'s reasons')
   assert(fit.reasons.includes('hybrid-attention'), 'the arithmetic\'s context reasons still apply')
@@ -283,6 +287,82 @@ await test('ipc: models:check-fit refuses a non-object and passes the request th
   eq([r.ok, seen], [true, [REPO, 'function']], 'through')
   assert(typeof models.modelsHandlers({})['models:check-fit'] === 'function', 'registered on the control plane')
 })
+
+// ---------------------------------------------------------------------------
+// The same split for files on disk: launch profiles' fallback
+// ---------------------------------------------------------------------------
+
+const TMP = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), 'redstart-hub-fit-'))
+const write = (name, g) => { const p = nodePath.join(TMP, name); nodeFs.writeFileSync(p, fileOf(g)); return p }
+
+await test('local: a header past the first read is read in growing chunks; parts summed; not GGUF is null', () => {
+  gt._clearLocalSplits()
+  const s1 = gguf({ kv: MODEL_KV, tensors: [['blk.0.attn_q.weight', 1024], ['blk.1.attn_q.weight', 1024], ['output.weight', 4096]] })
+  const s2 = gguf({ kv: [['split.no', 'u32', 1]], tensors: [['per_layer_token_embd.weight', 8192]] })
+  const paths = [write('loc-00001-of-00002.gguf', s1), write('loc-00002-of-00002.gguf', s2)]
+  const read = gt.readFileLayout(paths[0])
+  eq([read?.layout.complete, read?.layout.tensors.length], [true, 3], 'shard 1, header over 4 MB')
+  eq(gt.readLocalSplit(paths, { blockCount: 2, nextn: null }), { gpuBytes: 1024 + 1024 + 4096, expertBytes: 0, coldBytes: 8192, unloadedBytes: 0, tensorCount: 4 }, 'split')
+  nodeFs.writeFileSync(nodePath.join(TMP, 'junk.gguf'), 'not a model at all')
+  eq([gt.readFileLayout(nodePath.join(TMP, 'junk.gguf')), gt.readLocalSplit([nodePath.join(TMP, 'gone.gguf')], {})], [null, null], 'unreadable')
+})
+
+await test('local: read once per file version; a changed file is read again', () => {
+  gt._clearLocalSplits()
+  const p = write('cache.gguf', MODEL)
+  let opens = 0
+  const fsImpl = { ...nodeFs, openSync: (...a) => { opens++; return nodeFs.openSync(...a) } }
+  gt.readLocalSplit([p], { blockCount: 2, nextn: null }, { fsImpl })
+  gt.readLocalSplit([p], { blockCount: 2, nextn: null }, { fsImpl })
+  eq(opens, 1, 'cached')
+  nodeFs.utimesSync(p, new Date(), new Date(Date.now() + 5000))
+  gt.readLocalSplit([p], { blockCount: 2, nextn: null }, { fsImpl })
+  eq(opens, 2, 'a new modified time is a new file')
+})
+
+// propose_launch_profile: llama.cpp's planner, then the tensor list, then size alone.
+const Q4 = 'Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf'
+const Q4_META = { architecture: 'qwen4exp', contextLength: 1048576, geometry: QWEN4_GEOMETRY }
+function proposalReaders(extra) {
+  const dir = nodePath.resolve('/Models')
+  const sizes = { [nodePath.join(dir, Q4)]: 24718000000, [nodePath.join(dir, Q4.replace('00001-of', '00002-of'))]: 11521000000 }
+  return {
+    modelsDir: () => dir,
+    readProfiles: () => ({ profiles: {} }),
+    writeProfiles: () => {},
+    lastHardware: () => HW,
+    scanHardware: async () => HW,
+    readMeta: () => Q4_META,
+    statFile: (p) => { if (!(p in sizes)) throw new Error('ENOENT'); return { size: sizes[p], isFile: () => true } },
+    projectorFor: () => null,
+    measured: () => null,
+    ...extra,
+  }
+}
+const AGENT = { name: 'Qwen4 agent', model: Q4, useCase: 'agent', contextTarget: 65536 }
+
+await test('propose: no planner, so the tensor list answers (Qwen4 keeps 64K, experts in RAM)', () => {
+  const seen = []
+  const p = lp.computeProposal(AGENT, proposalReaders({ tensorSplit: (paths, geo) => { seen.push([paths.map((x) => nodePath.basename(x)), geo]); return QWEN4_SPLIT } }))
+  eq([p.ok, p.fit.confidence, p.fit.verdict, p.profile.ctxSize], [true, 'tensors', 'experts-offload', 65536], 'proposal')
+  eq(seen, [[[Q4, Q4.replace('00001-of', '00002-of')], { blockCount: 41, nextn: 1 }]], 'both parts, part 1 first, with the MTP count')
+  assert(p.fit.reasons.includes('from-tensor-list') && p.fit.reasons.includes('tables-read-from-disk'), p.fit.reasons.join(','))
+})
+
+await test('propose: size alone (the last resort) is what the tensor list replaces', () => {
+  const p = lp.computeProposal(AGENT, proposalReaders({ tensorSplit: () => null }))
+  assert(p.fit.confidence === 'exact' && p.fit.verdict !== 'experts-offload', `${p.fit.confidence} ${p.fit.verdict}`)
+  assert(!p.ok || p.profile.ctxSize < 65536, 'the n-gram table counted as weights costs context')
+})
+
+await test('propose: the planner, when it has a measurement, is used and the files are not read', () => {
+  let read = 0
+  const planner = { ...fc.tensorMeasured({ split: QWEN4_SPLIT, geometry: fc.modelGeometry(QWEN4_GEOMETRY), kvCache: 'balanced' }), source: 'planner' }
+  const p = lp.computeProposal(AGENT, proposalReaders({ measured: () => planner, tensorSplit: () => { read++; return null } }))
+  eq([p.fit.confidence, read], ['measured', 0], 'planner first')
+})
+
+nodeFs.rmSync(TMP, { recursive: true, force: true })
 
 const passed = results.filter((r) => r.pass).length
 console.log(`\n${passed}/${results.length} passed`)

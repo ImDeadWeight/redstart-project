@@ -11,7 +11,7 @@
 // disk), so the bar never marks a file "too big". "Check fit" on a row reads
 // that quant's GGUF headers from Hugging Face (hub-fit.mjs, a few MB, on the
 // click only) and gives a verdict: what goes on the GPU, in RAM, and what is
-// read from disk, at a 32K context with Balanced memory saving.
+// read from disk, at a 64K context with Balanced memory saving.
 //
 // "Models that see images" and "Hide gated models" filter the results that
 // came back (the Hub has no such query), so they narrow the 50 shown rather
@@ -207,7 +207,7 @@ export function HuggingFaceBrowser({ catalog, hardware, onDone }: { catalog: Mod
           ))}
           <MemoryScale hardware={hardware} />
           <p className="mx-2 mt-3 text-[11.5px] leading-snug text-zinc-400">
-            Larger sizes are closer to the original model and need more memory. A model can run partly on the GPU and partly in RAM; llama-server places it when it starts. Check fit reads a size&rsquo;s file header (a few MB, not the model) and says what goes where on this computer, at a 32K context with Balanced memory saving. It is an estimate that errs high.
+            Larger sizes are closer to the original model and need more memory. A model can run partly on the GPU and partly in RAM; llama-server places it when it starts. Check fit reads a size&rsquo;s file header (a few MB, not the model) and says what goes where on this computer, at a 64K context with Balanced memory saving. It is an estimate that errs high.
           </p>
         </div>
       </div>

@@ -45,8 +45,12 @@ export const FIRST_READ = 4 * MiB
 export const MAX_HEADER_BYTES = 64 * MiB
 export const READ_TIMEOUT_MS = 30_000
 export const MAX_FILES = 64
-/** What the check is asked for: the context and memory saving a new profile starts from. */
-export const CHECK_CTX = 32768
+/**
+ * What the check is asked for. 64K: a realistic context for agent work and
+ * long documents (the user's call, 2026-12-13); a model that cannot hold it on
+ * the GPU gets the largest context that does, which the verdict line names.
+ */
+export const CHECK_CTX = 65536
 export const CHECK_KV = 'balanced'
 const USER_AGENT = 'Redstart/1.0 (local AI assistant)'
 

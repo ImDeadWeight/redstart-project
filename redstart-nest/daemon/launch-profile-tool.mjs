@@ -48,7 +48,8 @@
 
 import * as fs from 'fs'
 import * as path from 'path'
-import { fitContext, modelGeometry, projectorCostBytes } from './fit-calc.mjs'
+import { fitContext, modelGeometry, projectorCostBytes, tensorMeasured } from './fit-calc.mjs'
+import { readLocalSplit } from './gguf-tensors.mjs'
 import { readGgufGeneral } from './gguf-meta.mjs'
 import { classifyArchitecture } from './model-compat.mjs'
 import { isProjectorFile, resolveProjector } from './projector.mjs'
@@ -97,6 +98,7 @@ const gb = (b) => `${(b / GB).toFixed(1)} GB`
  *   measure?: (filePath: string, preset: string, meta: any) => Promise<void>,
  *   measured?: (filePath: string, preset: string, meta: any) => import('./fit-calc.mjs').Measured | null,
  *   projectorFor?: (filePath: string) => string | null,
+ *   tensorSplit?: (paths: string[], geo: { blockCount: number | null, nextn: number | null }) => import('./gguf-tensors.mjs').TensorSplit | null,
  * }} Readers
  *   readMeta, statFile: tests only (a header and a size without a real
  *   multi-GB file)
@@ -106,6 +108,10 @@ const gb = (b) => `${(b / GB).toFixed(1)} GB`
  *   use the same figures. Absent, or null for a file: the arithmetic.
  *   projectorFor: the vision projector a launch of this file would load (the
  *   models folder's pairing, projector.mjs); tests replace it.
+ *   tensorSplit: where the file's tensors go, from its own headers
+ *   (gguf-tensors.mjs readLocalSplit), used when measured() has nothing: the
+ *   same split the Hugging Face browser's Check fit uses, so the two agree.
+ *   Null (unreadable): the size-only arithmetic, the last resort.
  */
 
 /** The projector a launch of this model loads, as ipc/server.mjs decides it (no profile override: a new profile has none). */
@@ -178,7 +184,11 @@ export function resolveModelFile(dir, name, readMeta, statFile = fs.statSync) {
   if (!meta) return { ok: false, error: `"${n}" could not be read as a GGUF model.` }
   const role = classifyArchitecture(meta.architecture).role
   if (role !== 'chat') return { ok: false, error: `"${n}" is not a chat model (its header says it is ${({ projector: 'a vision projector', draft: 'a draft head', embedding: 'an embedding model' })[role] ?? `a ${role} model`}).` }
-  return { ok: true, filePath, weightsBytes: size, meta }
+  const parts = [filePath]
+  if (shard) {
+    for (let i = 2; i <= Number(shard[2]); i++) parts.push(path.join(dir, n.replace(SHARD, `-${String(i).padStart(5, '0')}-of-${shard[2]}.gguf`)))
+  }
+  return { ok: true, filePath, parts, weightsBytes: size, meta }
 }
 
 /**
@@ -241,15 +251,27 @@ export function computeProposal(args, r) {
   if (projector) {
     try { projectorBytes = projectorCostBytes((r.statFile ?? fs.statSync)(projector).size) } catch {}
   }
+  const geometry = modelGeometry(file.meta.geometry)
+  const kvCache = c.kvCache === 'off' ? undefined : c.kvCache
+  // llama.cpp's planner first; when it has nothing (no planner beside a
+  // custom binary, a failure or a timeout), the file's own tensor list, which
+  // gives the planner's weight split (an n-gram table read from disk, experts
+  // that can sit in RAM); the size-only arithmetic only when neither is there.
+  let measured = r.measured?.(file.filePath, c.kvCache, file.meta) ?? null
+  if (!measured && geometry) {
+    const ints = file.meta.geometry?.ints ?? {}
+    const split = (r.tensorSplit ?? readLocalSplit)(file.parts, { blockCount: ints.block_count ?? null, nextn: ints.nextn_predict_layers ?? null })
+    if (split) measured = tensorMeasured({ split, geometry, kvCache })
+  }
   const fit = fitContext({
     weightsBytes: file.weightsBytes,
-    geometry: modelGeometry(file.meta.geometry),
+    geometry,
     hw,
-    kvCache: c.kvCache === 'off' ? undefined : c.kvCache,
+    kvCache,
     targetCtx: asked,
     trainedCtx: file.meta.contextLength ?? null,
     // The saved profile leaves memory-mapping on, so mmap is the default.
-    measured: r.measured?.(file.filePath, c.kvCache, file.meta) ?? null,
+    measured,
     projectorBytes,
   })
   if (fit.verdict === 'wont-fit' || fit.ctx === null) {
@@ -330,6 +352,7 @@ const REASON_WORDS = {
   'swa-counted-full': 'sliding-window layers were counted at the full context (an overestimate)',
   'kv-turbo-bound': 'the memory-saving cache was costed at an upper bound',
   'measured-by-llama-cpp': 'the memory figures come from llama.cpp itself, which read the model file for this machine',
+  'from-tensor-list': 'the model\'s memory comes from the file\'s own list of its parts (where llama.cpp puts each); the context and working memory are estimated, erring high',
   'tables-read-from-disk': 'part of the model is a large lookup table that llama.cpp reads from the model file a few rows at a time, so it does not have to fit in memory (a fast SSD helps)',
   'vision-projector': 'its vision projector (for reading images) loads with it and was counted in the GPU memory',
   'compute-upper-bound': 'the working memory is llama.cpp\'s upper bound; the server usually needs less, so there is some room to spare',
@@ -350,7 +373,8 @@ function footprintLine(fit) {
   const where = b.unified
     ? `${gb(b.gpuBytes)} for the GPU, ${gb(b.ramBytes)} in all (shared memory)`
     : b.gpuBytes > 0 ? `${gb(b.gpuBytes)} GPU memory and ${gb(b.ramBytes)} RAM` : `${gb(b.ramBytes)} RAM (no usable GPU)`
-  const lead = fit.confidence === 'measured' ? 'Memory, as llama.cpp measured it' : 'Estimated memory'
+  const lead = fit.confidence === 'measured' ? 'Memory, as llama.cpp measured it'
+    : fit.confidence === 'tensors' ? 'Memory, from the model file\'s tensor list' : 'Estimated memory'
   const cold = f.coldBytes ? `, tables kept on the CPU ${gb(f.coldBytes)}` : ''
   const vision = f.projectorBytes ? `, vision projector ${gb(f.projectorBytes)}` : ''
   const experts = f.expertBytes ? ` Of the model, ${gb(f.expertBytes)} is experts, which can run from RAM.` : ''
