@@ -282,6 +282,9 @@ jobs:
       - name: "Fit probe: llama.cpp's own memory plan, read, cached, and ready before the card"
         run: node scripts/test-fit-probe.mjs
 
+      - name: "Tokens/min: generation speed only, never prompt processing"
+        run: node scripts/test-eval-speed.mjs
+
       - name: "Security: propose_launch_profile is admin-only, approved per save, never overwrites, numbers from Nest"
         run: node scripts/test-launch-profile.mjs
 

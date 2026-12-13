@@ -63,6 +63,7 @@ import { listLocalModels } from './ipc/models.mjs'
 import { initInstallationState } from './installation-state.mjs'
 import { initLaunchProfileTool } from './launch-profile-tool.mjs'
 import { fitReaders } from './fit-probe.mjs'
+import { parseEvalTokensPerSec } from './eval-speed.mjs'
 import { probeServerHelp } from './server-help.mjs'
 import { startEmbedServer, stopEmbedServer, embedServerStatus, embedTexts } from './embed-server.mjs'
 import { configureVectorFill, scheduleFill, warmAllScopes } from './memory-vectors.mjs'
@@ -281,15 +282,6 @@ function getLocalIp() {
   return getPrimaryLanIp()
 }
 
-// ---------------------------------------------------------------------------
-// Token EMA parser
-// ---------------------------------------------------------------------------
-
-function parseEvalTokensPerSec(line) {
-  // llama_print_timings:        eval time = ... X tokens per second)
-  const match = line.match(/eval time\s+=.+?(\d+\.?\d*)\s+tokens per second/)
-  return match ? parseFloat(match[1]) : null
-}
 
 // ---------------------------------------------------------------------------
 // Server health poll
