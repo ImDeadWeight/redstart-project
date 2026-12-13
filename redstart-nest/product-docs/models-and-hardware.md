@@ -48,6 +48,11 @@ The Model page shows sizes as facts, not a verdict. A rough guide:
 When the model starts, llama-server decides how much goes on the GPU by itself (its `--fit`
 behaviour), unless GPU layers are set in Advanced settings.
 
+For a closer answer, ask the assistant to save a launch profile for a model (see "Launch
+profiles"): Nest measures that model with llama.cpp's own planner and gives a verdict for this
+computer. The assistant can also say how much free space the models folder's drive has and whether
+it is an SSD or a hard disk. A large model loads much more slowly from a hard disk.
+
 ## How it runs
 
 Two settings sit up front on the Model page:
