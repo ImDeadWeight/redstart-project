@@ -44,11 +44,11 @@ const QWEN3_4B = {
   arrays: {}, vocabSize: 151936,
 }
 const ORNITH_9B = {
-  ints: { block_count: 33, context_length: 262144, embedding_length: 4096, 'attention.head_count': 16, 'attention.head_count_kv': 4, 'attention.key_length': 256, 'attention.value_length': 256, 'ssm.conv_kernel': 4, 'ssm.state_size': 128, 'ssm.group_count': 16, 'ssm.inner_size': 4096, full_attention_interval: 4 },
+  ints: { block_count: 33, context_length: 262144, embedding_length: 4096, 'attention.head_count': 16, 'attention.head_count_kv': 4, 'attention.key_length': 256, 'attention.value_length': 256, 'ssm.conv_kernel': 4, 'ssm.state_size': 128, 'ssm.group_count': 16, 'ssm.inner_size': 4096, full_attention_interval: 4, nextn_predict_layers: 1 },
   arrays: {}, vocabSize: 248320,
 }
 const QWEN36_MOE = {
-  ints: { block_count: 41, context_length: 262144, embedding_length: 2048, 'attention.head_count': 16, 'attention.head_count_kv': 2, expert_count: 256, expert_used_count: 8, 'attention.key_length': 256, 'attention.value_length': 256, 'ssm.conv_kernel': 4, 'ssm.state_size': 128, 'ssm.group_count': 16, 'ssm.inner_size': 4096, full_attention_interval: 4 },
+  ints: { block_count: 41, context_length: 262144, embedding_length: 2048, 'attention.head_count': 16, 'attention.head_count_kv': 2, expert_count: 256, expert_used_count: 8, 'attention.key_length': 256, 'attention.value_length': 256, 'ssm.conv_kernel': 4, 'ssm.state_size': 128, 'ssm.group_count': 16, 'ssm.inner_size': 4096, full_attention_interval: 4, nextn_predict_layers: 1 },
   arrays: {}, vocabSize: 248320,
 }
 const W_4B = 2546340960
@@ -69,16 +69,21 @@ await test('geometry: a dense model (Qwen3-4B)', () => {
   eq([g.layers, g.attentionLayers, g.kvHeadsTotal, g.keyLength, g.valueLength, g.recurrentLayers, g.experts], [36, 36, 288, 128, 128, 0, null], 'fields')
 })
 
-await test('geometry: a hybrid keeps a KV cache on one layer in four, rounded up (Ornith 9B, 33 layers)', () => {
+await test('geometry: a hybrid keeps a KV cache on one layer in four (Ornith 9B: 33 blocks, the last an MTP head)', () => {
   const g = fc.modelGeometry(ORNITH_9B)
-  eq([g.attentionLayers, g.kvHeadsTotal, g.recurrentLayers], [9, 36, 24], 'fields')
+  // 32 layers once the unloaded MTP block is set aside: 8 with attention, 24
+  // recurrent. llama-server b13002 at 16k f16 reported a 512 MiB KV buffer:
+  // 8 layers x 4 heads x (256 + 256) x 2 B x 16384 = 512 MiB exactly.
+  eq([g.layers, g.attentionLayers, g.kvHeadsTotal, g.recurrentLayers], [32, 8, 32, 24], 'fields')
+  eq(Math.ceil(16384 * fc.kvBytesPerToken(g, undefined)), 512 * MiB, 'KV at 16k, as llama-server reported it')
   // 4 x (4096 x 128 + 3 x (4096 + 2 x 16 x 128)) = 4 x 548,864 = 2,195,456 bytes per layer per slot
   eq(g.recurrentStateBytes, 2195456, 'recurrent state')
 })
 
 await test('geometry: MoE carries its expert counts (Qwen3.6-35B-A3B)', () => {
   const g = fc.modelGeometry(QWEN36_MOE)
-  eq([g.experts, g.expertsUsed, g.attentionLayers, g.kvHeadsTotal], [256, 8, 11, 22], 'fields')
+  // 41 blocks, the last an MTP head: 40 layers, 10 with attention.
+  eq([g.experts, g.expertsUsed, g.attentionLayers, g.kvHeadsTotal], [256, 8, 10, 20], 'fields')
 })
 
 await test('KV per token: f16, and each preset at the larger of its two mappings', () => {
@@ -113,6 +118,8 @@ await test('footprint: a hybrid pays a recurrent state per slot (Ornith 9B)', ()
   const g = fc.modelGeometry(ORNITH_9B)
   const f = fc.estimateFootprint({ weightsBytes: W_9B, geometry: g, ctx: 8192, gpu: true })
   eq(f.recurrentBytes, 24 * 2195456 * fc.PARALLEL_SLOTS, 'recurrent')
+  // llama-server b13002 reported "RS buffer size = 201.00 MiB" for it (4 slots).
+  near(f.recurrentBytes / MiB, 201, 'as llama-server reported it', 0.05)
 })
 
 await test('budget: VRAM in MB, RAM in GB, both to bytes (the unit trap)', () => {
@@ -327,6 +334,122 @@ await test('head dim is derived when key/value length are absent', () => {
 await test('per-layer KV heads: layers with 0 keep no cache', () => {
   const g = fc.modelGeometry({ ints: { block_count: 4, embedding_length: 1024, 'attention.head_count': 8 }, arrays: { 'attention.head_count_kv': [2, 0, 4, 0] } })
   eq([g.attentionLayers, g.kvHeadsTotal], [2, 6], 'per layer')
+})
+
+// ---------------------------------------------------------------------------
+// Measured — llama.cpp's planner numbers (recorded ground truth, 2026-12-13)
+// ---------------------------------------------------------------------------
+// From llama-fit-params b13002 on an RTX 3060 (12 GB), -np 4, f16 cache:
+// the first memory breakdown (every layer on the GPU) at -c 4096 and -c 65536
+// (Qwen4) or 4096 and 16384 (Ornith), and the --cpu-moe breakdown for the MoE.
+// context per token = the difference of the two context columns over the
+// difference in ctx; base = the rest. Compute: the larger of the two runs.
+
+// Qwen4-35B-A3B UD-Q4_K_XL (two shards: the second is the 10.7 GiB n-gram table).
+//   all on GPU: CUDA0 model 22724, context 352 / 1852, compute 512 / 524; Host model 11259, compute 21 / 37
+//   --cpu-moe:  CUDA0 model  2324, compute 535; Host model 31659
+const QWEN4_MEASURED = {
+  gpuDevices: 1,
+  weightsBytes: 22724 * MiB,
+  coldBytes: 11259 * MiB,
+  denseBytes: 2324 * MiB,
+  contextBaseBytes: 252 * MiB, // 352 MiB - 4096 x 25600 B
+  contextPerTokenBytes: 25600, // (1852 - 352) MiB / 61440 tokens
+  gpuComputeBytes: 524 * MiB,
+  hostComputeBytes: 37 * MiB,
+  denseComputeBytes: 535 * MiB,
+}
+// Ornith-1.5-9B Q6_K (dense hybrid). All on GPU: model 6212, context 329 / 713,
+// compute 518 / 521; Host model 795 (token_embd), compute 33 / 36.
+const ORNITH_MEASURED = {
+  gpuDevices: 1,
+  weightsBytes: 6212 * MiB,
+  coldBytes: 795 * MiB,
+  denseBytes: null,
+  contextBaseBytes: 201 * MiB, // the recurrent state, as llama-server's RS buffer
+  contextPerTokenBytes: 32768, // 8 layers x 4 heads x 512 x 2 B
+  gpuComputeBytes: 521 * MiB,
+  hostComputeBytes: 36 * MiB,
+  denseComputeBytes: null,
+}
+// The same file with -dev none (the CPU alone): Host model 7007, context 713 at 16k, compute 529.
+const ORNITH_CPU_MEASURED = {
+  gpuDevices: 0, weightsBytes: 0, coldBytes: 7007 * MiB, denseBytes: null,
+  contextBaseBytes: 201 * MiB, contextPerTokenBytes: 32768,
+  gpuComputeBytes: 0, hostComputeBytes: 529 * MiB, denseComputeBytes: null,
+}
+
+await test('measured: the planner\'s numbers agree with themselves (context at 4k and 16k)', () => {
+  eq(ORNITH_MEASURED.contextBaseBytes + 4096 * ORNITH_MEASURED.contextPerTokenBytes, 329 * MiB, 'Ornith at 4k')
+  eq(ORNITH_MEASURED.contextBaseBytes + 16384 * ORNITH_MEASURED.contextPerTokenBytes, 713 * MiB, 'Ornith at 16k')
+  eq(QWEN4_MEASURED.contextBaseBytes + 65536 * QWEN4_MEASURED.contextPerTokenBytes, 1852 * MiB, 'Qwen4 at 64k')
+})
+
+await test('measured: Qwen4 at 128k on a 3060 keeps the context, experts in RAM, the n-gram table on disk', () => {
+  const r = fc.fitContext({ weightsBytes: 0, geometry: null, hw: HW_3060, targetCtx: 131072, trainedCtx: 1048576, measured: QWEN4_MEASURED })
+  eq([r.ctx, r.verdict, r.confidence], [131072, 'experts-offload', 'measured'], 'answer')
+  for (const code of ['experts-offload', 'measured-by-llama-cpp', 'tables-read-from-disk', 'compute-upper-bound', 'gpu-reserve']) {
+    assert(r.reasons.includes(code), `reason ${code} in ${r.reasons}`)
+  }
+  // dense side: 2324 + 252 + 3200 (128k x 25600 B) + 535 + 400 runtime = 6711 MiB of the 11673.6 usable
+  eq(r.footprint.denseNeedBytes, (2324 + 252 + 3200 + 535) * MiB + fc.GPU_RUNTIME_BYTES, 'dense side')
+})
+
+await test('measured: the same Qwen4 with memory-mapping off loads the n-gram table into RAM, so less context', () => {
+  const r = fc.fitContext({ weightsBytes: 0, geometry: null, hw: HW_3060, targetCtx: 131072, measured: QWEN4_MEASURED, mmap: false })
+  // RAM left after the table: 24576 - 11259 = 13317 MiB for the experts that
+  // do not fit the GPU. GPU side 23900 MiB + ctx / 40.96 MiB must stay within
+  // 11673.6 + 13317 = 24990.6 MiB: ctx <= 44,670, so 44,032 (43 x 1024).
+  eq([r.ctx, r.verdict], [44032, 'experts-offload'], 'answer')
+  assert(r.reasons.includes('ctx-reduced-to-memory'), r.reasons.join(','))
+  assert(!r.reasons.includes('tables-read-from-disk'), 'loaded, not read from disk')
+})
+
+await test('measured: the fallback arithmetic on the same Qwen4 was wrong (the bug this fixes)', () => {
+  // Every shard counted as weights: 34.75 GiB on disk, and the header knows
+  // nothing of the n-gram table, the indexer or the experts' split.
+  const geo = fc.modelGeometry({ ints: { ...QWEN36_MOE.ints, context_length: 1048576 }, arrays: {}, vocabSize: 248320 })
+  const old = fc.fitContext({ weightsBytes: Math.round(34.75 * GiB), geometry: geo, hw: HW_3060, targetCtx: 131072 })
+  const now = fc.fitContext({ weightsBytes: 0, geometry: null, hw: HW_3060, targetCtx: 131072, measured: QWEN4_MEASURED })
+  assert(old.ctx === null || old.ctx < 131072, `the arithmetic gave ${old.ctx} ${old.verdict}`)
+  eq(now.ctx, 131072, 'measured keeps the asked context')
+})
+
+await test('measured: Ornith 9B, a dense model, is lowered to stay on the GPU and never offered experts-offload', () => {
+  const r = fc.fitContext({ weightsBytes: 0, geometry: null, hw: HW_3060, targetCtx: 262144, trainedCtx: 262144, measured: ORNITH_MEASURED })
+  // GPU side 6212 + 201 + 521 + 400 = 7334 MiB + ctx / 32 MiB within 11673.6: ctx <= 138,867 → 138,240.
+  eq([r.ctx, r.verdict], [138240, 'tight'], 'answer')
+  assert(r.reasons.includes('ctx-reduced-to-fit'), r.reasons.join(','))
+  assert(!r.reasons.includes('tables-read-from-disk'), 'token_embd (795 MiB) is under the 1 GiB line')
+  const all = [4096, 32768, 65536, 131072, 262144].map((c) => fc.fitContext({ weightsBytes: 0, geometry: null, hw: HW_3060, targetCtx: c, measured: ORNITH_MEASURED }).verdict)
+  assert(!all.includes('experts-offload'), all.join(','))
+})
+
+await test('measured: on the CPU alone every weight is in RAM', () => {
+  const r = fc.fitContext({ weightsBytes: 0, geometry: null, hw: HW_CPU, targetCtx: 16384, measured: ORNITH_CPU_MEASURED })
+  // 7007 + 713 + 529 = 8249 MiB of 12288 usable (16 GB x 0.75)
+  eq([r.ctx, r.verdict], [16384, 'comfortable'], 'answer')
+  assert(r.reasons.includes('no-gpu'), r.reasons.join(','))
+})
+
+await test('measured: a comfortable or tight verdict never exceeds the GPU budget', () => {
+  const b = fc.memoryBudget(HW_3060)
+  for (const m of [QWEN4_MEASURED, ORNITH_MEASURED]) {
+    for (let ctx = 4096; ctx <= 262144; ctx += 4096) {
+      const f = fc.measuredFootprint(m, ctx, true)
+      const v = fc.measuredVerdict(f, b, { mmap: true, gpuDevices: 1 })
+      if (v === 'comfortable' || v === 'tight') assert(f.gpuNeedBytes <= b.gpuBytes, `${ctx}: ${f.gpuNeedBytes} > ${b.gpuBytes}`)
+      if (v === 'experts-offload') assert(f.denseNeedBytes <= b.gpuBytes, `${ctx}: dense ${f.denseNeedBytes} > ${b.gpuBytes}`)
+    }
+  }
+})
+
+await test('measured: anything malformed is not used; the arithmetic answers instead', () => {
+  for (const bad of [{}, { ...ORNITH_MEASURED, weightsBytes: -1 }, { ...ORNITH_MEASURED, gpuDevices: 1.5 }, { ...ORNITH_MEASURED, contextPerTokenBytes: NaN }, { ...ORNITH_MEASURED, weightsBytes: 0, coldBytes: 0 }]) {
+    assert(!fc.isMeasured(bad), JSON.stringify(bad))
+    const r = fc.fitContext({ weightsBytes: W_9B, geometry: fc.modelGeometry(ORNITH_9B), hw: HW_3060, targetCtx: 32768, measured: bad })
+    eq(r.confidence, 'exact', 'fell back')
+  }
 })
 
 // ---------------------------------------------------------------------------

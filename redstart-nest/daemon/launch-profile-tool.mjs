@@ -256,6 +256,7 @@ export function computeProposal(args, r) {
 const VERDICT_WORDS = {
   comfortable: 'fits in GPU memory',
   tight: 'fits in GPU memory, with little to spare',
+  'experts-offload': 'experts that do not fit the GPU run from RAM (a little slower)',
   'partial-offload': 'part runs on the CPU (slower)',
 }
 
@@ -276,6 +277,7 @@ const REASON_WORDS = {
   'ctx-capped-to-trained': 'the context was capped to what the model was trained for',
   'ctx-reduced-to-fit': 'the context was lowered so the whole model stays in GPU memory',
   'ctx-reduced-to-memory': 'the context was lowered so the model fits in GPU memory and RAM at all',
+  'experts-offload': 'it is a mixture-of-experts model: its attention, context and shared layers stay in GPU memory and the experts that do not fit there run from RAM. Only a few experts are used for each token, so this costs much less speed than moving whole layers',
   'partial-offload': 'some layers will run on the CPU, which is slower',
   'moe-experts-offload': 'it is a mixture-of-experts model: llama-server moves experts to the CPU first, which costs less speed than moving whole layers',
   'moe-all-experts-resident': 'every expert is held in memory, not only the active ones',
@@ -286,6 +288,9 @@ const REASON_WORDS = {
   'hybrid-attention': 'only some of its layers keep a context cache, so long contexts cost less memory',
   'swa-counted-full': 'sliding-window layers were counted at the full context (an overestimate)',
   'kv-turbo-bound': 'the memory-saving cache was costed at an upper bound',
+  'measured-by-llama-cpp': 'the memory figures come from llama.cpp itself, which read the model file for this machine',
+  'tables-read-from-disk': 'part of the model is a large lookup table that llama.cpp reads from the model file a few rows at a time, so it does not have to fit in memory (a fast SSD helps)',
+  'compute-upper-bound': 'the working memory is llama.cpp\'s upper bound; the server usually needs less, so there is some room to spare',
   'weights-exceed-memory': 'even the smallest context does not fit in GPU memory and RAM together',
   'geometry-missing': 'the model file\'s header does not say enough to compute its memory use',
   'hardware-unknown': 'this machine\'s memory is unknown',
@@ -303,7 +308,10 @@ function footprintLine(fit) {
   const where = b.unified
     ? `${gb(b.gpuBytes)} for the GPU, ${gb(b.ramBytes)} in all (shared memory)`
     : b.gpuBytes > 0 ? `${gb(b.gpuBytes)} GPU memory and ${gb(b.ramBytes)} RAM` : `${gb(b.ramBytes)} RAM (no usable GPU)`
-  return `Estimated memory: ${gb(f.totalBytes)} in all (model ${gb(f.weightsBytes)}, context cache ${gb(f.kvBytes)}, working memory ${gb(f.computeBytes + f.overheadBytes + f.recurrentBytes)}), against ${where} usable on this machine.`
+  const lead = fit.confidence === 'measured' ? 'Memory, as llama.cpp measured it' : 'Estimated memory'
+  const cold = f.coldBytes ? `, tables kept on the CPU ${gb(f.coldBytes)}` : ''
+  const experts = f.expertBytes ? ` Of the model, ${gb(f.expertBytes)} is experts, which can run from RAM.` : ''
+  return `${lead}: ${gb(f.totalBytes)} in all (model ${gb(f.weightsBytes)}${cold}, context cache ${gb(f.kvBytes)}, working memory ${gb(f.computeBytes + f.overheadBytes + f.recurrentBytes)}), against ${where} usable on this machine.${experts}`
 }
 
 // ---------------------------------------------------------------------------
