@@ -288,6 +288,9 @@ jobs:
       - name: "Models drive: free space and SSD or hard disk, on every OS"
         run: node scripts/test-disk-info.mjs
 
+      - name: "Check fit: a Hugging Face model's tensor list, read with range requests before downloading"
+        run: node scripts/test-hub-fit.mjs
+
       - name: "Security: propose_launch_profile is admin-only, approved per save, never overwrites, numbers from Nest"
         run: node scripts/test-launch-profile.mjs
 

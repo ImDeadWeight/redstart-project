@@ -30,6 +30,8 @@ import { downloadArtifact, downloadFile, diskSpaceFor, discardPartials, projecto
 import { EMBED_MODEL } from '../embed-model.mjs'
 import { isProjectorFile, readProjectorIndex, forgetProjectorPairing, recordProjector } from '../projector.mjs'
 import { findVisionFor, recordSource, forgetSource, readSources } from '../vision-finder.mjs'
+import { checkHubFit } from '../hub-fit.mjs'
+import { cachedHardwareScan } from './hardware.mjs'
 
 // Shard 2..N of a split GGUF ("-00002-of-00003.gguf"). Only shard 1 is a
 // loadable path — llama-server finds the rest itself — so the others must not
@@ -81,6 +83,22 @@ export async function getModelDetailById(repoId) {
 // it), and the artifact list is what the user opened the model to see. Keeping
 // them separate lets the tab render the sizes immediately and fill the prose in
 // when it arrives, instead of holding the whole panel for it.
+// "Check fit" in the Hugging Face browser (hub-fit.mjs): reads one quant's
+// GGUF headers with range requests and gives a verdict for this machine. On
+// a click only, like Connect: a few MB from Hugging Face per check.
+export async function checkModelFit(req, deps, { check = checkHubFit } = {}) {
+  if (!isPlainObject(req)) return { ok: false, error: 'A fit check must be an object.' }
+  const started = Date.now()
+  const result = await check(req, { hardware: () => cachedHardwareScan(deps) })
+  logEvent('models', 'fit_check', {
+    repoId: typeof req.repoId === 'string' ? req.repoId.slice(0, 200) : null,
+    ok: result.ok,
+    verdict: result.fit?.verdict ?? null,
+    ms: Date.now() - started,
+  })
+  return result
+}
+
 export async function getModelDescriptionById(repoId) {
   try {
     return { ok: true, description: await getModelDescription(repoId) }
@@ -431,6 +449,7 @@ export function modelsHandlers(deps) {
     'models:search': async (opts) => searchModelCatalog(opts),
     'models:detail': async (repoId) => getModelDetailById(repoId),
     'models:describe': async (repoId) => getModelDescriptionById(repoId),
+    'models:check-fit': async (req) => checkModelFit(req, deps),
 
     // --- Local storage ---
     'models:local': async () => listLocalModels(deps),

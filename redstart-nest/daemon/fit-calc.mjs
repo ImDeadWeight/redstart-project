@@ -71,8 +71,10 @@
 // explains; it never parses a sentence or invents a number.
 //
 // NOT HERE (plan U10): ranking candidates across a catalog (piece 7), the
-// Models tab badge, a speed prediction, the pre-download tier (Hub metadata),
-// running the planner (fit-probe.mjs: this module stays pure).
+// Models tab badge, a speed prediction, running the planner (fit-probe.mjs)
+// or reading a header from Hugging Face (hub-fit.mjs): this module stays pure.
+// The pre-download tier is tensorMeasured(): the tensor list, read before a
+// download, gives the same weight split as the planner.
 // =============================================================================
 
 import { KV_CACHE_PRESETS } from './kv-cache.mjs'
@@ -166,9 +168,12 @@ export const VERDICTS = Object.freeze(['comfortable', 'tight', 'experts-offload'
  *   experts: number | null,
  *   expertsUsed: number | null,
  *   slidingWindow: number | null,
+ *   indexerKeyBytesPerToken: number,
  * }} Geometry
  *   kvHeadsTotal: the KV heads summed over the attention layers;
- *   recurrentStateBytes: one slot's state for ONE recurrent layer
+ *   recurrentStateBytes: one slot's state for ONE recurrent layer;
+ *   indexerKeyBytesPerToken: a sparse-attention indexer's key cache per token,
+ *   over every attention layer (Qwen4), else 0
  */
 
 const posInt = (v) => (Number.isSafeInteger(v) && v > 0 ? v : null)
@@ -232,6 +237,15 @@ export function modelGeometry(g) {
     ? 4 * (inner * state + (conv ? (conv - 1) * (inner + 2 * groups * state) : 0))
     : 0
 
+  // A sparse-attention indexer (Qwen4: attention.indexer.head_count 4 x
+  // key_length 128) keeps its own key per token in each attention layer.
+  // Costed at f16 whatever the cache preset: how llama.cpp stores it is not
+  // pinned yet, and f16 errs high (Qwen4-35B-A3B: KV 20,480 + indexer 10,240
+  // bytes a token against the planner's measured 25,600).
+  const indexerHeads = posInt(ints['attention.indexer.head_count'])
+  const indexerKey = posInt(ints['attention.indexer.key_length'])
+  const indexerKeyBytesPerToken = indexerHeads && indexerKey ? attentionLayers * indexerHeads * indexerKey * KV_TYPE_BYTES.f16 : 0
+
   return {
     layers,
     attentionLayers,
@@ -245,6 +259,7 @@ export function modelGeometry(g) {
     experts: posInt(ints.expert_count),
     expertsUsed: posInt(ints.expert_used_count),
     slidingWindow: posInt(ints['attention.sliding_window']),
+    indexerKeyBytesPerToken,
   }
 }
 
@@ -275,7 +290,7 @@ export function kvBytesPerToken(geo, kvCache) {
     // already sums the heads over the attention layers.
     worst = Math.max(worst, geo.kvHeadsTotal * (geo.keyLength * bk + geo.valueLength * bv))
   }
-  return worst
+  return worst + (geo.indexerKeyBytesPerToken ?? 0)
 }
 
 /**
@@ -384,11 +399,14 @@ const onGpu = (v) => v === 'comfortable' || v === 'tight'
  *   gpuComputeBytes: number,
  *   hostComputeBytes: number,
  *   denseComputeBytes: number | null,
+ *   source?: 'planner' | 'tensors',
  * }} Measured
  *   gpuDevices: GPU devices the planner listed (0: it ran on the CPU alone,
  *   and weightsBytes is 0, coldBytes every weight);
  *   denseBytes / denseComputeBytes: MoE only, the GPU side with every expert
- *   in RAM; null for a dense model
+ *   in RAM; null for a dense model;
+ *   source: 'planner' (fit-probe.mjs, the default) or 'tensors' (from the
+ *   header's tensor list, tensorMeasured() below)
  */
 
 /** Whether a value is a usable Measured. */
@@ -472,6 +490,34 @@ export function measuredVerdict(f, budget, { mmap, gpuDevices }) {
 /** Cold tables at least this large get the 'tables-read-from-disk' reason. */
 export const COLD_REASON_BYTES = 1 * GiB
 
+/**
+ * A Measured from a file's tensor list (gguf-tensors.mjs) instead of the
+ * planner: the weight terms are where llama.cpp puts each tensor (checked
+ * against the planner on b13002: Qwen4-35B-A3B and Ornith 9B to the MiB),
+ * the context and compute terms are the arithmetic's. For a model that is
+ * not on disk yet (hub-fit.mjs reads the header from Hugging Face), and so
+ * computed for one GPU: the planner is what knows a multi-GPU split.
+ *
+ * @param {{ split: import('./gguf-tensors.mjs').TensorSplit, geometry: Geometry, kvCache?: string }} p
+ * @returns {Measured}
+ */
+export function tensorMeasured({ split, geometry, kvCache }) {
+  const compute = UBATCH * (geometry.vocabSize ?? 262144) * 4 + COMPUTE_BASE_BYTES
+  const moe = split.expertBytes > 0
+  return {
+    gpuDevices: 1,
+    weightsBytes: split.gpuBytes + split.expertBytes,
+    coldBytes: split.coldBytes,
+    denseBytes: moe ? split.gpuBytes : null,
+    contextBaseBytes: geometry.recurrentLayers * geometry.recurrentStateBytes * PARALLEL_SLOTS,
+    contextPerTokenBytes: kvBytesPerToken(geometry, kvCache),
+    gpuComputeBytes: compute,
+    hostComputeBytes: 0,
+    denseComputeBytes: moe ? compute : null,
+    source: 'tensors',
+  }
+}
+
 // ---------------------------------------------------------------------------
 // The answer
 // ---------------------------------------------------------------------------
@@ -480,14 +526,16 @@ export const COLD_REASON_BYTES = 1 * GiB
  * @typedef {{
  *   ctx: number | null,
  *   verdict: 'comfortable' | 'tight' | 'experts-offload' | 'partial-offload' | 'wont-fit',
- *   confidence: 'measured' | 'exact' | 'estimated',
+ *   confidence: 'measured' | 'tensors' | 'exact' | 'estimated',
  *   reasons: string[],
  *   footprint: (ReturnType<typeof estimateFootprint> & Partial<ReturnType<typeof measuredFootprint>>) | null,
  *   budget: ReturnType<typeof memoryBudget>,
  * }} FitResult
  *
- * confidence: 'measured' from llama.cpp's planner; 'exact' from the file's
- * header and size (the arithmetic); 'estimated' when nothing was computed.
+ * confidence: 'measured' from llama.cpp's planner; 'tensors' from the file's
+ * tensor list (where each tensor goes) with the arithmetic's context and
+ * compute; 'exact' from the file's header and size (the arithmetic);
+ * 'estimated' when nothing was computed.
  *
  * Reason codes:
  *   geometry-missing        the header does not say enough; nothing computed
@@ -510,7 +558,9 @@ export const COLD_REASON_BYTES = 1 * GiB
  *   swa-counted-full        (arithmetic) sliding-window layers counted at full context (high)
  *   kv-turbo-bound          (arithmetic) a TurboQuant+ type was costed at its upper bound
  *   measured-by-llama-cpp   the numbers are llama.cpp's own (its planner)
- *   tables-read-from-disk   (measured) a large lookup table stays in the file,
+ *   from-tensor-list        the weights are split by the file's tensor list
+ *                           (where llama.cpp puts each), context by arithmetic
+ *   tables-read-from-disk   (measured, tensors) a large lookup table stays in the file,
  *                           read a few rows a token, not loaded into memory
  *   compute-upper-bound     (measured) the working memory is the planner's
  *                           upper bound; llama-server uses less
@@ -545,11 +595,13 @@ export const COLD_REASON_BYTES = 1 * GiB
 export function fitContext({ weightsBytes, geometry, hw, kvCache, targetCtx, trainedCtx = null, measured = null, mmap = true, projectorBytes = 0 }) {
   const budget = memoryBudget(hw)
   const m = isMeasured(measured) ? measured : null
+  const fromTensors = m?.source === 'tensors'
   const refuse = (reason) => ({ ctx: null, verdict: 'wont-fit', confidence: 'estimated', reasons: [reason], footprint: null, budget })
   if (!m && !geometry) return refuse('geometry-missing')
   if (!budget) return refuse('hardware-unknown')
   if (!m && !(Number.isFinite(weightsBytes) && weightsBytes > 0)) return refuse('weights-unknown')
-  const confidence = m ? 'measured' : 'exact'
+  if (fromTensors && !geometry) return refuse('geometry-missing')
+  const confidence = m ? (fromTensors ? 'tensors' : 'measured') : 'exact'
 
   const reasons = []
   const step = (n) => Math.max(CTX_STEP, Math.floor(n / CTX_STEP) * CTX_STEP)
@@ -613,10 +665,12 @@ export function fitContext({ weightsBytes, geometry, hw, kvCache, targetCtx, tra
   if (budget.gpuReserveBytes > 0) reasons.push('gpu-reserve')
   if (projectorBytes > 0) reasons.push('vision-projector')
   if (m) {
-    reasons.push('measured-by-llama-cpp')
+    reasons.push(fromTensors ? 'from-tensor-list' : 'measured-by-llama-cpp')
     if (mmap && m.gpuDevices > 0 && m.coldBytes >= COLD_REASON_BYTES) reasons.push('tables-read-from-disk')
-    reasons.push('compute-upper-bound')
-    return { ctx: pick.ctx, verdict: pick.verdict, confidence, reasons, footprint: f, budget }
+    if (!fromTensors) {
+      reasons.push('compute-upper-bound')
+      return { ctx: pick.ctx, verdict: pick.verdict, confidence, reasons, footprint: f, budget }
+    }
   }
   if (geometry.attentionLayers < geometry.layers) reasons.push('hybrid-attention')
   if (geometry.slidingWindow) reasons.push('swa-counted-full')
