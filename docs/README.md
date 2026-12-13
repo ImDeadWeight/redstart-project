@@ -9,7 +9,7 @@ The [project README](../README.md) covers what Redstart is, how to install it, a
 | [Mission & Origin](mission.md) | Why the project exists, who it is for, where the name came from |
 | [Architecture](architecture.md) | The apps, the gateway/llama-server/MCP topology, the control plane, the provider model, discovery, ports |
 | [Security & Trust Boundaries](security.md) | Accounts, roles and grants, the control plane, HTTPS, path containment, approvals, run_python's sandbox, memory, workflows and projects, tool bans, SSRF, plugins, the system prompt, egress, the test suite, known gaps |
-| [Tools & Capabilities](capabilities.md) | The ten local capabilities, source groups, external MCP servers, plugins, configuring it all |
+| [Tools & Capabilities](capabilities.md) | The fourteen local capabilities, source groups, external MCP servers, plugins, configuring it all |
 | [Configuration](configuration.md) | The two state directories, every file Nest keeps, HTTPS settings, what a profile is, the `tools.json` schema |
 | [Development](development.md) | Repo layout, dev loops, tests, building the binary and installers |
 | [Models tested](model-testing.md) | Ornith 1.5 9B, Qwen3-4B and Qwen3.6-35B on the agent and memory benches: results, what they changed, how to run them |

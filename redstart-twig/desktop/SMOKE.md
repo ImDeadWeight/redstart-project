@@ -1,6 +1,6 @@
 # Redstart Twig — manual smoke checklist
 
-Twig has no automated test suite. These are the checks that must pass by hand before shipping a
+Twig's automated tests stop at its Node half and its Rust shell. These are the checks that must pass by hand before shipping a
 build, and they exist because Twig's local file tools act on **the user's own disk** with no
 server-side policy gate over them — Nest's `evaluateToolPolicy` has no reach here.
 
@@ -10,7 +10,7 @@ Run `npm test` first. It covers containment and delete recoverability under plai
 those cannot reach: the window, the real recycle bin, the packaged layout, the installer, the updater, and
 the UI.
 
-Then run against a **dev** launch (`npm run dev` in `windows/`, after building the chat-ui; set
+Then run against a **dev** launch (`npm run dev` in `redstart-twig/desktop/`, after building the chat-ui; set
 `TWIG_CONFIG_DIR` to a throwaway folder) and again against a **packaged** build (`npm run build`, or the
 exe in `shell/target/release`, which runs the packaged layout), because the two resolve module and
 asset paths differently. It was exactly that divergence that once let a broken dev import ship unnoticed

@@ -94,11 +94,12 @@ HTTPS starts once a model is running with **Everyone on my network** on.
 another reverse proxy already owns them, HTTPS will not start; a
 "bring your own proxy" setup for that case is not documented yet. If the host
 runs a firewall, allow: `443/tcp`, `80/tcp` (redirects), `19080/tcp` (plain
-HTTP chat, while HTTPS is off), `8765/udp` (Twig discovery), and `8443/tcp` /
-`8444/tcp` if you turn on remote administration. On Ubuntu with ufw:
+HTTP chat, while HTTPS is off), `8765/tcp` (Twig discovery), `8444/tcp`
+(artifacts over HTTPS) and `8443/tcp` if you turn on remote administration. On
+Ubuntu with ufw:
 
 ```bash
-sudo ufw allow 443/tcp && sudo ufw allow 80/tcp && sudo ufw allow 19080/tcp && sudo ufw allow 8765/udp
+sudo ufw allow 443/tcp && sudo ufw allow 80/tcp && sudo ufw allow 19080/tcp && sudo ufw allow 8765/tcp && sudo ufw allow 8444/tcp
 ```
 
 Unlike the Windows app, Nest does not change the host's firewall itself.

@@ -215,7 +215,7 @@ The chat interface includes an agent runtime that can use configured tools, work
 
 The runtime is actively developed. Its performance and reliability vary by model, particularly with smaller local models. The benchmark results below and in the documentation are intended to make that performance measurable rather than assumed.
 
-Every capability except artifacts is disabled until an administrator enables it; artifacts are on by default and can be switched off per profile. Roles can withhold capabilities from accounts or narrow access to shared resources.
+Most capabilities are off until an administrator enables them. Artifacts, the project notebook and (for administrators) saving launch profiles are on by default and can be switched off per profile. Roles can withhold capabilities from accounts or narrow access to shared resources.
 
 **Work with your data** ([Capabilities](docs/capabilities.md))
 
@@ -225,7 +225,7 @@ Every capability except artifacts is disabled until an administrator enables it;
 - **Make pictures.** `generate_image` uses a separately configured image model through stable-diffusion.cpp. Nest coordinates the process transition between the chat model and image model. On a 12 GB GPU, the chat model pauses while the image is generated and resumes afterward; other chats wait rather than fail.
 - **Make pages, prototypes and mockups.** The assistant builds web pages, interactive prototypes, document mockups and SVGs as artifacts that open beside the chat, then edits them in place when asked. Every revision is kept and can be restored. Artifacts are shared like projects, and only people can share or delete them, never the assistant. They run in a sandbox on their own address and can't load anything from outside. Yellowscript works on the same artifacts with the same tools.
 - **Search your own files with citations.** Hybrid word and embedding search over uploads, attachments and created documents, with numbered sources linked back to each file. An administrator can add a Shared Documents folder for read-only organizational reference material.
-- **Query databases and repositories, read-only.** Postgres and SQLite, Markdown notes and local Git repositories.
+- **Query databases and repositories, read-only.** Postgres and SQLite databases, and local Git repositories.
 - **Reach the web, where allowed.** Fetch from approved sources, search the web and look up academic papers through OpenAlex, arXiv and PubMed.
 - **Add more integrations.** Install third-party MCP servers as plugins. Their tools are subject to Nest's configured policies.
 
@@ -247,7 +247,7 @@ Every capability except artifacts is disabled until an administrator enables it;
 
 - **Projects** group chats with their own instructions, files and memories. Project instructions can import from and export to `AGENTS.md`.
 - **Workflows** are saved instructions for recurring tasks, personal or shared across an organization. They can be run with `/` and stored as Agent Skills (`SKILL.md`).
-- **Slash commands** provide shortcuts for common actions, including `/new`, `/model`, `/mode`, `/project`, `/compact`, `/task` (`/job`), `/remember`, `/memory`, `/retry`, `/copy`, `/rename`, `/export` and `/help`.
+- **Slash commands** provide shortcuts for common actions, including `/new` (`/clear`), `/model`, `/mode`, `/project`, `/system`, `/compact`, `/task` (`/job`), `/remember`, `/memory`, `/retry`, `/copy`, `/rename`, `/export` and `/help`.
 
 **Measured, not assumed.** The repository includes an agent benchmark and a memory benchmark, including tests for prompt-injection attempts. Results are recorded against specific models so changes to the runtime can be evaluated.
 
@@ -541,7 +541,7 @@ See [Architecture](docs/architecture.md) and [Tool namespacing](docs/tool-namesp
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) — the inference engine used by Redstart. Nest manages its `llama-server` process.
 - [TurboQuant](https://github.com/TheTom/llama-cpp-turboquant) — the llama.cpp fork bundled by Nest through version `1.0.0-alpha.22`, and still supported as a custom inference binary.
 - [Unsloth](https://huggingface.co/unsloth) — GGUF model conversions used during development.
-- [llama.cpp web UI](https://github.com/ggml-org/llama.cpp/tree/master/examples/server) — the upstream chat UI from which Redstart's chat frontend is forked.
+- [llama.cpp web UI](https://github.com/ggml-org/llama.cpp/tree/master/tools/server) — the upstream chat UI from which Redstart's chat frontend is forked.
 
 ---
 

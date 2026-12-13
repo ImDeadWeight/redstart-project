@@ -14,7 +14,7 @@ Redstart is an **ecosystem of applications** around one idea: a model you own, r
 
 | App | Platform | Role | Status |
 |---|---|---|---|
-| **Redstart Nest** | Windows and macOS (Tauri shell, daemon on Node 26); the daemon also runs headless | Server manager — runs the model, hosts the tools, accounts and policy, and broadcasts itself on the LAN | In this repo |
+| **Redstart Nest** | Windows and macOS (Tauri shell, daemon on Node 26); the daemon also runs headless, including as a Linux Docker image | Server manager — runs the model, hosts the tools, accounts and policy, and broadcasts itself on the LAN | In this repo |
 | **Redstart Twig** | Windows and macOS (Tauri shell, `twigd` on Node 26); Android (Tauri shell, no `twigd`) | Lightweight chat client; finds Nest automatically, no configuration | In this repo |
 | **[Redstart Blueprints](https://github.com/ImDeadWeight/redstart-blueprints)** | Windows (Electron) | A local-first SQL data workbench with optional AI assistance — register flat files, query them with DuckDB, build notebooks with charts and dashboards. The workbench works fully without a model; the assistant is a dockable panel you summon | Separate repo |
 | **[Redstart Yellowscript](https://github.com/ImDeadWeight/redstart-yellowscript)** | VS Code extension | A coding agent that talks to a local Nest instead of a cloud — zero-config discovery, Redstart login, and workspace-aware tools | Separate repo |
@@ -34,7 +34,7 @@ Nest, Twig and Blueprints share the same [SvelteKit](https://kit.svelte.dev/) fr
   ├─ Gateway     :19080 (LAN in network mode) ├─ Scans LAN on port 8765
   │   └─ Injects Redstart context      ├─ Finds Redstart Nest automatically
   ├─ llama-server :19081 (localhost)   └─ Connects to http://IP:19080
-  ├─ MCP server   :19082 (web, Documents, Python, Image generation, document search, Memory, File System, SQLite, Postgres, Git, Scholar, plugins)
+  ├─ MCP server   :19082 (web, Documents, File System, Python, Image generation, Knowledge search, Memory, Tasks, Artifacts, Project notebook, Launch profiles, SQLite, Postgres, Git, Scholar, plugins)
   ├─ Admin plane :19083 (the launcher UI in a browser — owner only, loopback by default)
   └─ Beacon      :8765
 ```
@@ -180,7 +180,7 @@ The loop also watches for a run that has stopped getting anywhere (`run-state.mj
 
 Compaction itself (`compaction.mjs`) is shared the same way: chat-ui and the task runner both call `runCompaction`, and keep only the I/O (counting tokens, the one summarizer call, storing the summary on the conversation). When the oldest turns are folded, the model writes the summary in fixed sections (Goal, Decisions, Open questions, Files and artifacts, Next), sized to the context. In a background task, which compacts inside the run, the summarizer is also told the files the run changed and the errors still open, and every recorded file is kept in the summary even if the model drops it. The summary is framed as a record, not instructions (see `security.md`).
 
-**Chats run on the server by default.** With *Run chats on the server* on (Settings → General, the default), a plain Send starts a task in the daemon (`task-runner.mjs`) and the page follows it over an event stream: live tokens, then the stored message. A refresh, a closed tab or a sleeping phone no longer ends the reply. Tools that only the client can run (Twig's `fs_*` tools, its local MCP servers) are registered with the run, and the daemon sends each such call back to exactly one connected client, which shows the approval card, runs it and posts the result. A run with nobody connected to answer waits (`waiting_client`). Messages with images, and edit, regenerate and branch, still use the browser loop for now, as does a Nest that cannot start a task. `/task` is the same machinery with no page following it.
+**Chats run on the server by default.** With *Run chats on the server* on (Settings → General, the default), a plain Send starts a task in the daemon (`task-runner.mjs`) and the page follows it over an event stream: live tokens, then the stored message. A refresh, a closed tab or a sleeping phone no longer ends the reply. Tools that only the client can run (Twig's `fs_*` tools, its local MCP servers) are registered with the run, and the daemon sends each such call back to exactly one connected client, which shows the approval card, runs it and posts the result. A run with nobody connected to answer waits (`waiting_client`). Messages with attachments, and edit, regenerate and branch, still use the browser loop for now, as does a Nest that cannot start a task. `/task` is the same machinery with no page following it.
 
 ### Where a tool server lives
 
@@ -199,13 +199,13 @@ MCP says how a tool is called, not where it runs, so Redstart has tool hosts on 
 |---|---|
 | 19080 | Gateway — all clients connect here (default, configurable in Redstart Nest). Bound to `127.0.0.1` unless network mode is on |
 | 19081 | llama-server — internal only, bound to `127.0.0.1` in both modes; never reachable from LAN |
-| 19082 | MCP server — built-in tool endpoint (web_fetch, web_search, Documents, run_python, search_documents, Memory, Artifacts, File System, SQLite, Postgres, Git, Scholar, skills) plus any installed [plugins](capabilities.md#plugins). Bound to `127.0.0.1` unless network mode is on |
+| 19082 | MCP server — built-in tool endpoint (web_fetch, web_search, Documents, File System, run_python, generate_image, search_documents, Memory, Tasks, Artifacts, the project notebook, launch profiles, SQLite, Postgres, Git, Scholar, skills, `redstart_info`) plus any installed [plugins](capabilities.md#plugins). Bound to `127.0.0.1` unless network mode is on |
 | 19083 | Admin listener — the control plane. Fixed, not configurable, and up whenever Redstart Nest is, whether or not a model is running. Bound to `127.0.0.1` unless `adminBindHost` says otherwise. See [The control plane](security.md#the-control-plane) |
 | 19084 | Embedding server — a second, small llama-server used for tool and document search ranking. Bound to `127.0.0.1` only |
 | 19085 | Artifact content listener — serves sandboxed artifact pages by view token only, on an origin of its own so their scripts can never reach the chat app's login. Fixed, up whenever Nest is, and bound wherever the gateway is (loopback while Caddy fronts Nest). See [Artifacts](security.md#artifacts) |
 | 80 / 443 | The bundled Caddy, **only while HTTPS is on**: 443 serves `https://<name>` (the chat UI and MCP server), 80 redirects to it. With HTTPS off, Windows uses 80 for the clean-URL proxy instead |
 | 8443 | The bundled Caddy serving the control plane over HTTPS, only while HTTPS is on **and** the admin panel is reachable on the network. An Automatic name also gets it on :443 as `admin.<name>` |
-| 8444 | The bundled Caddy serving artifact content over HTTPS, while HTTPS is on. An Automatic name also gets it on :443 as `art.<name>` once the name service publishes that name |
+| 8444 | The bundled Caddy serving artifact content over HTTPS, while HTTPS is on. An Automatic name also gets it on :443 as `art.<name>`, which the name service publishes beside `admin.<name>` |
 | 8765 | Beacon — Redstart Nest identity broadcast, always bound to `0.0.0.0` for LAN discovery |
 
 **Two planes, two lifecycles.** 19080/19081/19082 are the *data* plane: they exist

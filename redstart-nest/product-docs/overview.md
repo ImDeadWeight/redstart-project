@@ -28,7 +28,9 @@ Nest has two screens:
 
 **Redstart Twig** is a desktop app for Windows and macOS. It finds Nest on the network, signs in
 with your Redstart account, and shows the same chat. It can also give the assistant one folder
-on your own computer to read and write in, and run MCP tool servers on your computer.
+on your own computer to read and write in, and run MCP tool servers on your computer. Twig
+also runs on Android phones, where it finds Nest on the Wi-Fi and shows the same chat, without
+the local folder or MCP servers.
 
 **Connector apps** such as Redstart Yellowscript (a coding assistant for VS Code) also use Nest
 as their model. They sign in with a key issued for that app (chat Settings → Connectors).
