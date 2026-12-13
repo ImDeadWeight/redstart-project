@@ -10,7 +10,7 @@ What Redstart is, why it exists, who it is for, and where the name came from.
 
 Redstart is a small ecosystem of applications built around a self-hosted AI server.
 
-**Redstart Nest** is the server. It runs local models, hosts the tools, accounts and policy, and exposes controlled AI capabilities to the applications that connect to it. **Redstart Twig** is the chat client. [**Blueprints**](https://github.com/ImDeadWeight/redstart-blueprints) (a local-first SQL data workbench) and [**Yellowscript**](https://github.com/ImDeadWeight/redstart-yellowscript) (a VS Code coding agent) are in development against the same server, and **Greenhouse** (project management) is planned.
+**Redstart Nest** is the server. It runs local models, hosts the tools, accounts and policy, and exposes controlled AI capabilities to the applications that connect to it. **Redstart Twig** is the chat client. [**Blueprints**](https://github.com/ImDeadWeight/redstart-blueprints) (project management over Nest's projects, planned) and [**Yellowscript**](https://github.com/ImDeadWeight/redstart-yellowscript) (a VS Code coding agent) are in development against the same server, and **Greenhouse** (project management) is planned.
 
 Rather than building a separate AI backend into every application, Nest provides one shared server that hosts local models and exposes controlled capabilities to the applications that use them. Twig and Yellowscript connect to the same Nest instance while using it for entirely different purposes.
 
@@ -26,7 +26,7 @@ The primary use case was a **local coding agent**: a capable AI assistant that w
 
 The privacy angle is not an afterthought. My background is in social work, where you routinely handle information that genuinely should not leave the room. The idea of pasting case notes or client details into a cloud AI product is uncomfortable, but workloads in the field are often challenging, making tools like LLM workflows for documentation helpful. Running a model locally means the data stays on the machine — no API calls phoning home, no training pipeline, no terms of service to read carefully or settings to change.
 
-**On the name:** the project was originally called *Beaver* (llama.cpp is named for an animal, and a beaver builds a dam — a fitting metaphor for keeping your AI use contained). It was renamed to **Redstart** to avoid a naming conflict with an established project in the same space. A redstart is a small bird, which keeps the animal theme alongside the llama. The naming carries through the pieces: the server that hosts the model is **Redstart Nest** (where the bird lives), and the lightweight clients that connect to it are **Redstart Twig**. The applications built on top — Blueprints, Yellowscript, Greenhouse — continue the theme.
+**On the name:** the project was originally called *Beaver* (llama.cpp is named for an animal, and a beaver builds a dam — a fitting metaphor for keeping your AI use contained). It was renamed to **Redstart** to avoid a naming conflict with an established project in the same space. A redstart is a small bird, which keeps the animal theme alongside the llama. The naming carries through the pieces: the server that hosts the model is **Redstart Nest** (where the bird lives), and the lightweight clients that connect to it are **Redstart Twig**. The applications built on top — Blueprints, Yellowscript — continue the theme.
 
 ---
 

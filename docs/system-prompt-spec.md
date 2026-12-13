@@ -446,8 +446,8 @@ the budget is advisory and per-deployment configurable rather than a constant.
 type Surface =
   | 'nest-chat'
   | 'twig'          // chat client
-  | 'blueprints'    // SQL data workbench
-  | 'greenhouse'
+  | 'blueprints'    // project management
+  | 'greenhouse'    // retired: Blueprints took its role (2026-12-04)
   | 'yellowscript'; // VSCode
 
 interface PromptSnapshot {          // stored with the conversation
@@ -496,8 +496,8 @@ largest and can trail the rest, with the header as a documented interim.
 
 ## 14. Connector surfaces
 
-Planned connectors: **Blueprints** (SQL data workbench), **Greenhouse**,
-**Yellowscript** (VSCode), **Twig** (chat client). All connect to a running
+Connectors: **Blueprints** (project management, planned), **Yellowscript**
+(VSCode), **Twig** (chat client). Greenhouse was folded into Blueprints. All connect to a running
 Nest rather than hosting a model.
 
 Context splits by *kind*, not by app:
@@ -515,15 +515,15 @@ prompt.** An app never sends prose.
 Rationale, briefly: four independently-released clients mean the server is
 always talking to some old build, so shipped prose is permanently stale in a
 way versioned declarations are not; and §7's egress guarantees only hold if no
-client can assert a privacy posture the server hasn't substantiated. Blueprints'
-README already carries the "no data leaving the building" claim §0 flags —
+client can assert a privacy posture the server hasn't substantiated. The earlier
+Blueprints README already carries the "no data leaving the building" claim §0 flags —
 four apps would mean four copies of it drifting independently.
 
-Example — Blueprints declares `surface: blueprints`, capabilities *(table
-registry, notebook execution, chart rendering)*; then sends per-request session
-facts (registered schemas, active notebook, selected cell). The server formats
-and budgets them. A 200-table registry truncates sensibly because the server
-owns the formatting.
+Example — Blueprints declares `surface: blueprints`, capabilities *(project
+board, task list, timeline)*; then sends per-request session facts (the open
+project, the selected task, the active view). The server formats and budgets
+them. A 200-task project truncates sensibly because the server owns the
+formatting.
 
 Known cost: adding a surface requires a server-side change to register it, so
 connectors cannot ship standalone. The server becomes a release dependency for
