@@ -107,7 +107,7 @@ export function cloudflareDns({ token, zoneId, zone, fetch: fetchImpl = fetch, b
     },
     /** Housekeeping only: turn a proxied record back to DNS-only, keeping its content. */
     async unproxy(record) {
-      const m = new RegExp(`^(?:_acme-challenge\\.|${ADMIN_LABEL}\\.)?([^.]+)\\.${SUBZONE}\\.`).exec(record.name)
+      const m = new RegExp(`^(?:_acme-challenge\\.|${ADMIN_LABEL}\\.|${ARTIFACTS_LABEL}\\.)?([^.]+)\\.${SUBZONE}\\.`).exec(record.name)
       const id = m?.[1]
       return this.update(record.id, { id, name: record.name, type: record.type, content: record.content })
     },
