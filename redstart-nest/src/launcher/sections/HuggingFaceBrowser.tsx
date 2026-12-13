@@ -6,9 +6,12 @@
 // term searches inside the chosen publisher; picking another keeps the term.
 //
 // Nothing here reaches the network until Connect is pressed (useModelCatalog's
-// rule). Shows FACTS, not a verdict: each download is drawn against the
-// machine's GPU memory and RAM, and the person judges. See ModelSection's
-// header for why there is no "will it fit" label.
+// rule). Shows FACTS first: each download is drawn against the machine's GPU
+// memory and RAM. A size alone is not a verdict (part of a file may stay on
+// disk), so the bar never marks a file "too big". "Check fit" on a row reads
+// that quant's GGUF headers from Hugging Face (hub-fit.mjs, a few MB, on the
+// click only) and gives a verdict: what goes on the GPU, in RAM, and what is
+// read from disk, at a 32K context with Balanced memory saving.
 //
 // "Models that see images" and "Hide gated models" filter the results that
 // came back (the Hub has no such query), so they narrow the 50 shown rather
@@ -16,13 +19,38 @@
 // =============================================================================
 
 import { useState } from 'react'
+import { api } from '../api/redstart'
 import type { ModelCatalogHook } from '../hooks/useModelCatalog'
-import type { HardwareSpecs, ModelArtifact, ModelDetail } from '../types'
+import type { FitCheck, HardwareSpecs, ModelArtifact, ModelDetail } from '../types'
 import { btnCls } from '../components/ui'
 import {
   DownloadTray, FactChips, HubLayout, HubSearchBar, MemoryBar, MemoryScale, PaneMessage, ResultHeader, ResultRow,
   ScopeSelect, SidebarHeading, SidebarItem, SidebarSwitch, fmtSize, quantRange, useDebouncedEffect,
 } from '../components/HubBrowser'
+
+type FitState = { state: 'checking' } | { state: 'done'; fit: FitCheck } | { state: 'error'; error: string }
+
+const VERDICT: Record<FitCheck['verdict'], { text: string; cls: string }> = {
+  comfortable: { text: 'Fits in GPU memory', cls: 'text-green-400' },
+  tight: { text: 'Fits in GPU memory, with little to spare', cls: 'text-green-400' },
+  'experts-offload': { text: 'Runs with some experts in RAM (a little slower)', cls: 'text-green-300' },
+  'partial-offload': { text: 'Runs partly on the CPU (slower)', cls: 'text-amber-300' },
+  'wont-fit': { text: 'Too big for this computer', cls: 'text-red-400' },
+}
+const gb = (n: number) => `${(n / 1024 ** 3).toFixed(1)} GB`
+const kctx = (n: number) => `${Math.round(n / 1024)}K`
+
+/** One line under a checked row: the verdict, the context, and where the memory goes. */
+function fitLine(fit: FitCheck): string {
+  const where = [
+    fit.gpuBytes > 0 && `${gb(fit.gpuBytes)} GPU`,
+    fit.ramBytes > 0 && `${gb(fit.ramBytes)} RAM`,
+    fit.diskBytes > 0 && `${gb(fit.diskBytes)} read from disk`,
+  ].filter(Boolean).join(', ')
+  if (fit.verdict === 'wont-fit' || fit.ctx === null) return where ? `Needs ${where}` : ''
+  const ctx = fit.ctx < fit.targetCtx ? `at ${kctx(fit.ctx)} context (not ${kctx(fit.targetCtx)})` : `at ${kctx(fit.ctx)} context`
+  return [ctx, where].filter(Boolean).join(' · ')
+}
 
 const params = (n: number | null) => !n ? null : n >= 1e9 ? `${(n / 1e9).toFixed(1)}B parameters` : `${(n / 1e6).toFixed(0)}M parameters`
 
@@ -39,6 +67,19 @@ export function HuggingFaceBrowser({ catalog, hardware, onDone }: { catalog: Mod
   const [hideGated, setHideGated] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
   const [more, setMore] = useState(false)
+  // Fit checks, by repo revision and quant: a revision's files never change.
+  const [fits, setFits] = useState<Record<string, FitState>>({})
+  const checkFit = async (a: ModelArtifact) => {
+    if (!detail?.revision) return
+    const key = `${detail.repoId}@${detail.revision}:${a.id}`
+    setFits(f => ({ ...f, [key]: { state: 'checking' } }))
+    try {
+      const r = await api().models.checkFit({ repoId: detail.repoId, revision: detail.revision, artifact: a })
+      setFits(f => ({ ...f, [key]: r.ok && r.fit ? { state: 'done', fit: r.fit } : { state: 'error', error: r.error || 'The check failed.' } }))
+    } catch (err) {
+      setFits(f => ({ ...f, [key]: { state: 'error', error: err instanceof Error ? err.message : 'The check failed.' } }))
+    }
+  }
 
   // Typing searches by itself once the term settles; Enter searches now.
   useDebouncedEffect(() => { if (catalogEnabled) runSearch() }, [query])
@@ -146,7 +187,7 @@ export function HuggingFaceBrowser({ catalog, hardware, onDone }: { catalog: Mod
         </div>
         <div className="flex items-baseline gap-2 px-4 pb-1.5 pt-3">
           <h4 className="flex-1 text-[13px] font-semibold text-zinc-100">Choose a size</h4>
-          {hardware && <span className="text-[11px] text-zinc-400">bar: the file against your GPU and RAM</span>}
+          {hardware && <span className="text-[11px] text-zinc-400" data-tip="Check fit reads the file's header from Hugging Face (a few MB) to work out what goes on the GPU, in RAM, and what stays on disk" data-tip-end="">bar: the file against your GPU and RAM</span>}
         </div>
         {downloadError && <p className="px-4 pb-1 text-[12.5px] text-red-400">{downloadError}</p>}
         <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">
@@ -160,11 +201,13 @@ export function HuggingFaceBrowser({ catalog, hardware, onDone }: { catalog: Mod
                 : !a.complete ? 'Part of this file set is missing on Hugging Face'
                 : downloading ? 'One download at a time' : undefined}
               active={downloading && progress?.repoId === detail.repoId && progress?.artifactId === a.id}
-              onDownload={() => download(a)} />
+              onDownload={() => download(a)}
+              fit={detail.revision ? fits[`${detail.repoId}@${detail.revision}:${a.id}`] : undefined}
+              onCheckFit={detail.revision && a.complete && !detail.gated && detail.compat?.usable !== false ? () => void checkFit(a) : undefined} />
           ))}
           <MemoryScale hardware={hardware} />
           <p className="mx-2 mt-3 text-[11.5px] leading-snug text-zinc-400">
-            Larger sizes are closer to the original model and need more memory. A model can run partly on the GPU and partly in RAM; llama-server places it when it starts.
+            Larger sizes are closer to the original model and need more memory. A model can run partly on the GPU and partly in RAM; llama-server places it when it starts. Check fit reads a size&rsquo;s file header (a few MB, not the model) and says what goes where on this computer, at a 32K context with Balanced memory saving. It is an estimate that errs high.
           </p>
         </div>
       </div>
@@ -182,7 +225,7 @@ export function HuggingFaceBrowser({ catalog, hardware, onDone }: { catalog: Mod
   return <HubLayout sidebar={sidebar} results={results} detail={detailPane} detailOpen={!!openId} onBack={back} footer={footer} />
 }
 
-function ArtifactRow({ artifact, hardware, already, blocked, blockedTip, active, onDownload }: {
+function ArtifactRow({ artifact, hardware, already, blocked, blockedTip, active, onDownload, fit, onCheckFit }: {
   artifact: ModelArtifact
   hardware: HardwareSpecs | null
   already: boolean
@@ -190,7 +233,10 @@ function ArtifactRow({ artifact, hardware, already, blocked, blockedTip, active,
   blockedTip?: string
   active: boolean
   onDownload: () => void
+  fit?: FitState
+  onCheckFit?: () => void
 }) {
+  const checked = fit?.state === 'done' ? fit.fit : null
   const total = artifact.totalBytes === null ? null : artifact.totalBytes + (artifact.projector?.size ?? 0)
   const notes = [
     artifact.shardTotal > 1 && `${artifact.shardTotal} files`,
@@ -208,6 +254,12 @@ function ArtifactRow({ artifact, hardware, already, blocked, blockedTip, active,
           {notes}
           {!artifact.complete && <span className="text-amber-300">{notes ? ' · ' : ''}incomplete on Hugging Face</span>}
         </span>
+        {onCheckFit && hardware && !checked && (
+          <button type="button" onClick={onCheckFit} disabled={fit?.state === 'checking'} className={btnCls.chip}
+            data-tip="Reads this size's file header from Hugging Face (a few MB) to see what runs where on this computer" data-tip-end="">
+            {fit?.state === 'checking' ? 'Checking…' : 'Check fit'}
+          </button>
+        )}
         {already ? (
           <span className="flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-green-400">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
@@ -219,7 +271,15 @@ function ArtifactRow({ artifact, hardware, already, blocked, blockedTip, active,
           <button type="button" onClick={onDownload} disabled={blocked} className={btnCls.chip} data-tip={blocked ? blockedTip : undefined} data-tip-end="">Download</button>
         )}
       </div>
-      <MemoryBar bytes={total} hardware={hardware} />
+      <MemoryBar bytes={total} hardware={hardware} fit={checked} />
+      {checked && (
+        <p className="mt-1 text-[11.5px] leading-snug text-zinc-400"
+          data-tip={`From the file headers (${Math.round(checked.headerBytes / 1024 ** 2)} MB read), with Balanced memory saving. An estimate that errs high.`}>
+          <span className={VERDICT[checked.verdict].cls}>{VERDICT[checked.verdict].text}</span>
+          {fitLine(checked) && <> · {fitLine(checked)}</>}
+        </p>
+      )}
+      {fit?.state === 'error' && <p className="mt-1 text-[11.5px] text-red-400">{fit.error}</p>}
     </div>
   )
 }

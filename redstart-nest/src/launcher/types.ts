@@ -62,6 +62,26 @@ export type ModelArtifact = {
   flagged?: boolean
 }
 
+/**
+ * models:check-fit (hub-fit.mjs): one quant's verdict on this machine, from its
+ * GGUF headers read off Hugging Face before downloading. Bytes at `ctx`:
+ * on the GPU, in RAM, and read from the file (n-gram and embedding tables).
+ */
+export type FitCheck = {
+  verdict: 'comfortable' | 'tight' | 'experts-offload' | 'partial-offload' | 'wont-fit'
+  /** The context it fits at, up to targetCtx; null when it does not fit at all. */
+  ctx: number | null
+  targetCtx: number
+  kvCache: string
+  confidence: string
+  reasons: string[]
+  gpuBytes: number
+  ramBytes: number
+  diskBytes: number
+  expertBytes: number
+  headerBytes: number
+}
+
 /** model-compat.mjs classifyArchitecture(): will the bundled llama.cpp run it as a chat model? */
 export type ModelCompat = {
   architecture: string | null

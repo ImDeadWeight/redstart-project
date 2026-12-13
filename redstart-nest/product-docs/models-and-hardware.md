@@ -29,6 +29,14 @@ models on their own.
 file beside this computer's GPU memory and RAM, checks that this Nest's llama.cpp supports the model,
 and shows Hugging Face's security scan. Nest contacts Hugging Face only when you open this.
 
+**Check fit** on a size reads that size's file headers from Hugging Face (a few MB, not the model)
+and says whether it will run on this computer, before you download it: in GPU memory, with some
+experts in RAM, partly on the CPU, or not at all, and at what context. The bar then shows what goes
+on the GPU, in RAM, and what stays on disk. Some models carry large tables that are read from disk
+as needed rather than loaded (Qwen4's n-gram table is about 11 GB of its download), so a download
+bigger than your RAM can still run well. The check assumes a 32K context with Balanced memory saving
+and errs high.
+
 ## Hardware
 
 The Model page shows "This computer": the GPU and its memory, total memory, and free space on the
@@ -48,7 +56,8 @@ The Model page shows sizes as facts, not a verdict. A rough guide:
 When the model starts, llama-server decides how much goes on the GPU by itself (its `--fit`
 behaviour), unless GPU layers are set in Advanced settings.
 
-For a closer answer, ask the assistant to save a launch profile for a model (see "Launch
+Before downloading, **Check fit** in the Hugging Face browser gives a verdict (see "Finding a
+model"). For a model already downloaded, ask the assistant to save a launch profile for it (see "Launch
 profiles"): Nest measures that model with llama.cpp's own planner and gives a verdict for this
 computer. The assistant can also say how much free space the models folder's drive has and whether
 it is an SSD or a hard disk. A large model loads much more slowly from a hard disk.
