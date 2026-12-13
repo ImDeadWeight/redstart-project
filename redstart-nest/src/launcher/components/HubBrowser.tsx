@@ -20,7 +20,7 @@
 // =============================================================================
 
 import { useEffect, useRef } from 'react'
-import type { HardwareSpecs, SearchSort } from '../types'
+import type { FitCheck, HardwareSpecs, SearchSort } from '../types'
 
 export const fmtSize = (n: number | null | undefined) =>
   typeof n === 'number' ? (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : `${Math.round(n / 1024 ** 2)} MB`) : '—'
@@ -252,14 +252,30 @@ export function FactChips({ facts }: { facts: (string | number | null | undefine
  * and the tick marks the GPU's memory. On Apple Silicon both are one pool, so
  * the tick is the share the GPU may use.
  */
-export function MemoryBar({ bytes, hardware }: { bytes: number | null; hardware: HardwareSpecs | null }) {
+// The file's size against GPU memory and RAM. It is not a verdict, so a file
+// larger than RAM is not marked as "too big": part of it may be read from
+// disk (Qwen4's n-gram table) or never loaded. With a fit check (hub-fit.mjs)
+// the bar splits into what goes on the GPU, in RAM, and stays on disk.
+export function MemoryBar({ bytes, hardware, fit }: { bytes: number | null; hardware: HardwareSpecs | null; fit?: FitCheck | null }) {
   if (!hardware || !bytes || !hardware.memory.total) return null
   const scale = hardware.memory.total * 1024 ** 3
   const gpu = hardware.gpu.name ? Math.min(100, (hardware.gpu.vram * 1024 ** 2) / scale * 100) : null
-  const pct = Math.min(100, bytes / scale * 100)
+  const pct = (n: number) => Math.max(0, Math.min(100, n / scale * 100))
+  const parts = fit
+    ? [
+        { bytes: fit.gpuBytes, cls: 'bg-orange-400' },
+        { bytes: fit.ramBytes, cls: fit.verdict === 'wont-fit' ? 'bg-red-400/80' : 'bg-amber-200/70' },
+        { bytes: fit.diskBytes, cls: 'bg-[repeating-linear-gradient(45deg,theme(colors.zinc.500)_0_3px,transparent_3px_6px)]' },
+      ]
+    : [{ bytes, cls: 'bg-orange-400/70' }]
+  let left = 0
   return (
     <div className="relative mt-1.5 h-1.5 rounded bg-zinc-800" aria-hidden="true">
-      <div className={`absolute inset-y-0 left-0 rounded ${bytes > scale ? 'bg-zinc-500' : 'bg-orange-400'}`} style={{ width: `${pct}%` }} />
+      {parts.map((p, i) => {
+        const at = left
+        left += pct(p.bytes)
+        return p.bytes > 0 && <div key={i} className={`absolute inset-y-0 ${p.cls}`} style={{ left: `${at}%`, width: `${Math.min(100 - at, pct(p.bytes))}%` }} />
+      })}
       {gpu !== null && <div className="absolute -inset-y-[3px] w-0.5 bg-zinc-200" style={{ left: `${gpu}%` }} />}
     </div>
   )
