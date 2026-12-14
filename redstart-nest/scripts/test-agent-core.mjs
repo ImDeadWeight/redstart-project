@@ -57,7 +57,7 @@ import {
   STAGNATION_LIMITS,
   repeatingTail,
 } from '../../shared/agent-core/stagnation.mjs'
-import { createWorkingState, WORKING_STATE_HEADER } from '../../shared/agent-core/working-state.mjs'
+import { createWorkingState, exportsOf, WORKING_STATE_HEADER } from '../../shared/agent-core/working-state.mjs'
 import { classifyToolCall } from '../../shared/agent-core/call-kind.mjs'
 import { continueAfterStuckNote } from '../../shared/agent-core/run-state.mjs'
 import { lookupGuidance, majorOf, newerThanKnown, manifestNote, KNOWN_MAJORS } from '../../shared/agent-core/lookup.mjs'
@@ -1841,6 +1841,43 @@ await test('working state: an error is closed when the same action succeeds; the
   for (let i = 0; i < 30; i++) ws.observe(search(`pattern${i}`), { ok: true, text: `match ${i} in a file that says something long enough to take room` })
   assert(ws.render().length <= 400, `${ws.render().length} characters`)
   assert(/pattern29/.test(ws.render()) && !/pattern0:/.test(ws.render()), 'the newest discoveries are kept')
+})
+
+await test('working state: what each written file exports, kept after its write call is trimmed', () => {
+  const ws = createWorkingState()
+  const derive = 'export function todayISO(): string {\n  return ""\n}\nexport const views = (projects: P[], tasksOf: (id: string) => T[]) => []\nexport interface Milestone { id: string }\nfunction hidden() {}\n'
+  const modal = '<script lang="ts">\n\tlet {\n\t\topen = $bindable(false),\n\t\ttitle,\n\t}: { open: boolean; title: string; onSubmit?: (d: FormData) => void } = $props();\n</script>\n'
+  const nest = "#[tauri::command]\npub async fn nest_request(\n    shell: State<'_, Shell>,\n    path: String,\n) -> Result<(), String> {}\npub struct Shell {}\nfn private() {}\n"
+  ws.observe(write('src/lib/derive.ts'), { ok: true, writes: [{ path: 'src/lib/derive.ts', isNew: true, after: derive }] })
+  ws.observe(write('src/lib/Modal.svelte'), { ok: true, writes: [{ path: 'src/lib/Modal.svelte', isNew: true, after: modal }] })
+  ws.observe(write('shell/src/nest.rs'), { ok: true, writes: [{ path: 'shell/src/nest.rs', isNew: true, after: nest }] })
+  const text = ws.render()
+  assert(/src\/lib\/derive\.ts: todayISO\(\), views\(projects, tasksOf\), interface Milestone/.test(text), text)
+  assert(/src\/lib\/Modal\.svelte: props \{ open, title \}/.test(text), text)
+  assert(/shell\/src\/nest\.rs: nest_request\(shell, path\), struct Shell/.test(text), text)
+  assert(!/hidden|private/.test(text), 'only what is exported')
+  eq(ws.facts().files[0], { path: 'src/lib/derive.ts', state: 'created', exports: 'todayISO(), views(projects, tasksOf), interface Milestone' }, 'facts carry them')
+
+  // An edit whose resulting text is unknown (call-kind marks its arguments with NUL): unknown, not stale.
+  ws.observe(write('src/lib/derive.ts'), { ok: true, writes: [{ path: 'src/lib/derive.ts', after: 'edit_file\u0000{}' }] })
+  assert(!/derive\.ts: /.test(ws.render()), ws.render())
+  // Deleted: gone from the exports.
+  ws.observe(write('shell/src/nest.rs'), { ok: true, writes: [{ path: 'shell/src/nest.rs', isDeleted: true, after: '' }] })
+  assert(!/nest_request/.test(ws.render()), ws.render())
+})
+
+await test('working state: exports by language, names alone when the signatures do not fit, and the record under its cap', () => {
+  eq(exportsOf('jobs.py', 'def run(a, b=1):\n    pass\nclass Job:\n    pass\ndef _private():\n    pass\n'), 'run(a, b), class Job', 'Python: public top-level defs and classes')
+  eq(exportsOf('notes.md', '# export function x() {}'), '', 'not source')
+  eq(exportsOf('a.ts', "export { a, b as c, type D }\nexport default {}\n"), 'a, c, D, default', 'export lists and a default')
+  const many = Array.from({ length: 30 }, (_, i) => `export function helperNumber${i}(first: string, second: number) {}`).join('\n')
+  const line = exportsOf('big.ts', many)
+  assert(/^helperNumber0, helperNumber1, /.test(line) && / \+\d+ more$/.test(line), line)
+  const ws = createWorkingState()
+  for (let i = 0; i < 20; i++) ws.observe(write(`src/f${i}.ts`), { ok: true, writes: [{ path: `src/f${i}.ts`, isNew: true, after: many }] })
+  const text = ws.render()
+  assert(text.length <= 1600, `${text.length} characters`)
+  assert(/src\/f19\.ts: helperNumber0/.test(text) && !/src\/f0\.ts: /.test(text), 'the newest files keep their exports')
 })
 
 console.log('\n-- call kinds (call-kind.mjs) --')

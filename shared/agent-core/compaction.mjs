@@ -123,7 +123,7 @@ const FACT_LINES = 12;
  * @param {import('./types').RunFacts | null | undefined} facts
  */
 function recordedFacts(facts) {
-	const files = (facts?.files ?? []).slice(-FACT_LINES).map((f) => `- ${f.path} (${f.state})`);
+	const files = (facts?.files ?? []).slice(-FACT_LINES).map((f) => `- ${f.path} (${f.state})${f.exports ? `: exports ${f.exports}` : ''}`);
 	const errors = (facts?.errors ?? []).slice(-FACT_LINES).map((e) => `- ${e}`);
 	if (!files.length && !errors.length) return '';
 	const parts = ['Recorded by the app during this run (exact; keep the files under "Files and artifacts" and the errors under "Open questions"):'];
