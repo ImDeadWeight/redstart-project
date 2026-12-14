@@ -10,16 +10,29 @@
 //
 //   preset         upstream llama.cpp     TurboQuant+ binary (custom path)
 //   conservative   K q8_0  V q8_0         K q8_0  V turbo4
-//   balanced       K q8_0  V q4_0         K q8_0  V turbo3
+//   balanced       K q8_0  V q8_0         K q8_0  V turbo3
 //   aggressive     K q4_0  V q4_0         K q8_0  V turbo2
 //
 // Roughly, against the f16 default (K+V together): q8_0/q8_0 holds ~1.9x the
-// context, q8_0/q4_0 ~2.5x, q4_0/q4_0 ~3.5x. The turbo V types squeeze V
-// further (turbo3 ~3.5 bits a value), so a TurboQuant+ binary gains a little
-// on top. The rule from the fork's papers is kept where it can be: K stays
-// q8_0 and only V drops. Upstream has nothing below q4_0 for V, so its
-// aggressive tier is the one place K goes down too — which is why the UI
-// tells you to check answers on your model there.
+// context, q4_0/q4_0 ~3.5x. The turbo V types squeeze V further (turbo3 ~3.5
+// bits a value), so a TurboQuant+ binary gains on top. The rule from the
+// fork's papers is kept where it can be: K stays q8_0 and only V drops.
+//
+// UPSTREAM K AND V ARE ALWAYS THE SAME TYPE. Balanced was once K q8_0 / V
+// q4_0 there, and that was a speed trap on the GPUs most people have:
+//   - CUDA: ggml-org's release builds compile flash-attention kernels for
+//     matching pairs only (GGML_CUDA_FA_QUANTS defaults to q4_0-q4_0,
+//     q8_0-q8_0, f16-f16, bf16-bf16, f8_e4m3-f8_e4m3). A mixed pair converts
+//     the whole cache to f16 on every token (ggml-cuda/fattn.cu logs "no
+//     FlashAttention vector kernel compiled ... (slow)"); older builds ran
+//     the op on the CPU instead. The cost grows with the context: an RTX 3070
+//     ran a 9B model at 17 t/s with 64K of context (user, 2026-12-14).
+//   - Metal: supports_op refuses flash attention when K and V types differ
+//     (ggml-metal-device.m), so the op runs on the CPU.
+// So upstream has no middle tier: Balanced is q8_0/q8_0 like Light, and only
+// a TurboQuant+ binary, whose kernels are built for its mixed pairs, tells
+// the two apart. Aggressive is the one place K goes down too — which is why
+// the UI tells you to check answers on your model there.
 //
 // A quantized V cache needs flash attention. Both builds' default
 // `--flash-attn auto` turns it on by itself for a quantized V cache, so
@@ -36,7 +49,7 @@
 
 export const KV_CACHE_PRESETS = {
   conservative: { upstream: { k: 'q8_0', v: 'q8_0' }, turbo: { k: 'q8_0', v: 'turbo4' } },
-  balanced:     { upstream: { k: 'q8_0', v: 'q4_0' }, turbo: { k: 'q8_0', v: 'turbo3' } },
+  balanced:     { upstream: { k: 'q8_0', v: 'q8_0' }, turbo: { k: 'q8_0', v: 'turbo3' } },
   aggressive:   { upstream: { k: 'q4_0', v: 'q4_0' }, turbo: { k: 'q8_0', v: 'turbo2' } },
 }
 

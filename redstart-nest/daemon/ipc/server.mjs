@@ -39,7 +39,8 @@ import { startRun, appendLine, endRun } from '../process-log.mjs'
 import { chooseChatTemplate } from '../chat-template-choice.mjs'
 import { resolveProjector } from '../projector.mjs'
 import { resolveKvCache } from '../kv-cache.mjs'
-import { probeServerHelp, resolveMmap } from '../server-help.mjs'
+import { createRunDiagnostics } from '../server-diagnostics.mjs'
+import { probeServerHelp, resolveMmap, resolveVerbosity } from '../server-help.mjs'
 import { getUpstreamPort, setUpstreamPort, beginModelSuspension, endModelSuspension, completionsInFlight } from '../completion-activity.mjs'
 
 // EMA smoothing factor for the tokens/sec readout (moved here with its sole
@@ -73,7 +74,7 @@ export async function generateLlamaCommand(config, { buildArgs, resolveBinary, e
   try { binaryPath = resolveBinary?.() ?? null } catch { binaryPath = null }
   const help = await probeServerHelp(binaryPath, { execFileAsync })
   const resolved = resolveKvCache(resolveProjector(chooseChatTemplate(config).config).config, help.cacheTypes).config
-  const args = buildArgs(resolveMmap(resolved, help.mmapOffFlag).config)
+  const args = buildArgs(resolveVerbosity(resolveMmap(resolved, help.mmapOffFlag).config, help.traceVerbosity))
   return `${serverBinaryName()} ${args.join(' ')}`
 }
 
@@ -164,11 +165,18 @@ function spawnLlama(config, deps, binaryPath, help = null) {
   // mmap-off flag this binary spells (see server-help.mjs).
   const kv = resolveKvCache(projector.config, help?.cacheTypes ?? null)
   const mmap = resolveMmap(kv.config, help?.mmapOffFlag ?? null)
-  const spawnArgs = buildArgs(mmap.config, true)
+  // Then the log level the diagnostics need, when the binary offers it
+  // (server-help.mjs resolveVerbosity; server-diagnostics.mjs reads the lines).
+  const logged = resolveVerbosity(mmap.config, help?.traceVerbosity ?? false)
+  const spawnArgs = buildArgs(logged, true)
 
   // --- Piped mode (in-app log + token tracking) ---
   serverState.ema = 0
   serverState.lastError = null
+  // What this run's log says about speed and memory, for redstart_info
+  // (server-diagnostics.mjs). Replaced at each launch, kept after an exit.
+  const diagnostics = createRunDiagnostics()
+  serverState.diagnostics = diagnostics
   // cwd = binary dir so Windows DLL search finds companion DLLs.
   // detached (POSIX only) puts the child in its own process group, so
   // killByPid's negative-pid signal in process-supervision.mjs reaches
@@ -215,6 +223,7 @@ function spawnLlama(config, deps, binaryPath, help = null) {
         tail.push(line)
         if (tail.length > FAILURE_TAIL_LINES) tail.shift()
       }
+      diagnostics.observe(line)
       const tps = parseEvalTokensPerSec(line)
       if (tps !== null) {
         serverState.ema = serverState.ema === 0 ? tps : EMA_ALPHA * tps + (1 - EMA_ALPHA) * serverState.ema

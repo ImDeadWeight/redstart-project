@@ -4,6 +4,26 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2026-12-14
+
+`redstart_info` now reports what llama-server's own log says about the running model, so "why is it slow?" is answered from this machine's measurements:
+
+- **New `daemon/server-diagnostics.mjs`.** `spawnLlama` feeds it every log line, beside the tokens/s parser. It records, for each launch:
+  - layers on the GPU, and each GPU's free memory at load against what the weights, the context cache and working memory take;
+  - the context cache's cells and K/V types, and how many conversations share it;
+  - whether flash attention is on, and the graph splits;
+  - the last 20 replies: reading and writing speed, plus how full the context was for each;
+  - known warnings: the slow f16 fallback for a mixed K/V pair, the GPU running out of memory, `--fit` failing, a request longer than the context, a context longer than the model was trained for (or capped by llama-server).
+  The record survives the process exiting, until the next launch.
+- **Findings, not flags.** The diagnostics turn into plain findings that name a launcher setting (context, Memory saving, a smaller file), never a llama-server flag; a test checks that. They also cover layers on the CPU, a nearly full GPU (on Windows with CUDA, with the warning that the driver silently borrows system RAM), and replies slowing as the conversation grows.
+- **Where it shows.** A new `diagnostics` topic (speed, slow, offload, layers, crash, cut off…) adds the full section. Problems also reach the always-shown summary as one "Worth checking:" line, so a model can notice them even when it was asked about something else. Everyone sees the section; the reply-by-reply list is for administrators.
+- **`-lv 4` on launch.** b13002 prints libllama's load facts (layers, buffers, cache, flash attention, splits) only at trace verbosity. A real run of the b13002 CPU build showed that at the default 3 only the reply timings and warnings appear. `server-help.mjs` now reads whether `--help` lists "4: trace" under `--log-verbosity`, and `resolveVerbosity` adds `-lv 4` when it does, before the extra flags, so an admin's own `-lv` still wins. The cost is about 250 lines at load and a few more per reply in the run log.
+- The patterns come from b13002's source and were checked against a real run of its CPU build on a generated two-layer model. That run caught three things: the build line has no colon, flash attention is reported as configured when a quantized V cache forces it on, and AMX repacked weights are CPU memory. The GPU lines (`using device`, CUDA buffers, the fallback warning) are from the source only; no GPU was available.
+- Tests: new `test-server-diagnostics` (in CI and `test:security`), `test-redstart-info` (the topic, the summary line, who sees the reply list), `test-server-help` (the verbosity probe and the admin override), `test-chat-template-choice` (the launch's config chain).
+
+- **Balanced memory saving is now K q8_0 / V q8_0 with the bundled llama.cpp (was K q8_0 / V q4_0).** On an RTX 3070 (8 GB), a 9B model with a 64K context ran at 17 t/s under a Balanced profile that the assistant had proposed. Mixed K/V cache types are slow on the GPUs most people have. ggml-org's CUDA release builds compile flash-attention kernels only for matching pairs (`GGML_CUDA_FA_QUANTS` defaults to q4_0-q4_0, q8_0-q8_0, f16-f16, bf16-bf16, f8_e4m3-f8_e4m3). A mixed pair converts the whole cache to f16 on every token (`fattn.cu` logs "no FlashAttention vector kernel compiled ... (slow)"), or ran on the CPU in older builds. Metal refuses flash attention outright when the two types differ. The cost grows with the context. Upstream presets now always use one type for K and V, so Balanced holds about 1.9× the f16 context there (the same as Light) instead of 2.5×, and the fit calculator costs it that way. A TurboQuant+ binary keeps its own mixed mapping (q8_0/turbo3). Profiles saved earlier with Balanced keep their context but now use a little more GPU memory; llama-server's `--fit` adjusts the layers at launch.
+- Tests: `test-kv-cache` (a new invariant: upstream K and V are always one type), `test-fit-calc`, `test-fit-probe`.
+
 ## 2026-12-13
 
 Launch profiles and Check fit now read the same numbers:
@@ -23,7 +43,8 @@ The fit calculator was checked against real files (Ornith 9B and Qwen4-35B-A3B o
 - **The approval card waits for the measurement.** The card's summary is synchronous, so a tool may now `prepare` its slow inputs first; the approval preview, the MCP gate and the task runner's gate all run it before the card is drawn.
 - **`redstart_info` reports the models drive.** Free space and whether it is an SSD or a hard disk (Get-PhysicalDisk, lsblk, diskutil), never its path; a hard disk gets a load-time warning.
 - **Tokens per minute counted prompt processing.** The `eval time` match also caught `prompt eval time`, so a long prompt's fast prefill showed as generation speed. The parser (`daemon/eval-speed.mjs`) now skips the prompt line.
-- Tests: `test-fit-calc`, `test-fit-probe` (new), `test-launch-profile`, `test-approvals`, `test-redstart-info`, `test-disk-info` (new), `test-eval-speed` (new), `test-packaging`.
+- Tests: `test-fit-calc`, `test-fit-probe` (new), `test-launch-profile`, `test-approvals`, `test-redstart-info`, `test-disk-info` (new), `test-eval-speed` (new), `test-packaging`.
+
 The Hugging Face browser judged a download by its size alone: a file set larger than RAM drew a grey bar, so Qwen4-35B-A3B (a 34 GB Q4 download on a 31 GB machine) looked too big though it runs well there. Its size hides an 11 GB n-gram table llama-server reads from disk, and experts that can sit in RAM. Only the file's tensor list says that, so the browser can now read it before downloading:
 
 - **Check fit on each size.** `daemon/hub-fit.mjs` reads that size's GGUF headers from Hugging Face with range requests: 4 MB first, doubling until the tensor list ends (about 20 MB for Qwen4, which has a large tokenizer), capped at 64 MB a file, held in memory only. Same host policy as downloads, and each file's size comes from the server's `Content-Range`. A result is kept per repo revision and size; a failure is not. On a click only, like Connect.

@@ -30,7 +30,7 @@ Your current settings are kept when Nest closes, whether or not a profile holds 
 |---|---|---|
 | Model | Model → Your models | Which GGUF file answers. |
 | Memory for each conversation (context size) | Model → How it runs | How much text the model holds at once, in tokens (a token is about 3/4 of a word). More lets it read longer documents and use more tools, and uses more GPU memory. |
-| Memory saving (KV cache) | Model → How it runs | Compresses the conversation memory. Balanced holds about 2.5 times more with almost no loss. |
+| Memory saving (KV cache) | Model → How it runs | Compresses the conversation memory. Light and Balanced hold about twice as much with almost no loss (with the bundled llama.cpp they are the same); Maximum holds about 3.5 times as much. Nest keeps the two halves of the cache the same type, because NVIDIA and Apple GPUs slow down a lot when they differ. |
 | Batch size | Advanced settings | How much text is read in one step. Larger is faster at reading long prompts and uses more memory. |
 | Reply limit | Advanced settings | The longest one reply may be. Blank is 16384 tokens; 0 is no limit. |
 | Threads | Advanced settings | How many CPU cores work on the model. Physical cores are best; more than about 12 rarely helps. |

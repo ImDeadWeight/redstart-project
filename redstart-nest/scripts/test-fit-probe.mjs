@@ -101,7 +101,7 @@ await test('measured: figures that do not add up are refused', () => {
 await test('arguments: the slots and verbosity always, cache types and --cpu-moe when asked', () => {
   eq(fp.plannerArgs({ modelPath: 'E:\\m.gguf', ctx: 4096, kv: null }), ['-m', 'E:\\m.gguf', '-c', '4096', '-np', '4', '-lv', '4'], 'plain')
   eq(fp.plannerArgs({ modelPath: 'm', ctx: 65536, kv: { k: 'q8_0', v: 'q4_0' }, cpuMoe: true }).slice(-5), ['-ctk', 'q8_0', '-ctv', 'q4_0', '--cpu-moe'], 'all')
-  eq(fp.launchCacheTypes('balanced', null), { k: 'q8_0', v: 'q4_0' }, 'balanced, binary unknown: upstream')
+  eq(fp.launchCacheTypes('balanced', null), { k: 'q8_0', v: 'q8_0' }, 'balanced, binary unknown: upstream')
   eq(fp.launchCacheTypes('balanced', new Set(['q8_0', 'turbo3'])), { k: 'q8_0', v: 'turbo3' }, 'a TurboQuant+ binary')
   eq(fp.launchCacheTypes('off', null), null, 'off: f16, no flags')
 })
@@ -251,7 +251,7 @@ await test('readers: the planner beside the binary, the launch\'s cache types, M
   eq(r.measured('M', 'balanced', meta), null, 'not before measure()')
   await r.measure('M', 'balanced', meta)
   eq(f.calls[0].cmd, planner, 'the sibling planner')
-  eq(f.calls[0].args.slice(-4), ['-ctk', 'q8_0', '-ctv', 'q4_0'], 'balanced, upstream mapping')
+  eq(f.calls[0].args.slice(-4), ['-ctk', 'q8_0', '-ctv', 'q8_0'], 'balanced, upstream mapping')
   eq(f.calls.length, 3, 'MoE: three passes')
   eq(r.measured('M', 'balanced', meta)?.weightsBytes, 22724 * MiB, 'then measured')
   eq(r.measured('M', 'aggressive', meta), null, 'another preset is another measurement')

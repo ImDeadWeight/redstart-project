@@ -17,6 +17,7 @@ initPaths({ config: 'unused-by-server-help/config', capabilityBase: 'unused-by-s
 
 const {
   MMAP_OFF_ARGS, parseMmapOffFlag, resolveMmap, probeServerHelp, clearServerHelpProbes,
+  parseTraceVerbosity, resolveVerbosity,
 } = await import('../daemon/server-help.mjs')
 const { buildArgs } = await import('../daemon/llama-args.mjs')
 
@@ -55,6 +56,19 @@ const OLD_HELP = [
   '                                        (env: LLAMA_ARG_MMAP)',
   '-ctv,  --cache-type-v TYPE              KV cache data type for V',
   '                                        allowed values: f32, f16, bf16, q8_0, q4_0, q4_1, iq4_nl, q5_0, q5_1, turbo2, turbo3, turbo4',
+].join('\n')
+
+// As b13002's llama-server --help prints -lv (Linux CPU release build, 2026-12-14).
+const VERBOSITY_HELP = [
+  '-lv,   --verbosity, --log-verbosity N   Set the verbosity threshold. Messages with a higher verbosity will be',
+  '                                        ignored. Values:',
+  '                                         - 0: generic output',
+  '                                         - 1: error',
+  '                                         - 2: warning',
+  '                                         - 3: info',
+  '                                         - 4: trace (more info)',
+  '                                         - 5: debug',
+  '                                        (default: 3)',
 ].join('\n')
 
 const base = { modelPath: 'C:\\m.gguf', ctxSize: 4096, batchSize: 512, threads: 8, port: 19080, additionalArgs: '' }
@@ -141,6 +155,37 @@ await test('a failing binary is { null, null } and is retried next time', async 
     assert(h.cacheTypes === null && h.mmapOffFlag === null, JSON.stringify(h))
   }
   assert(n === 2, 'a failed probe was cached')
+})
+
+console.log('\n-- log verbosity for the diagnostics --')
+
+await test('a help listing "4: trace" under --log-verbosity offers it; others do not', async () => {
+  assert(parseTraceVerbosity(`${UPSTREAM_HELP}\n${VERBOSITY_HELP}`) === true, 'b13002 help')
+  assert(parseTraceVerbosity(UPSTREAM_HELP) === false, 'no -lv')
+  assert(parseTraceVerbosity(OLD_HELP) === false, 'old help')
+  assert(parseTraceVerbosity('--log-verbosity N   set it (default: 0)') === false, 'an -lv with other levels')
+  assert(parseTraceVerbosity(null) === false && parseTraceVerbosity('') === false, 'nothing')
+})
+
+await test('offered: the launch gets -lv 4 before the extra flags, so an admin\'s own -lv wins', async () => {
+  const args = buildArgs(resolveVerbosity({ ...base, additionalArgs: '-lv 2' }, true), true)
+  const at = args.indexOf('-lv')
+  assert(at !== -1 && args[at + 1] === '4', args.join(' '))
+  assert(args.lastIndexOf('-lv') > at && args[args.lastIndexOf('-lv') + 1] === '2', `the admin's -lv is not last: ${args.join(' ')}`)
+})
+
+await test('not offered, never resolved, or a crafted value: no -lv at all', async () => {
+  for (const cfg of [resolveVerbosity(base, false), base, { ...base, logVerbosity: 5 }, { ...base, logVerbosity: '4 --host 0.0.0.0' }]) {
+    const args = buildArgs(cfg, true)
+    assert(!args.includes('-lv'), `${JSON.stringify(cfg.logVerbosity)} → ${args.join(' ')}`)
+  }
+})
+
+await test('the probe reports it with the rest', async () => {
+  clearServerHelpProbes()
+  const execFileAsync = async () => ({ stdout: `${UPSTREAM_HELP}\n${VERBOSITY_HELP}`, stderr: '' })
+  const h = await probeServerHelp('/v/llama-server', { execFileAsync, statSync: fakeStat })
+  assert(h.traceVerbosity === true && h.mmapOffFlag === 'load-mode', JSON.stringify(h))
 })
 
 const failed = results.filter(r => !r.pass)

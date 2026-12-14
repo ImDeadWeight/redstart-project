@@ -307,14 +307,15 @@ await test('🔍 a question picks its sections by its words; "this server" picks
     const got = [...live.sectionsFor(q)].sort().join(',')
     assert(got === [...want].sort().join(','), `"${q}": got [${got}], expected [${want}]`)
   }
-  eq('why is it so slow', ['hardware'])
+  eq('why is it so slow', ['hardware', 'diagnostics'])
+  eq('why do replies get cut off', ['diagnostics'])
   eq('how much VRAM does my GPU have', ['hardware'])
   eq('which models do I have downloaded', ['models'])
   eq('how much disk space is left', ['models'])
   eq('what does my launch profile do', ['profiles'])
   eq('how do I set up HTTPS with DuckDNS', ['network'])
   eq('what does Memory saving do', [])
-  eq('tell me about this server', ['hardware', 'models', 'profiles', 'network'])
+  eq('tell me about this server', ['hardware', 'models', 'profiles', 'diagnostics', 'network'])
 })
 
 await test('without the daemon\'s readers there is no installation block (the docs half alone)', async () => {
@@ -458,6 +459,49 @@ await test('one hardware scan is shared by every reader, and the launcher\'s sca
   assert(hw.lastHardwareScan() === fresh, 'the launcher\'s scan did not replace the cached one')
   hw._resetHardwareCache()
 })
+
+console.log('\n-- diagnostics: what the llama-server log says --')
+
+{
+  const dx = await import('../daemon/server-diagnostics.mjs')
+  const P = '0.01.234.567 I '
+  const d = dx.createRunDiagnostics()
+  for (const l of [
+    `${P}llama_model_load_from_file_impl: using device CUDA0 (NVIDIA GeForce RTX 3060) (0000:01:00.0) - 11000 MiB free`,
+    `${P}load_tensors: offloaded 20/37 layers to GPU`,
+    `${P}load_tensors:        CUDA0 model buffer size =  3000.00 MiB`,
+    `${P}llama_kv_cache: size =  680.00 MiB ( 16384 cells,  36 layers,  4/1 seqs), K (q8_0):  340.00 MiB, V (q8_0):  340.00 MiB`,
+    `${P}slot print_timing: id  0 | task 3 | prompt eval time =    1200.00 ms /   900 tokens (    1.00 ms per token,   750.00 tokens per second)`,
+    `${P}slot print_timing: id  0 | task 3 |        eval time =    9000.00 ms /   200 tokens (   50.00 ms per token,     9.50 tokens per second)`,
+    `${P}slot      release: id  0 | task 3 | stop processing: n_tokens = 1100, truncated = 0`,
+  ]) d.observe(l)
+  const snap = d.snapshot()
+
+  await test('🔍 a speed question gets the diagnostics; problems reach the summary of any question', async () => {
+    live._setSources(fixtureSources({ server: async () => ({ running: true, health: 'ok', config: { ...secretProfile('Qwen3-8B-Q4_K_M.gguf'), ctxSize: 8192 }, diagnostics: snap }) }))
+    const slow = await asWho('why is it so slow', MEMBER)
+    for (const want of ['Diagnostics, from llama-server', 'Writing speed: 9.5 tokens/s', 'Layers on the GPU: 20 of 37', 'Problem: 20 of 37 layers are on the GPU']) {
+      assert(slow.includes(want), `missing "${want}"`)
+    }
+    assert(!slow.includes('Recent replies'), 'a member sees the reply-by-reply list')
+    const other = await asWho('what does Memory saving do', MEMBER)
+    const summary = other.split('\n\n')[1]
+    assert(summary.includes('Worth checking: 17 of 37 layers run on the CPU'), summary)
+    assert(!other.includes('Diagnostics, from'), 'the full section for a question not about it')
+    const admin = await asWho('why is it so slow', OWNER)
+    assert(admin.includes('Recent replies, newest last:') && admin.includes('1,100 tokens in the conversation'), 'an administrator sees the reply list')
+    const leak = /SEKRET-[\w-]+/.exec(admin)
+    assert(!leak, `"${leak?.[0]}" is in the output`)
+  })
+
+  await test('no model run yet: the diagnostics say so; no problems, no "Worth checking"', async () => {
+    live._setSources(fixtureSources({ server: async () => ({ running: false, health: null, config: null, diagnostics: null }) }))
+    const t = await asWho('why is it so slow', MEMBER)
+    assert(t.includes('Diagnostics: no model has run since Nest started'), t)
+    assert(!t.includes('Worth checking'), 'a problem with nothing measured')
+  })
+  live._setSources(fixtureSources())
+}
 
 live._setSources(null)
 

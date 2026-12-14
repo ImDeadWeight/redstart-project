@@ -42,6 +42,31 @@ export function parseMmapOffFlag(helpText) {
 }
 
 /**
+ * Whether a `llama-server --help` text offers -lv with a trace level (4).
+ * b13002 prints libllama's load facts (layers on the GPU, buffer sizes, the
+ * context cache, flash attention, graph splits) only at 4; at the default 3
+ * the log has the reply timings and little else, so server-diagnostics.mjs
+ * would have nothing to say about memory. Builds that print "4: trace" are
+ * the ones whose levels mean this; any other build keeps its default.
+ */
+export function parseTraceVerbosity(helpText) {
+  if (typeof helpText !== 'string' || !helpText) return false
+  return /--log-verbosity\b/.test(helpText) && /^\s*-\s*4:\s*trace\b/m.test(helpText)
+}
+
+/** The verbosity the diagnostics need. A constant: buildArgs emits nothing else. */
+export const DIAGNOSTIC_VERBOSITY = 4
+
+/**
+ * Set the run's log verbosity: `logVerbosity` is DIAGNOSTIC_VERBOSITY when the
+ * binary offers it, else null (its default). An admin's own -lv in the extra
+ * flags still wins: buildArgs puts those last.
+ */
+export function resolveVerbosity(config, traceVerbosity) {
+  return { ...config, logVerbosity: traceVerbosity ? DIAGNOSTIC_VERBOSITY : null }
+}
+
+/**
  * Apply a profile's noMmap: returns the config with `mmapOffFlag` set (a
  * MMAP_OFF_ARGS key, or null for "decided: no flag") and a line for the run
  * log, or null when memory-mapping was not asked to be off. `flag` is
@@ -66,12 +91,12 @@ const probeCache = new Map()
 export function clearServerHelpProbes() { probeCache.clear() }
 
 /**
- * Ask a llama-server binary what it accepts: { cacheTypes, mmapOffFlag },
+ * Ask a llama-server binary what it accepts: { cacheTypes, mmapOffFlag, traceVerbosity },
  * either of which may be null when its help does not say. Never throws; an
  * unreadable binary is { cacheTypes: null, mmapOffFlag: null }.
  */
 export async function probeServerHelp(binaryPath, { execFileAsync, statSync = fs.statSync } = {}) {
-  const unknown = { cacheTypes: null, mmapOffFlag: null }
+  const unknown = { cacheTypes: null, mmapOffFlag: null, traceVerbosity: false }
   if (!binaryPath || typeof execFileAsync !== 'function') return unknown
   let key
   try {
@@ -91,7 +116,7 @@ export async function probeServerHelp(binaryPath, { execFileAsync, statSync = fs
     // A non-zero exit still carries the output on the error object.
     text = `${err?.stdout ?? ''}\n${err?.stderr ?? ''}`
   }
-  const help = { cacheTypes: parseCacheTypes(text), mmapOffFlag: parseMmapOffFlag(text) }
+  const help = { cacheTypes: parseCacheTypes(text), mmapOffFlag: parseMmapOffFlag(text), traceVerbosity: parseTraceVerbosity(text) }
   // Only a definite answer is remembered; a failed probe is retried next launch.
   if (help.cacheTypes || help.mmapOffFlag) probeCache.set(key, help)
   return help

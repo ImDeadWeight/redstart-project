@@ -91,11 +91,11 @@ await test('no --cache-type-v entry, empty or non-string input → null', async 
 
 console.log('\n-- preset mapping --')
 
-await test('upstream binary: q8_0/q8_0, q8_0/q4_0, q4_0/q4_0', async () => {
+await test('upstream binary: q8_0/q8_0, q8_0/q8_0, q4_0/q4_0', async () => {
   const s = parseCacheTypes(UPSTREAM_HELP)
   const got = ['conservative', 'balanced', 'aggressive'].map(p => kvCacheTypes(p, s))
   assert(got.every(g => g.codec === 'upstream'), JSON.stringify(got))
-  assert(got.map(g => `${g.k}/${g.v}`).join(' ') === 'q8_0/q8_0 q8_0/q4_0 q4_0/q4_0', JSON.stringify(got))
+  assert(got.map(g => `${g.k}/${g.v}`).join(' ') === 'q8_0/q8_0 q8_0/q8_0 q4_0/q4_0', JSON.stringify(got))
 })
 
 await test('TurboQuant+ binary: K stays q8_0, V turbo4/turbo3/turbo2', async () => {
@@ -107,7 +107,13 @@ await test('TurboQuant+ binary: K stays q8_0, V turbo4/turbo3/turbo2', async () 
 
 await test('unknown binary (probe failed) falls back to the upstream types', async () => {
   const g = kvCacheTypes('balanced', null)
-  assert(g.codec === 'upstream' && g.k === 'q8_0' && g.v === 'q4_0', JSON.stringify(g))
+  assert(g.codec === 'upstream' && g.k === 'q8_0' && g.v === 'q8_0', JSON.stringify(g))
+})
+
+await test('upstream K and V are always one type (stock CUDA builds and Metal have no fast mixed-pair kernels)', async () => {
+  for (const [name, p] of Object.entries(KV_CACHE_PRESETS)) {
+    assert(p.upstream.k === p.upstream.v, `${name}: K ${p.upstream.k} / V ${p.upstream.v}`)
+  }
 })
 
 await test('off / missing / unknown preset → no cache types', async () => {
@@ -132,10 +138,10 @@ await test('the launch config carries the resolved types into -ctk/-ctv', async 
   assert(/turbo3/.test(logLine) && /TurboQuant\+/.test(logLine), logLine)
 })
 
-await test('upstream binary: balanced launches with -ctv q4_0, never a turbo type', async () => {
+await test('upstream binary: balanced launches with -ctk q8_0 -ctv q8_0 (one type), never a turbo type', async () => {
   const { config } = resolveKvCache({ ...base, kvCache: 'balanced' }, parseCacheTypes(UPSTREAM_HELP))
   const args = buildArgs(config, true)
-  assert(flagValue(args, '-ctv') === 'q4_0', args.join(' '))
+  assert(flagValue(args, '-ctk') === 'q8_0' && flagValue(args, '-ctv') === 'q8_0', args.join(' '))
   assert(!args.some(a => /^turbo/.test(a)), args.join(' '))
 })
 
