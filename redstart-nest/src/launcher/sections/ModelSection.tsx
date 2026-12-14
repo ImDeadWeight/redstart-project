@@ -43,7 +43,7 @@ const CONTEXT_PRESETS: { value: number; label: string }[] = [
 const KV_HELP: Record<NonNullable<LlamaConfig['kvCache']>, string> = {
   off: 'Full-precision cache. Uses the most GPU memory, so it holds the least conversation.',
   conservative: 'Holds about twice as much conversation, nearly identical to full precision.',
-  balanced: 'Holds about 2.5 times more conversation, with almost no loss in quality.',
+  balanced: 'Holds about twice as much conversation, nearly identical to full precision. With the bundled llama.cpp it is the same as Light; a TurboQuant+ binary saves more.',
   aggressive: 'Holds about 3.5 times more. Check the answers on your model.',
 }
 

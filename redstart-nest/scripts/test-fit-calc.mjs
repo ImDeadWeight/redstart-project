@@ -93,8 +93,8 @@ await test('KV per token: f16, and each preset at the larger of its two mappings
   eq(fc.kvBytesPerToken(g, undefined), 147456, 'absent = f16')
   // conservative: upstream q8_0/q8_0 = 288 x 128 x 2.125 = 78,336; turbo q8_0/turbo4 smaller
   eq(fc.kvBytesPerToken(g, 'conservative'), 78336, 'conservative')
-  // balanced: upstream q8_0/q4_0 = 288 x 128 x (1.0625 + 0.5625) = 59,904; turbo q8_0/turbo3 = 288 x 128 x 1.5625 = 57,600
-  eq(fc.kvBytesPerToken(g, 'balanced'), 59904, 'balanced')
+  // balanced: upstream q8_0/q8_0 = 78,336 (one type for K and V, kv-cache.mjs); turbo q8_0/turbo3 = 288 x 128 x 1.5625 = 57,600
+  eq(fc.kvBytesPerToken(g, 'balanced'), 78336, 'balanced')
   // aggressive: upstream q4_0/q4_0 = 41,472; turbo q8_0/turbo2 = 288 x 128 x 1.4375 = 52,992 → the turbo one
   eq(fc.kvBytesPerToken(g, 'aggressive'), 52992, 'aggressive')
 })
@@ -102,7 +102,7 @@ await test('KV per token: f16, and each preset at the larger of its two mappings
 await test('footprint at 32k, balanced (Qwen3-4B on a GPU)', () => {
   const g = fc.modelGeometry(QWEN3_4B)
   const f = fc.estimateFootprint({ weightsBytes: W_4B, geometry: g, ctx: 32768, kvCache: 'balanced', gpu: true })
-  eq(f.kvBytes, 32768 * 59904, 'kv')
+  eq(f.kvBytes, 32768 * 78336, 'kv')
   eq(f.computeBytes, 512 * 151936 * 4 + 256 * MiB, 'compute')
   eq(f.overheadBytes, 400 * MiB, 'overhead')
   eq(f.recurrentBytes, 0, 'no recurrent state')
@@ -165,7 +165,8 @@ await test('end to end: Qwen3-4B at 256k on a 3060 is reduced to stay on the GPU
   const r = fc.fitContext({ weightsBytes: W_4B, geometry: fc.modelGeometry(QWEN3_4B), hw: HW_3060, kvCache: 'balanced', targetCtx: 262144, trainedCtx: 262144 })
   assert(r.reasons.includes('ctx-reduced-to-fit'), `reasons: ${r.reasons}`)
   assert(r.verdict === 'tight' || r.verdict === 'comfortable', r.verdict)
-  assert(r.ctx >= 131072 && r.ctx < 262144, `ctx ${r.ctx}`)
+  // Balanced is q8_0/q8_0 upstream (kv-cache.mjs), so about 108k stays on the GPU
+  assert(r.ctx >= 98304 && r.ctx < 262144, `ctx ${r.ctx}`)
   assert(r.reasons.includes('kv-dominates'), 'kv dominates at this size')
 })
 

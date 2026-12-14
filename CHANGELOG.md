@@ -4,6 +4,11 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2026-12-14
+
+- **Balanced memory saving is now K q8_0 / V q8_0 with the bundled llama.cpp (was K q8_0 / V q4_0).** On an RTX 3070 (8 GB), a 9B model with a 64K context ran at 17 t/s under a Balanced profile that the assistant had proposed. Mixed K/V cache types are slow on the GPUs most people have. ggml-org's CUDA release builds compile flash-attention kernels only for matching pairs (`GGML_CUDA_FA_QUANTS` defaults to q4_0-q4_0, q8_0-q8_0, f16-f16, bf16-bf16, f8_e4m3-f8_e4m3). A mixed pair converts the whole cache to f16 on every token (`fattn.cu` logs "no FlashAttention vector kernel compiled ... (slow)"), or ran on the CPU in older builds. Metal refuses flash attention outright when the two types differ. The cost grows with the context. Upstream presets now always use one type for K and V, so Balanced holds about 1.9× the f16 context there (the same as Light) instead of 2.5×, and the fit calculator costs it that way. A TurboQuant+ binary keeps its own mixed mapping (q8_0/turbo3). Profiles saved earlier with Balanced keep their context but now use a little more GPU memory; llama-server's `--fit` adjusts the layers at launch.
+- Tests: `test-kv-cache` (a new invariant: upstream K and V are always one type), `test-fit-calc`, `test-fit-probe`.
+
 ## 2026-12-13
 
 Launch profiles and Check fit now read the same numbers:
@@ -23,7 +28,8 @@ The fit calculator was checked against real files (Ornith 9B and Qwen4-35B-A3B o
 - **The approval card waits for the measurement.** The card's summary is synchronous, so a tool may now `prepare` its slow inputs first; the approval preview, the MCP gate and the task runner's gate all run it before the card is drawn.
 - **`redstart_info` reports the models drive.** Free space and whether it is an SSD or a hard disk (Get-PhysicalDisk, lsblk, diskutil), never its path; a hard disk gets a load-time warning.
 - **Tokens per minute counted prompt processing.** The `eval time` match also caught `prompt eval time`, so a long prompt's fast prefill showed as generation speed. The parser (`daemon/eval-speed.mjs`) now skips the prompt line.
-- Tests: `test-fit-calc`, `test-fit-probe` (new), `test-launch-profile`, `test-approvals`, `test-redstart-info`, `test-disk-info` (new), `test-eval-speed` (new), `test-packaging`.
+- Tests: `test-fit-calc`, `test-fit-probe` (new), `test-launch-profile`, `test-approvals`, `test-redstart-info`, `test-disk-info` (new), `test-eval-speed` (new), `test-packaging`.
+
 The Hugging Face browser judged a download by its size alone: a file set larger than RAM drew a grey bar, so Qwen4-35B-A3B (a 34 GB Q4 download on a 31 GB machine) looked too big though it runs well there. Its size hides an 11 GB n-gram table llama-server reads from disk, and experts that can sit in RAM. Only the file's tensor list says that, so the browser can now read it before downloading:
 
 - **Check fit on each size.** `daemon/hub-fit.mjs` reads that size's GGUF headers from Hugging Face with range requests: 4 MB first, doubling until the tensor list ends (about 20 MB for Qwen4, which has a large tokenizer), capped at 64 MB a file, held in memory only. Same host policy as downloads, and each file's size comes from the server's `Content-Range`. A result is kept per repo revision and size; a failure is not. On a click only, like Connect.
