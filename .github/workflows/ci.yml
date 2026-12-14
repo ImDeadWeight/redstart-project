@@ -285,6 +285,9 @@ jobs:
       - name: "Tokens/min: generation speed only, never prompt processing"
         run: node scripts/test-eval-speed.mjs
 
+      - name: "Server diagnostics: llama-server's log read into layers, memory, cache, speed and findings"
+        run: node scripts/test-server-diagnostics.mjs
+
       - name: "Models drive: free space and SSD or hard disk, on every OS"
         run: node scripts/test-disk-info.mjs
 

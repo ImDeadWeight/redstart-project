@@ -19,8 +19,9 @@
 // a profile or to the LAN status later stays out until someone writes it in
 // here. test-redstart-info.mjs plants a secret in every field and checks.
 //
-// WHO SEES WHAT (U6). Hardware, models on disk and the running model are for
-// everyone: the chat model picker already shows the models, and hardware is
+// WHO SEES WHAT (U6). Hardware, models on disk, the running model and what
+// its log says about speed and memory (server-diagnostics.mjs; the
+// reply-by-reply list is for administrators) are for everyone: the chat model picker already shows the models, and hardware is
 // the answer to "why is it slow". Launch profiles and the network are for
 // administrators; anyone else is told they exist and who can see them, so a
 // model does not conclude the feature is missing.
@@ -34,6 +35,7 @@
 import * as path from 'path'
 import { readGgufGeneral } from './gguf-meta.mjs'
 import { BEACON_PORT } from './ports.mjs'
+import { findings as diagnosticFindings, formatDiagnostics } from './server-diagnostics.mjs'
 
 /** How long a reader waits on a hardware scan nobody has run yet. The scan goes on, and the next call has it. */
 export const HARDWARE_WAIT_MS = 4000
@@ -80,6 +82,8 @@ const TOPICS = {
   hardware: /\b(gpus?|vram|graphics|cuda|vulkan|metal|rocm|cpus?|processor|cores?|threads?|ram|hardware|specs?|slow|slowly|speed|fast|faster|performance|tokens? per second)\b/i,
   models: /\b(models?|gguf|downloaded|download|quant\w*|context|loaded|running|load|vision|disk|drive|storage|space|ssd|hdd)\b/i,
   profiles: /\b(profiles?|presets?|launch settings|launcher settings)\b/i,
+  // What llama-server's log says about this run (server-diagnostics.mjs).
+  diagnostics: /\b(slow\w*|speed|fast\w*|performance|tokens? per second|t\/s|tok\/s|lag\w*|sluggish|diagnos\w*|troubleshoot\w*|crash\w*|errors?|out of memory|oom|offload\w*|layers?|flash attention|kv cache|context cache|gpu memory|stuck|freez\w*|hang\w*|stops?|cut off|truncat\w*)\b/i,
   network: /\b(network|lan|wi-?fi|https?|tls|certificate|cert|caddy|address|url|domain|duckdns|desec|discover\w*|connect\w*|phone|twig|port|firewall|reach\w*|remote\w*|outside|internet)\b/i,
 }
 const WHOLE = /\b(this (server|installation|install|machine|computer|pc|laptop|box|setup|nest)|my (server|installation|install|setup|nest|machine|computer|pc|laptop)|what do i have|status)\b/i
@@ -205,6 +209,12 @@ export function summaryLines(state, { admin }) {
     if (ram || hw.cpu?.name) lines.push(`CPU and memory: ${[hw.cpu?.name, hw.cpu?.cores ? `${hw.cpu.cores} cores` : null, ram].filter(Boolean).join(', ')}.`)
   }
   lines.push(serverPhrase(state.server, { admin }))
+  // Problems llama-server's log shows, named in a few words even when the
+  // question was not about speed, so a model can notice them.
+  const problems = diagnosticFindings(state.server?.diagnostics ?? null).filter((f) => f.level === 'warn')
+  if (problems.length) {
+    lines.push(`Worth checking: ${problems.slice(0, 2).map((f) => f.short).join('; ')}${problems.length > 2 ? `; and ${problems.length - 2} more` : ''} (ask about speed or diagnostics for details).`)
+  }
   return lines
 }
 
@@ -342,6 +352,12 @@ export function formatInstallation(state, { sections, admin }) {
   if (sections.has('hardware')) {
     const h = hardwareSection(state.hardware)
     if (h) blocks.push(h)
+  }
+  if (sections.has('diagnostics')) {
+    const srv = state.server
+    blocks.push(srv
+      ? formatDiagnostics(srv.diagnostics ?? null, { running: !!srv.running, detail: admin })
+      : 'Diagnostics: the server state could not be read.')
   }
   if (sections.has('models')) blocks.push(modelsSection(state.models, state.modelsDisk))
   if (admin) {

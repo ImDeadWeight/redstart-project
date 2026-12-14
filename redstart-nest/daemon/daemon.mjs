@@ -123,7 +123,7 @@ const DEFAULT_HOST = {
 // gateway-refresh code in this module that reads it. process: the spawned
 // llama-server child; ema: smoothed tokens/sec; lastConfig: set on launch,
 // cleared on stop/exit.
-const serverState = { process: null, ema: 0, lastConfig: null }
+const serverState = { process: null, ema: 0, lastConfig: null, diagnostics: null }
 let beaconServerInstance = null
 // Set by stopDaemon(), cleared by startDaemon(). See stopDaemon's note on why
 // a second stop has to be a no-op.
@@ -474,7 +474,9 @@ function setupAdminApi() {
   initInstallationState({
     hardware: () => cachedHardwareScan(deps),
     models: () => listLocalModels({ resolveModelsDir }),
-    server: async () => ({ ...(await getServerStatus(null, deps)), config: serverState.lastConfig ?? null }),
+    // diagnostics: what this run's llama-server log said (server-diagnostics.mjs),
+    // kept after an exit until the next launch.
+    server: async () => ({ ...(await getServerStatus(null, deps)), config: serverState.lastConfig ?? null, diagnostics: serverState.diagnostics?.snapshot() ?? null }),
     profiles: readProfiles,
     network: () => ({ lan: lanStatus(), discovery: lastKnownDiscovery(readSettings()) }),
     modelsDir: resolveModelsDir,

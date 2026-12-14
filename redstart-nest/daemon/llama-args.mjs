@@ -3,7 +3,7 @@
 import { isPackaged, resourcesDir } from './platform-paths.mjs'
 import { EMBED_PORT } from './ports.mjs'
 import { kvCacheTypes } from './kv-cache.mjs'
-import { MMAP_OFF_ARGS } from './server-help.mjs'
+import { MMAP_OFF_ARGS, DIAGNOSTIC_VERBOSITY } from './server-help.mjs'
 import * as path from 'path'
 import { fileURLToPath } from 'url'
 
@@ -140,6 +140,10 @@ export function buildArgs(config, raw = false) {
   // task. Unset: the default. 0: no limit, for long single writes.
   const replyLimit = replyTokenLimit(config.maxReplyTokens)
   if (replyLimit > 0) args.push('-n', String(replyLimit))
+  // Log verbosity for server-diagnostics.mjs: set only by server-help.mjs's
+  // resolveVerbosity() when the binary offers a trace level, and only ever
+  // the one constant. Before the extra flags, so an admin's own -lv wins.
+  if (config.logVerbosity === DIAGNOSTIC_VERBOSITY) args.push('-lv', String(DIAGNOSTIC_VERBOSITY))
   if (config.additionalArgs?.trim()) {
     args.push(...sanitizeAdditionalArgs(config.additionalArgs.trim().split(/\s+/)))
   }

@@ -40,8 +40,16 @@ Look at the **Terminal** page for the error.
 
 ## The model is slow
 
+- **Ask the assistant "why is it slow?"** It reads what llama-server reported for the model running
+  now: how many layers are on the GPU, how full GPU memory is, the context cache's types, whether
+  flash attention is on, recent writing speeds against how long each conversation was, and any
+  warning llama.cpp printed. It names what to change: the context, Memory saving, or a smaller file.
 - Part of the model may be on the CPU because it does not fit in GPU memory. A smaller file, a
   shorter context, or Memory saving helps.
+- On Windows with an NVIDIA card, a GPU that is nearly full can quietly borrow system RAM ("shared
+  GPU memory"), which is much slower. A shorter context leaves room.
+- Replies that get slower as a conversation grows can mean the context cache is on a slow path.
+  Memory saving Light or Maximum keeps it on the fast one.
 - Making a picture pauses the chat model until the picture is done.
 - One model serves everyone: answers slow down while several people use it at once.
 
