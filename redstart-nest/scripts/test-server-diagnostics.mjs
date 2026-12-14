@@ -244,6 +244,44 @@ test('a nearly full GPU: the figures, and on Windows with CUDA the shared-memory
   assert(!codes(run(LOAD_3070).d.snapshot()).includes('gpu-nearly-full'), 'room to spare is not nearly full')
 })
 
+// Qwen4-35B-A3B at 131k on an RTX 3060 with a 4096 MiB expert cache, an MTP
+// draft and a vision projector (2026-12-14, 17 t/s): the lines that were not
+// counted, so the card filled with no warning.
+const QWEN4_MOE_CACHE = [
+  `${P}llama_model_load_from_file_impl: using device CUDA0 (NVIDIA GeForce RTX 3060) (0000:01:00.0) - 11253 MiB free`,
+  `${P}load_tensors:        CUDA0 model buffer size =  2362.70 MiB`,
+  `${P}llama_kv_cache:      CUDA0 KV buffer size =  1360.00 MiB`,
+  `${P}llama_memory_recurrent:      CUDA0 RS buffer size =   272.53 MiB`,
+  `${P}llama_kv_cache:      CUDA0 KV buffer size =   340.00 MiB`,
+  `${P}impl:      CUDA0 MoE cache size =  4091.51 MiB for 20928.00 MiB of host experts, 0% of the misses on the CPU`,
+  `${P}sched_reserve:      CUDA0 compute buffer size =   615.15 MiB`,
+  `${P}sched_reserve:  CUDA_Host compute buffer size =   155.63 MiB`,
+  `${P}common_speculative_init_result: creating MTP draft context against the target model 'E:\\Models\\q.gguf'`,
+  `${P}llama_kv_cache:      CUDA0 KV buffer size =   256.00 MiB`,
+  `${P}llama_kv_cache:      CUDA0 KV buffer size =    64.00 MiB`,
+  `${P}sched_reserve:      CUDA0 compute buffer size =   512.10 MiB`,
+  `${P}sched_reserve:  CUDA_Host compute buffer size =   155.59 MiB`,
+  `${P}load_hparams: model size:         857.60 MiB`,
+  `${P}mtmd_backends: using CUDA0 backend`,
+  `${P}mtmd_context:      CUDA0 compute buffer size =   248.10 MiB`,
+  `${P}mtmd_context:        CPU compute buffer size =    24.93 MiB`,
+  `${P}sched_reserve:      CUDA0 compute buffer size =   512.10 MiB`,
+  `${P}sched_reserve:      CUDA0 compute buffer size =   615.15 MiB`,
+]
+
+test('an expert cache, recurrent state, a draft context and a projector all count against the GPU', () => {
+  const s = run(QWEN4_MOE_CACHE).d.snapshot()
+  const u = dx.gpuUse(s).CUDA0
+  eq(Math.round(u.kv * 100) / 100, 2292.53, 'KV buffers and the recurrent state')
+  eq(Math.round(u.compute * 100) / 100, 1127.25, 'the main context\'s largest compute, and the draft\'s')
+  eq(Math.round(u.projector * 10) / 10, 1105.7, 'projector weights and compute')
+  eq(u.moeCache, 4091.51, 'expert cache')
+  const f = dx.findings(s, { platform: 'win32' }).find((x) => x.code === 'gpu-nearly-full')
+  assert(f && f.text.includes('10,980 MiB of the 11,253 MiB') && f.text.includes('4,092 MiB of that is the expert cache'), JSON.stringify(f))
+  const text = dx.formatDiagnostics(s, { running: true })
+  assert(text.includes('vision 1,106') && text.includes('expert cache 4,092'), text)
+})
+
 test('flash attention off, out of memory, fit failed, context exceeded, cut-off replies', () => {
   const s = run([
     ...LOAD_3070.map((l) => l.replace(': Flash Attention enabled', ': Flash Attention not supported, set to disabled')),
