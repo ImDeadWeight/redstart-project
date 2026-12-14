@@ -189,8 +189,8 @@ await test('lists the new file types alongside the old ones', async () => {
 // extractText cannot handle fails the request at runtime.
 console.log('\n-- extractText covers every previewable text type --')
 
-// The binary formats go through pdf-parse/mammoth/exceljs and need real
-// fixtures; the text ones are the half that silently drifted.
+// The binary formats go through pdf-parse/mammoth/read-excel-file and need
+// real fixtures; the text ones are the half that silently drifted.
 const TEXT_PREVIEWABLE = ['.txt', '.md', '.csv', '.json', '.html', '.log', '.py', '.js', '.ps1']
 for (const extension of TEXT_PREVIEWABLE) {
   await test(`extracts ${extension}`, async () => {
@@ -199,6 +199,30 @@ for (const extension of TEXT_PREVIEWABLE) {
     eq(await tool.extractText(file), 'hello contents', 'extracted text')
   })
 }
+
+// caseload.xlsx was written by exceljs, which Nest read spreadsheets with
+// until 2026-12-14; this is the text exceljs extracted from it. A date cell, a
+// formula (its saved result), an empty row (left out) and a row whose only
+// value is in column C (blank cells before it, none after).
+await test('extracts .xlsx as one table per sheet, as exceljs did', async () => {
+  const fixture = new URL('./fixtures/caseload.xlsx', import.meta.url)
+  const file = written('caseload.xlsx')
+  fs.copyFileSync(fixture, file)
+  eq(
+    await tool.extractText(file),
+    '=== Sheet: Caseload ===\nClient | Sessions | Started\nHenderson | 12 | 2026-03-02\nAlvarez | 3\nTotal | 15\n |  | Note in C only' +
+      '\n\n=== Sheet: Budget ===\nRent assistance | 1250.5',
+    'extracted text',
+  )
+})
+
+await test('a damaged .xlsx is an error, not a hang', async () => {
+  const file = written('broken.xlsx')
+  fs.writeFileSync(file, 'not a zip archive', 'utf8')
+  let message = null
+  try { await tool.extractText(file) } catch (err) { message = err.message }
+  assert(message !== null, 'extractText did not throw')
+})
 
 await test('still rejects a type it cannot parse', async () => {
   const file = written('sample.bin')

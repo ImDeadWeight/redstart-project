@@ -10,7 +10,7 @@
 //     .py / .js / .ps1). The model supplies a title, never a path — the
 //     filename is derived server-side.
 //   - read_file / list_files / view_image let the model read what is there,
-//     extracted on-device with pure-JS parsers (pdf-parse, mammoth, exceljs)
+//     extracted on-device with pure-JS parsers (pdf-parse, mammoth, read-excel-file)
 //     — no network egress. The File System capability writes to the same
 //     files (filesystem-mcp-provider.mjs).
 // Nothing here executes what it writes; a script is a downloadable file like
@@ -29,7 +29,7 @@ import { Document, Packer, Paragraph, HeadingLevel, Table, TableRow, TableCell, 
 import PDFDocument from 'pdfkit'
 import { PDFParse } from 'pdf-parse'
 import mammoth from 'mammoth'
-import ExcelJS from 'exceljs'
+import readExcelFile from 'read-excel-file/node'
 import { resolveWithinRoot } from './path-scope.mjs'
 import { resolveUserRoot } from './user-scope.mjs'
 import { fileLink } from './tool-result-links.mjs'
@@ -430,25 +430,29 @@ function resolveOutputPath(outputDir, title, extension, stem = null) {
 // ---------------------------------------------------------------------------
 
 // Renders one worksheet as a pipe-separated text table the model can read.
-// ExcelJS row.values is 1-based (index 0 is always empty); formula cells carry
-// {formula, result} objects — the model wants the computed result.
-function sheetToText(worksheet) {
+// read-excel-file gives each row as an array from column A: string, number,
+// boolean, Date or null. A formula cell is the value the spreadsheet saved
+// with it (it does not evaluate formulas, and the model wants the result).
+// Empty rows are left out and each row ends at its last value, as it did
+// under exceljs.
+const isBlank = (v) => v === null || v === undefined || v === ''
+
+function cellText(v) {
+  if (isBlank(v)) return ''
+  if (v instanceof Date) return v.toISOString().slice(0, 10)
+  return String(v)
+}
+
+function sheetToText(data) {
   const lines = []
   let rows = 0
-  worksheet.eachRow({ includeEmpty: false }, (row) => {
-    if (++rows > MAX_SHEET_ROWS) return
-    const cells = row.values.slice(1).map((v) => {
-      if (v === null || v === undefined) return ''
-      if (typeof v === 'object') {
-        if (v.result !== undefined) return String(v.result)      // formula cell
-        if (v.text !== undefined) return String(v.text)          // rich text / hyperlink
-        if (v instanceof Date) return v.toISOString().slice(0, 10)
-        return JSON.stringify(v)
-      }
-      return String(v)
-    })
-    lines.push(cells.join(' | '))
-  })
+  for (const row of data) {
+    let end = row.length
+    while (end > 0 && isBlank(row[end - 1])) end--
+    if (end === 0) continue
+    if (++rows > MAX_SHEET_ROWS) continue
+    lines.push(row.slice(0, end).map(cellText).join(' | '))
+  }
   if (rows > MAX_SHEET_ROWS) lines.push(`[Showing first ${MAX_SHEET_ROWS} of ${rows} rows]`)
   return lines.join('\n')
 }
@@ -463,12 +467,9 @@ export async function extractText(filePath) {
     return fs.readFileSync(filePath, 'utf8')
   }
   if (extension === '.xlsx') {
-    const workbook = new ExcelJS.Workbook()
-    await workbook.xlsx.readFile(filePath)
-    const parts = []
-    workbook.eachSheet((worksheet) => {
-      parts.push(`=== Sheet: ${worksheet.name} ===\n${sheetToText(worksheet)}`)
-    })
+    // Text as the spreadsheet holds it (exceljs did not trim either).
+    const sheets = await readExcelFile(filePath, { trim: false })
+    const parts = sheets.map(({ sheet, data }) => `=== Sheet: ${sheet} ===\n${sheetToText(data)}`)
     return parts.join('\n\n') || '[Workbook contains no sheets]'
   }
   if (extension === '.docx') {
