@@ -62,7 +62,7 @@ const LATER = [HEAD, row('CUDA0 (RTX 3060)', 12287, 11253, 3212, 2324, 352, 535,
 
 await test('parse: the first breakdown, device rows then Host, in MiB', () => {
   const b = fp.parseBreakdown([...QWEN4_LOW, ...LATER].join('\n'))
-  eq(b, { devices: [{ name: 'CUDA0 (RTX 3060)', modelMiB: 22724, contextMiB: 352, computeMiB: 512 }], host: { modelMiB: 11259, contextMiB: 0, computeMiB: 21 } }, 'block')
+  eq(b, { devices: [{ name: 'CUDA0 (RTX 3060)', totalMiB: 12287, freeMiB: 11253, modelMiB: 22724, contextMiB: 352, computeMiB: 512 }], host: { modelMiB: 11259, contextMiB: 0, computeMiB: 21 } }, 'block')
 })
 
 await test('parse: CPU only (-dev none) is a Host row alone', () => {

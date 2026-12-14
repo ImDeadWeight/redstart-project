@@ -288,6 +288,9 @@ jobs:
       - name: "Server diagnostics: llama-server's log read into layers, memory, cache, speed and findings"
         run: node scripts/test-server-diagnostics.mjs
 
+      - name: "MoE cache auto: the GPU expert cache sized from what the launch leaves free"
+        run: node scripts/test-moe-cache.mjs
+
       - name: "Models drive: free space and SSD or hard disk, on every OS"
         run: node scripts/test-disk-info.mjs
 

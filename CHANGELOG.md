@@ -6,6 +6,13 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ## 2026-12-14
 
+**`--moe-cache-mib auto`: the GPU expert cache is sized from the memory a launch leaves free.** After alpha.42, Qwen4-35B-A3B on an RTX 3060 (12 GB) dropped from 32 to 17 t/s. The profile's extra flags fixed the expert cache at 4096 MiB. Balanced's new q8_0/q8_0 cache took 340 MiB more than q8_0/q4_0, and with an MTP draft and a vision projector also on the card, `nvidia-smi` showed 143 MiB free. The Windows driver backed the rest with system RAM and gave no error. The extra flags also had `--fit off`, so llama-server did not adjust either.
+
+- **New `daemon/moe-cache.mjs`.** When the extra flags say `--moe-cache-mib auto`, each launch (and each reload after image generation) runs `llama-fit-params` with the launch's own memory flags. The cache gets what is left of the free memory after the planner's model, context and compute (+5%), an MTP draft (the planner rejects `--spec-type`: costed as its compute + 25% of its context, measured 848 MiB), the vision projector (`projectorCostBytes`) and headroom (3% of the card, at least 256 MiB). It is a 64 MiB multiple and is capped at the experts in RAM. On one NVIDIA card the lower of the planner's free figure and `nvidia-smi`'s is used: under WDDM, CUDA reported 8,927 MiB free in the same minute `nvidia-smi` reported 143. If the cache cannot be sized (no planner, a separate `-md` draft model, under 256 MiB left), the launch starts with the cache off and the run log says why. A number in the flag is passed through as written. On the run above, auto gives 3,584 MiB (4,032 with q8_0/q4_0).
+- **The diagnostics count what they missed.** `gpu-nearly-full` summed only weights, KV and the main compute buffer, so it stayed silent at 10,980 of 11,253 MiB. It now also counts the recurrent state, the MoE cache, a draft context's compute buffer and the vision projector's weights and compute. The main compute buffer is its largest re-reservation, not its last. The finding names the expert cache when there is one.
+- `fit-probe.mjs`'s breakdown rows keep the total and free columns.
+- Tests: new `test-moe-cache` (in CI and `test:security`), `test-server-diagnostics` (the real lines from the run above), `test-fit-probe`.
+
 `redstart_info` now reports what llama-server's own log says about the running model, so "why is it slow?" is answered from this machine's measurements:
 
 - **New `daemon/server-diagnostics.mjs`.** `spawnLlama` feeds it every log line, beside the tokens/s parser. It records, for each launch:

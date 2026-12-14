@@ -40,6 +40,7 @@ import { chooseChatTemplate } from '../chat-template-choice.mjs'
 import { resolveProjector } from '../projector.mjs'
 import { resolveKvCache } from '../kv-cache.mjs'
 import { createRunDiagnostics } from '../server-diagnostics.mjs'
+import { applyMoeCache, resolveMoeCache } from '../moe-cache.mjs'
 import { probeServerHelp, resolveMmap, resolveVerbosity } from '../server-help.mjs'
 import { getUpstreamPort, setUpstreamPort, beginModelSuspension, endModelSuspension, completionsInFlight } from '../completion-activity.mjs'
 
@@ -150,12 +151,10 @@ export async function launchServer(config, deps) {
  * publishes server:stopped, because the server has not stopped — the gateway,
  * MCP server and file-system provider are all still up.
  */
-function spawnLlama(config, deps, binaryPath, help = null) {
-  const { serverState, buildArgs, parseEvalTokensPerSec, userDataDir } = deps
-  const binaryDir = path.dirname(binaryPath)
+function launchSteps(config, help, buildArgs) {
   // A bundled template override is checked against the model before it is
   // applied; see chat-template-choice.mjs. The decision goes into the run's
-  // log below, and into the status (source only, no paths).
+  // log, and into the status (source only, no paths).
   const template = chooseChatTemplate(config)
   // Then the vision projector, on the template's output, the same order the
   // preview uses. See projector.mjs.
@@ -168,7 +167,26 @@ function spawnLlama(config, deps, binaryPath, help = null) {
   // Then the log level the diagnostics need, when the binary offers it
   // (server-help.mjs resolveVerbosity; server-diagnostics.mjs reads the lines).
   const logged = resolveVerbosity(mmap.config, help?.traceVerbosity ?? false)
-  const spawnArgs = buildArgs(logged, true)
+  return { template, projector, kv, mmap, spawnArgs: buildArgs(logged, true) }
+}
+
+/**
+ * `--moe-cache-mib auto` in the extra flags, sized against what the GPU has
+ * free right now (moe-cache.mjs). Run before spawnLlama, after the previous
+ * server is gone, so its memory is free. { args, logLine }.
+ */
+async function sizeMoeCacheForLaunch(config, deps, binaryPath, help) {
+  const { spawnArgs } = launchSteps(config, help, deps.buildArgs)
+  return resolveMoeCache(spawnArgs, { binaryPath, execFileAsync: deps.execFileAsync })
+}
+
+function spawnLlama(config, deps, binaryPath, help = null, moeCache = null) {
+  const { serverState, buildArgs, parseEvalTokensPerSec, userDataDir } = deps
+  const binaryDir = path.dirname(binaryPath)
+  const { template, projector, kv, mmap, spawnArgs: built } = launchSteps(config, help, buildArgs)
+  // The sized arguments when the caller sized them; else an `auto` the
+  // caller did not resolve is dropped (cache off), never passed to llama-server.
+  const spawnArgs = moeCache?.args ?? applyMoeCache(built, null)
 
   // --- Piped mode (in-app log + token tracking) ---
   serverState.ema = 0
@@ -203,6 +221,10 @@ function spawnLlama(config, deps, binaryPath, help = null) {
   if (mmap.logLine) {
     appendLine(mmap.logLine)
     publish('server:log', mmap.logLine)
+  }
+  if (moeCache?.logLine) {
+    appendLine(moeCache.logLine)
+    publish('server:log', moeCache.logLine)
   }
   appendLine(`[redstart] args: ${spawnArgs.join(' ')}`)
   // What the model file says it is, against the bundled llama.cpp's list
@@ -367,7 +389,8 @@ Place it in the build output directory or the project root, or set a custom path
   // same binary, cached per binary file after the first answer.
   const help = await probeServerHelp(binaryPath, deps)
   try {
-    const child = spawnLlama(config, deps, binaryPath, help)
+    const moeCache = await sizeMoeCacheForLaunch(config, deps, binaryPath, help)
+    const child = spawnLlama(config, deps, binaryPath, help, moeCache)
 
     // Start the gateway on the public port. It injects the Redstart system
     // context into every completions request and proxies everything else
@@ -565,7 +588,9 @@ async function doResumeModel(deps, readyTimeoutMs, fetchImpl) {
   const help = await probeServerHelp(binaryPath, deps)
   let child
   try {
-    child = spawnLlama(config, deps, binaryPath, help)
+    // Sized again: image generation has just given the GPU back.
+    const moeCache = await sizeMoeCacheForLaunch(config, deps, binaryPath, help)
+    child = spawnLlama(config, deps, binaryPath, help, moeCache)
   } catch (err) {
     return fail(`The chat model could not be reloaded after image generation: ${err.message}`)
   }

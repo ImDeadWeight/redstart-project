@@ -47,7 +47,9 @@ Look at the **Terminal** page for the error.
 - Part of the model may be on the CPU because it does not fit in GPU memory. A smaller file, a
   shorter context, or Memory saving helps.
 - On Windows with an NVIDIA card, a GPU that is nearly full can quietly borrow system RAM ("shared
-  GPU memory"), which is much slower. A shorter context leaves room.
+  GPU memory"), which is much slower. A shorter context leaves room. If the profile's extra flags
+  set an expert cache (`--moe-cache-mib`), `--moe-cache-mib auto` sizes it at each launch to the
+  memory left after the model, its context, a vision projector and an MTP draft.
 - Replies that get slower as a conversation grows can mean the context cache is on a slow path.
   Memory saving Light or Maximum keeps it on the fast one.
 - Making a picture pauses the chat model until the picture is done.

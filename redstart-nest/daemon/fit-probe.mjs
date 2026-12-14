@@ -63,7 +63,8 @@ const DEVICE_ROW = /\|\s+-\s+(.+?)\s+\|\s*(\d+)\s*=\s*(\d+)\s*\+\s*\(\s*(\d+)\s*
 const HOST_ROW = /\|\s+-\s+Host\s+\|\s*(\d+)\s*=\s*(\d+)\s*\+\s*(\d+)\s*\+\s*(\d+)\s*\|/
 
 /**
- * @typedef {{ name: string, modelMiB: number, contextMiB: number, computeMiB: number }} DeviceRow
+ * @typedef {{ name: string, totalMiB: number, freeMiB: number, modelMiB: number, contextMiB: number, computeMiB: number }} DeviceRow
+ *   freeMiB: free when the planner ran (moe-cache.mjs sizes from it)
  * @typedef {{ devices: DeviceRow[], host: { modelMiB: number, contextMiB: number, computeMiB: number } }} Breakdown
  */
 
@@ -83,7 +84,7 @@ export function breakdownReader() {
       return out
     }
     const d = DEVICE_ROW.exec(line)
-    if (d && d[1] !== 'Host') devices.push({ name: d[1], modelMiB: +d[5], contextMiB: +d[6], computeMiB: +d[7] })
+    if (d && d[1] !== 'Host') devices.push({ name: d[1], totalMiB: +d[2], freeMiB: +d[3], modelMiB: +d[5], contextMiB: +d[6], computeMiB: +d[7] })
     return null
   }
 }

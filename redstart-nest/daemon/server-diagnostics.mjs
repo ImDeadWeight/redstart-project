@@ -72,6 +72,21 @@ const RE = {
   modelBuf: /\s(\S+) model buffer size\s*=\s*([\d.]+) MiB/,
   kvBuf: /\s(\S+) KV buffer size\s*=\s*([\d.]+) MiB/,
   computeBuf: /\s(\S+) compute buffer size\s*=\s*([\d.]+) MiB/,
+  // A hybrid model's recurrent state: context memory like the KV cache.
+  rsBuf: /\s(\S+) RS buffer size\s*=\s*([\d.]+) MiB/,
+  // Builds with --moe-cache-mib (moe-cache.mjs):
+  //   impl:      CUDA0 MoE cache size =  4091.51 MiB for 20928.00 MiB of host experts, ...
+  moeCache: /\s(\S+) MoE cache size\s*=\s*([\d.]+) MiB/,
+  // A draft context (--spec-type draft-mtp, -md): its compute buffer is the
+  // next one printed, and is held beside the main context's.
+  //   common_speculative_init_result: creating MTP draft context against the target model '...'
+  draftStart: /creating .*draft context/,
+  // The vision projector: its weights ("load_hparams: model size: 857.60 MiB"),
+  // the device it goes on ("mtmd_backends: using CUDA0 backend") and its compute
+  // ("mtmd_context:      CUDA0 compute buffer size =   248.10 MiB").
+  projSize: /load_hparams: model size:\s*([\d.]+) MiB/,
+  projBackend: /mtmd_backends: using (\S+) backend/,
+  projCompute: /mtmd_context:\s+(\S+) compute buffer size\s*=\s*([\d.]+) MiB/,
   kvSize: /llama_kv_cache\w*: size\s*=\s*([\d.]+) MiB \(\s*(\d+) cells,\s*(\d+) layers.*?K \((\w+)\):.*?V \((\w+)\)/,
   faConfig: /llama_context: flash_attn\s*=\s*(enabled|disabled|auto)\b/,
   faOn: /: Flash Attention enabled\b/,
@@ -104,7 +119,10 @@ export function createRunDiagnostics({ now = Date.now } = {}) {
     build: null,
     devices: [],
     layers: null,
-    buffers: { model: {}, kv: {}, compute: {} },
+    // compute: the main context's (the largest it reserved); draft: a draft
+    // context's; projector: the vision projector's weights and compute;
+    // moeCache: the GPU expert cache. MiB by buffer name.
+    buffers: { model: {}, kv: {}, compute: {}, draft: {}, projector: {}, moeCache: {} },
     kv: null,
     flashAttn: null,
     splits: null,
@@ -116,6 +134,11 @@ export function createRunDiagnostics({ now = Date.now } = {}) {
   }
   /** @type {Map<string, object>} task id → its reply */
   const byTask = new Map()
+  // A draft context was just created: its compute line comes next.
+  let draftPending = false
+  // The projector's weights, until the line naming its device.
+  let projectorMib = 0
+  const add = (kind, name, mib) => { s.buffers[kind][name] = (s.buffers[kind][name] ?? 0) + mib }
 
   const replyFor = (line, create) => {
     const id = RE.task.exec(line)?.[1] ?? null
@@ -171,7 +194,27 @@ export function createRunDiagnostics({ now = Date.now } = {}) {
         s.kv = { mib: (s.kv?.mib ?? 0) + +m[1], cells: Math.max(s.kv?.cells ?? 0, +m[2]), k: m[4], v: m[5] }
         return
       }
-      if ((m = RE.computeBuf.exec(line))) { s.buffers.compute[m[1]] = +m[2]; return }
+      if ((m = RE.rsBuf.exec(line))) { add('kv', m[1], +m[2]); return }
+      if ((m = RE.moeCache.exec(line))) { add('moeCache', m[1], +m[2]); return }
+      if (RE.draftStart.test(line)) { draftPending = true; return }
+      if ((m = RE.projSize.exec(line))) { projectorMib = +m[1]; return }
+      if ((m = RE.projBackend.exec(line))) {
+        if (projectorMib > 0) add('projector', m[1], projectorMib)
+        projectorMib = 0
+        return
+      }
+      if ((m = RE.projCompute.exec(line))) { add('projector', m[1], +m[2]); return }
+      if ((m = RE.computeBuf.exec(line))) {
+        if (draftPending) {
+          // The draft context prints its own buffers on the same devices.
+          s.buffers.draft[m[1]] = +m[2]
+          if (gpuDeviceOf(m[1])) draftPending = false
+        } else {
+          // Re-reserved during the run (the same context): the largest counts.
+          s.buffers.compute[m[1]] = Math.max(s.buffers.compute[m[1]] ?? 0, +m[2])
+        }
+        return
+      }
       if ((m = RE.faConfig.exec(line))) {
         // What was asked; resolve_fused_ops may still turn an 'auto' off.
         if (m[1] !== 'auto' && s.flashAttn !== 'off-unsupported') s.flashAttn = m[1] === 'enabled' ? 'on' : 'off'
@@ -217,18 +260,28 @@ const GPU_BUFFER = /^(CUDA|ROCm|HIP|Vulkan|MTL|Metal|SYCL|CANN|OpenCL|MUSA)\d*(_
 const gpuDeviceOf = (name) => (GPU_BUFFER.test(name) ? name.replace(/_Mapped$/i, '') : null)
 const isHostBuffer = (name) => gpuDeviceOf(name) === null
 
-/** MiB on each GPU device by kind, from the buffer lines. Pure. */
+/**
+ * MiB on each GPU device by kind, from the buffer lines: model, kv, compute
+ * (a draft context's included), and projector / moeCache only where there is
+ * one. Pure.
+ */
 export function gpuUse(snap) {
   const out = {}
-  for (const kind of ['model', 'kv', 'compute']) {
+  const into = { model: 'model', kv: 'kv', compute: 'compute', draft: 'compute', projector: 'projector', moeCache: 'moeCache' }
+  for (const [kind, key] of Object.entries(into)) {
     for (const [name, mib] of Object.entries(snap.buffers?.[kind] ?? {})) {
       const dev = gpuDeviceOf(name)
       if (!dev) continue
       out[dev] ??= { model: 0, kv: 0, compute: 0 }
-      out[dev][kind] += mib
+      out[dev][key] = (out[dev][key] ?? 0) + mib
     }
   }
   return out
+}
+
+/** Everything gpuUse() counts on one device, in MiB. */
+export function gpuTotal(u) {
+  return u.model + u.kv + u.compute + (u.projector ?? 0) + (u.moeCache ?? 0)
 }
 
 /** Replies with enough tokens to say something about speed. */
@@ -306,13 +359,16 @@ export function findings(snap, { platform = process.platform } = {}) {
   for (const d of gpuDevices) {
     const u = use[d.id]
     if (!u || !(d.freeMb > 0)) continue
-    const used = u.model + u.kv + u.compute
+    const used = gpuTotal(u)
     if (used > d.freeMb * NEAR_FULL_SHARE) {
       const spill = platform === 'win32' && /^CUDA/i.test(d.id)
         ? ' On Windows the NVIDIA driver can then borrow system RAM ("shared GPU memory"), which is much slower without any error.'
         : ''
+      // The expert cache is not a launcher setting: it comes from the
+      // profile's extra flags, where `auto` sizes it to fit (moe-cache.mjs).
+      const cache = u.moeCache ? ` ${n0(u.moeCache)} MiB of that is the expert cache from the profile's extra flags; a smaller one, or auto, leaves room too.` : ''
       warn('gpu-nearly-full', `${d.id} is nearly full`,
-        `The model uses ${n0(used)} MiB of the ${n0(d.freeMb)} MiB that was free on ${d.name} when it started.${spill} A shorter context leaves room.`)
+        `The model uses ${n0(used)} MiB of the ${n0(d.freeMb)} MiB that was free on ${d.name} when it started.${spill} A shorter context leaves room.${cache}`)
     }
   }
   if (ev.ctxExceeded > 0) {
@@ -375,7 +431,8 @@ export function formatDiagnostics(snap, { running, detail = false, now = Date.no
   const use = gpuUse(snap)
   for (const d of snap.devices ?? []) {
     const u = use[d.id]
-    const parts = u ? `; the model uses ${n0(u.model + u.kv + u.compute)} MiB of it (weights ${n0(u.model)}, context cache ${n0(u.kv)}, working memory ${n0(u.compute)})` : ''
+    const extra = u ? `${u.projector ? `, vision ${n0(u.projector)}` : ''}${u.moeCache ? `, expert cache ${n0(u.moeCache)}` : ''}` : ''
+    const parts = u ? `; the model uses ${n0(gpuTotal(u))} MiB of it (weights ${n0(u.model)}, context cache ${n0(u.kv)}, working memory ${n0(u.compute)}${extra})` : ''
     out.push(`- ${d.id} (${d.name}): ${n0(d.freeMb)} MiB free when the model started${parts}`)
   }
   const hostModel = Object.entries(snap.buffers?.model ?? {}).filter(([n]) => isHostBuffer(n)).reduce((a, [, v]) => a + v, 0)

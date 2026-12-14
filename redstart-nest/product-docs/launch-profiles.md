@@ -40,7 +40,7 @@ Your current settings are kept when Nest closes, whether or not a profile holds 
 | Port | Advanced settings | The chat's port (default 19080). llama-server uses the next port and the MCP server the one after. |
 | Host | Advanced settings | Where it listens. Set to 0.0.0.0 by "Everyone on my network". |
 | Disable memory-mapping | Advanced settings | Loads the whole model into memory up front instead of reading it from disk as needed. |
-| Extra llama-server flags | Advanced settings | Any other llama-server option, for people who know llama.cpp. |
+| Extra llama-server flags | Advanced settings | Any other llama-server option, for people who know llama.cpp. `--moe-cache-mib auto` sizes an expert cache to the free GPU memory. |
 | Tools | Tools | Which capabilities are on and which tools are banned. |
 
 **The command Nest will run** (Advanced settings → Show) shows the exact llama-server command for
