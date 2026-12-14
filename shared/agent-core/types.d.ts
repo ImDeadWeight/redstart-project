@@ -178,7 +178,8 @@ export interface ToolExecution {
  */
 /** working-state.mjs facts(): what a run recorded, for the compaction summary. */
 export interface RunFacts {
-	files: { path: string; state: 'created' | 'changed' | 'deleted' }[];
+	/** `exports`: what the file offers others (working-state.mjs exportsOf), when its text was known. */
+	files: { path: string; state: 'created' | 'changed' | 'deleted'; exports?: string }[];
 	errors: string[];
 }
 
