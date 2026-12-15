@@ -20,6 +20,7 @@
 	import { rehypeMermaidPre } from './plugins/rehype/mermaid-pre';
 	import { rehypeResolveAttachmentImages } from './plugins/rehype/resolve-attachment-images';
 	import { rehypeRtlSupport } from './plugins/rehype/rehype-rtl-support';
+	import { rehypeCitations, type CitationChipInfo } from './plugins/rehype/citations';
 	import { remarkLiteralHtml } from './plugins/remark/literal-html';
 	import {
 		getHastNodeId,
@@ -62,6 +63,12 @@
 		content: string;
 		class?: string;
 		disableMath?: boolean;
+		/**
+		 * Knowledge-search passages this text may cite as [n] (utils/citations):
+		 * those become chips, and a click calls onCitation with the number.
+		 */
+		citations?: Map<number, CitationChipInfo>;
+		onCitation?: (n: number) => void;
 	}
 
 	interface MarkdownBlock {
@@ -70,7 +77,24 @@
 		contentHash?: string;
 	}
 
-	let { content, attachments, class: className = '', disableMath = false }: Props = $props();
+	let {
+		content,
+		attachments,
+		class: className = '',
+		disableMath = false,
+		citations,
+		onCitation
+	}: Props = $props();
+
+	// Part of every block's cache key: a block that cites [2] renders again
+	// when the passages it may cite change (they can arrive after the text).
+	let citationKey = $derived(
+		citations?.size ? [...citations.entries()].map(([n, c]) => `${n}:${c.title}`).join('|') : ''
+	);
+	function blockHash(node: unknown, index: number): string {
+		const h = getMdastNodeHash(node, index);
+		return citationKey ? `${h}#${citationKey}` : h;
+	}
 
 	let containerRef = $state<HTMLDivElement>();
 	let renderedBlocks = $state<MarkdownBlock[]>([]);
@@ -126,6 +150,7 @@
 			.use(rehypeEnhanceCodeBlocks) // Wrap code blocks with header and actions
 			.use(rehypeEnhanceMermaidBlocks) // Wrap mermaid blocks with header and actions
 			.use(rehypeResolveAttachmentImages, { attachments })
+			.use(rehypeCitations, { citations }) // [n] from knowledge search as chips
 			.use(rehypeRtlSupport) // Add bidirectional text support
 			.use(rehypeStringify, { allowDangerousHtml: true }); // Convert to HTML string
 	});
@@ -194,7 +219,7 @@
 		node: unknown,
 		index: number
 	): Promise<{ html: string; hash: string }> {
-		const hash = getMdastNodeHash(node, index);
+		const hash = blockHash(node, index);
 
 		const cached = transformCache.get(hash);
 		if (cached) {
@@ -323,7 +348,7 @@
 					// In append mode, reuse previous blocks if unchanged
 					if (appendMode && index < previousBlockCount) {
 						const prevBlock = renderedBlocks[index];
-						const currentHash = getMdastNodeHash(child, index);
+						const currentHash = blockHash(child, index);
 
 						if (prevBlock?.contentHash === currentHash) {
 							nextBlocks.push(prevBlock);
@@ -374,7 +399,7 @@
 			// In append mode, reuse previous blocks if unchanged
 			if (appendMode && index < previousBlockCount) {
 				const prevBlock = renderedBlocks[index];
-				const currentHash = getMdastNodeHash(child, index);
+				const currentHash = blockHash(child, index);
 				if (prevBlock?.contentHash === currentHash) {
 					nextBlocks.push(prevBlock);
 
@@ -457,6 +482,13 @@
 	 */
 	async function handleMermaidClick(event: MouseEvent) {
 		const target = event.target as HTMLElement;
+
+		const cite = target.closest<HTMLElement>('button.citation-chip[data-cite]');
+		if (cite) {
+			event.preventDefault();
+			onCitation?.(Number(cite.dataset.cite));
+			return;
+		}
 
 		// Check if clicking on copy or preview button in mermaid block
 		const copyBtn = target.closest('.mermaid-block-wrapper .copy-code-btn');
@@ -626,6 +658,7 @@
 	});
 
 	$effect(() => {
+		void citationKey;
 		updateRenderedBlocks(content);
 	});
 

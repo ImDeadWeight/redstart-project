@@ -248,13 +248,17 @@
 		{isVisible ? 'opacity-100' : 'opacity-0'}"
 >
 	{#each displayMessages as { message, toolMessages, isLastAssistantMessage, siblingInfo } (message.id)}
-		<ChatMessage
-			class="mx-auto mt-12 w-full max-w-[48rem]"
-			{message}
-			{toolMessages}
-			{isLastAssistantMessage}
-			{siblingInfo}
-		/>
+		<!-- display:contents, so the wrapper adds no box; the workspace pane's
+		     Branches tab finds a message by it to scroll to. -->
+		<div class="contents" data-message-id={message.id}>
+			<ChatMessage
+				class="mx-auto mt-12 w-full max-w-[48rem]"
+				{message}
+				{toolMessages}
+				{isLastAssistantMessage}
+				{siblingInfo}
+			/>
+		</div>
 	{/each}
 
 	{#if activeConversation() && agenticPendingSteeringMessageContent(activeConversation()!.id)}
