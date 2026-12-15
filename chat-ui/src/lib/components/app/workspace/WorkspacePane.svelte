@@ -7,6 +7,8 @@
 	 */
 	import {
 		BookOpen,
+		ChevronLeft,
+		ChevronRight,
 		FileCode2,
 		FolderOpen,
 		GitBranch,
@@ -126,6 +128,67 @@
 		document.getElementById(`pane-tab-${next.id}`)?.focus();
 	}
 
+	// --- Tab strip scrolling: when the tabs do not fit, arrows and faded edges
+	// show there is more; the wheel scrolls sideways; the chosen tab is kept in view.
+	let strip = $state<HTMLDivElement | null>(null);
+	let canLeft = $state(false);
+	let canRight = $state(false);
+
+	function measureStrip() {
+		if (!strip) return;
+		canLeft = strip.scrollLeft > 1;
+		canRight = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+	}
+
+	function scrollStrip(dir: -1 | 1) {
+		strip?.scrollBy({ left: dir * Math.max(120, strip.clientWidth * 0.6), behavior: 'smooth' });
+	}
+
+	// Scroll the strip just enough to show a tab clear of the faded edges; the
+	// first and last tabs go right to their end so no arrow is left pointing at nothing.
+	function revealTab(id: WorkspacePaneTab) {
+		const tab = document.getElementById(`pane-tab-${id}`)?.parentElement;
+		if (!strip || !tab) return;
+		const i = tabs.findIndex((t) => t.id === id);
+		const box = strip.getBoundingClientRect();
+		const r = tab.getBoundingClientRect();
+		const left = r.left - box.left + strip.scrollLeft;
+		const right = left + r.width;
+		const edge = 24;
+		if (i === 0) strip.scrollLeft = 0;
+		else if (i === tabs.length - 1) strip.scrollLeft = strip.scrollWidth;
+		else if (left - edge < strip.scrollLeft) strip.scrollLeft = left - edge;
+		else if (right + edge > strip.scrollLeft + strip.clientWidth)
+			strip.scrollLeft = right + edge - strip.clientWidth;
+	}
+
+	function onStripWheel(e: WheelEvent) {
+		if (!strip || strip.scrollWidth <= strip.clientWidth) return;
+		if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+		e.preventDefault();
+		strip.scrollLeft += e.deltaY;
+	}
+
+	$effect(() => {
+		const el = strip;
+		if (!el) return;
+		const ro = new ResizeObserver(measureStrip);
+		ro.observe(el);
+		for (const child of el.children) ro.observe(child);
+		measureStrip();
+		return () => ro.disconnect();
+	});
+
+	$effect(() => {
+		// Re-measure and reveal the chosen tab when the tabs or the choice change.
+		void tabs.length;
+		const id = active;
+		requestAnimationFrame(() => {
+			if (id) revealTab(id);
+			measureStrip();
+		});
+	});
+
 	// Keep the width inside the window when it shrinks.
 	let innerWidth = $state(0);
 	let width = $derived(
@@ -163,10 +226,26 @@
 	<!-- Tab strip: boxed tabs that sit on the strip's bottom border, the
 	     active one opening into the content below. -->
 	<div class="flex h-10 shrink-0 items-end border-b border-border bg-sidebar pl-1">
+		{#if canLeft}
+			<button
+				type="button"
+				tabindex="-1"
+				class="mb-1.5 shrink-0 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+				aria-label="Scroll tabs left"
+				onclick={() => scrollStrip(-1)}
+			>
+				<ChevronLeft class="h-3.5 w-3.5" />
+			</button>
+		{/if}
 		<div
+			bind:this={strip}
 			role="tablist"
 			aria-label="Workspace views"
-			class="flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto"
+			class="pane-tab-strip flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto overscroll-x-contain"
+			class:fade-left={canLeft}
+			class:fade-right={canRight}
+			onscroll={measureStrip}
+			onwheel={onStripWheel}
 		>
 			{#each tabs as tab, i (tab.id)}
 				{@const selected = tab.id === active}
@@ -204,6 +283,17 @@
 				</div>
 			{/each}
 		</div>
+		{#if canRight}
+			<button
+				type="button"
+				tabindex="-1"
+				class="mb-1.5 shrink-0 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+				aria-label="Scroll tabs right"
+				onclick={() => scrollStrip(1)}
+			>
+				<ChevronRight class="h-3.5 w-3.5" />
+			</button>
+		{/if}
 		<button
 			type="button"
 			class="mr-1.5 mb-1.5 ml-1 shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -250,3 +340,27 @@
 		{/if}
 	</div>
 </aside>
+
+<style>
+	.pane-tab-strip {
+		scrollbar-width: none;
+	}
+	.pane-tab-strip::-webkit-scrollbar {
+		display: none;
+	}
+	.pane-tab-strip.fade-left {
+		mask-image: linear-gradient(to right, transparent, black 24px);
+	}
+	.pane-tab-strip.fade-right {
+		mask-image: linear-gradient(to left, transparent, black 24px);
+	}
+	.pane-tab-strip.fade-left.fade-right {
+		mask-image: linear-gradient(
+			to right,
+			transparent,
+			black 24px,
+			black calc(100% - 24px),
+			transparent
+		);
+	}
+</style>
