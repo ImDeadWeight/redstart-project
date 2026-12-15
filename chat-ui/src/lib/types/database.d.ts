@@ -36,6 +36,12 @@ export interface DatabaseConversation {
 	 */
 	promptSnapshot?: PromptSnapshot;
 	forkedFromConversationId?: string;
+	/**
+	 * A side chat's parent (workspace pane's Side chat tab): a separate
+	 * conversation for a quick question about this one. Kept out of the
+	 * sidebar's lists, reached from the parent's pane and from search.
+	 */
+	sideChatOf?: string;
 	pinned?: boolean;
 	/**
 	 * The project this chat is in (projects-plan Phase 2), or absent. Nest

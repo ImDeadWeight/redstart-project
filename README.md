@@ -41,9 +41,34 @@ Redstart includes its own clients and applications, but its broader purpose is t
   <img src="docs/screenshots/tour.png" width="100%" alt="A tour of Redstart, advancing every few seconds: the chat comparing three printer quotes; a donor letter drafted in a project; meeting notes turned into tasks with a memory suggestion; a project page with its tasks; My tasks; Nest pausing to make a picture, and the picture in the chat; a dashboard artifact beside the chat; Nest's Overview, Model, Hugging Face, Tools and Network pages; People & access and a custom role; and Redstart Twig working in a local folder and showing an artifact in its own window." />
 </p>
 
-**The chat** — served by Nest to any browser on your network, or through Redstart Twig.
+**The chat** — served by Nest to any browser on your network, or through Redstart Twig. The sidebar stays pinned beside the chat (unpin it, collapse it to icons, or drag its edge to resize). When the assistant searches your documents, each claim carries a numbered source chip.
 
-<a href="docs/screenshots/chat-conversation.png"><img src="docs/screenshots/chat-conversation.png" width="100%" alt="The chat comparing three printer leasing quotes from an attached file: a table of 36-month totals, with projects and recent conversations in the sidebar." /></a>
+<a href="docs/screenshots/chat-conversation.png"><img src="docs/screenshots/chat-conversation.png" width="100%" alt="The chat comparing three printer leasing quotes from searched documents: a table of 36-month totals with numbered source chips after each vendor and claim, and the pinned sidebar with projects and recent conversations." /></a>
+
+**The workspace pane** — a docked, resizable pane on the right with tabs for what goes alongside a chat: the open artifact, the sources behind a reply, the chat's files, its branches, a side chat and the project notebook. Ctrl/Cmd+\\ opens and closes it.
+
+<a href="docs/screenshots/chat-sources.png"><img src="docs/screenshots/chat-sources.png" width="100%" alt="The Sources tab beside the chat: each reply's question, then the passages it cited, each with its number, file name, part, an excerpt, and whether it came from your files, a project or Shared Documents." /></a>
+
+<details>
+<summary><b>More of the workspace pane</b> — files, branches, side chat, searching inside chats</summary>
+<br>
+
+**Files** — everything in this chat's workspace folder, with previews of pictures and text and a download button.
+
+<a href="docs/screenshots/chat-files.png"><img src="docs/screenshots/chat-files.png" width="100%" alt="The Files tab listing the chat's workspace folder, with a picture previewed and download buttons on each file." /></a>
+
+**Branches** — every edit and regeneration as a tree, with the branch on screen highlighted. Click a turn on another branch to switch to it.
+
+<a href="docs/screenshots/chat-branches.png"><img src="docs/screenshots/chat-branches.png" width="100%" alt="The Branches tab: the conversation as a tree with two forks, labelled Branch 1 of 2 and Branch 2 of 2, and the path currently showing highlighted." /></a>
+
+**Side chat** — ask a quick question without adding it to the main conversation. It can take the end of the main chat as context, and runs on the server.
+
+<a href="docs/screenshots/chat-side-chat.png"><img src="docs/screenshots/chat-side-chat.png" width="100%" alt="The Side chat tab: a follow-up asking whether the monthly rates are fixed for the whole term, and the assistant's answer, beside the main chat." /></a>
+
+**Searching inside chats** — the sidebar search looks through messages as well as titles, shows the matching line, and jumps straight to it.
+
+<a href="docs/screenshots/chat-search.png"><img src="docs/screenshots/chat-search.png" width="100%" alt="The sidebar searching for toner: three conversations, each with the matching line from a message and the word highlighted." /></a>
+</details>
 
 **Projects, tasks and memory** — paste meeting notes into a project chat and the assistant adds the action items as tasks for the right people and groups, asking first. After the chat it suggests what to remember, quoting your own words; nothing is saved until you choose Save.
 
@@ -74,9 +99,9 @@ Redstart includes its own clients and applications, but its broader purpose is t
 
 <a href="docs/screenshots/chat-image.png"><img src="docs/screenshots/chat-image.png" width="100%" alt="The chat showing a picture of a robin on a mossy branch that the model just made with generate_image, with a download chip under it." /></a>
 
-**Artifacts** — ask for a page, a prototype or a mockup and the model builds it as an artifact that opens beside the chat. Every change is kept as a revision you can go back to, and it runs in a sandbox on its own address, so its scripts can't reach your login or the server.
+**Artifacts** — ask for a page, a prototype or a mockup and the model builds it as an artifact that opens in the workspace pane beside the chat. Every change is kept as a revision you can go back to, and it runs in a sandbox on its own address, so its scripts can't reach your login or the server.
 
-<a href="docs/screenshots/chat-artifact.png"><img src="docs/screenshots/chat-artifact.png" width="100%" alt="The chat after the model built a team dashboard mockup: the description in the conversation, and the dashboard itself (a sidebar, KPI cards, a weekly bar chart and a recent-activity table) running in the artifact panel beside the chat." /></a>
+<a href="docs/screenshots/chat-artifact.png"><img src="docs/screenshots/chat-artifact.png" width="100%" alt="The printer lease comparison the model built as an artifact, running in the Artifact tab of the workspace pane beside the chat, with its revision, viewport, source, download, share and history controls." /></a>
 
 <details>
 <summary><b>Sharing an artifact</b></summary>

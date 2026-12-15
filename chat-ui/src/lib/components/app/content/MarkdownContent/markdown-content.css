@@ -683,3 +683,31 @@ div.markdown-user-content :global(.table-wrapper) {
 	font-size: 0.875rem;
 	font-style: italic;
 }
+
+/* Knowledge-search citations (plugins/rehype/citations.ts): a small boxed
+ * number that opens the passage in the workspace pane's Sources tab. */
+.markdown-content :global(button.citation-chip) {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 1.15rem;
+	height: 1.15rem;
+	margin: 0 0.1rem;
+	padding: 0 0.3rem;
+	border: 1px solid color-mix(in oklch, var(--primary) 45%, transparent);
+	border-radius: 0.3rem;
+	background: color-mix(in oklch, var(--primary) 14%, transparent);
+	color: var(--primary);
+	font-size: 0.7rem;
+	font-weight: 600;
+	line-height: 1;
+	vertical-align: 0.15em;
+	cursor: pointer;
+	transition: background-color 120ms;
+}
+
+.markdown-content :global(button.citation-chip:hover),
+.markdown-content :global(button.citation-chip:focus-visible) {
+	background: color-mix(in oklch, var(--primary) 30%, transparent);
+	outline: none;
+}

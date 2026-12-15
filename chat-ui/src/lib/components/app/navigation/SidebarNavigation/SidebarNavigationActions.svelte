@@ -57,7 +57,7 @@
 			bind:ref={searchInputRef}
 			onClose={handleSearchModeDeactivate}
 			onKeyDown={(e) => e.key === 'Escape' && handleSearchModeDeactivate()}
-			placeholder="Search conversations..."
+			placeholder="Search titles and messages..."
 			{isCancelAlwaysVisible}
 		/>
 	{:else}

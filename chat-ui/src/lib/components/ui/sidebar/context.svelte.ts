@@ -20,11 +20,25 @@ export type SidebarStateProps = {
 	setOpen: (open: boolean) => void;
 };
 
+const SIDEBAR_WIDTH_STORAGE_KEY = 'redstart.sidebar.width';
+
+function readStoredWidth(): string {
+	try {
+		const stored =
+			typeof localStorage !== 'undefined' ? localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY) : null;
+		if (stored && /^\d+(\.\d+)?(px|rem)$/.test(stored)) return stored;
+	} catch {
+		// No storage: the default.
+	}
+	return SIDEBAR_MIN_WIDTH;
+}
+
 class SidebarState {
 	readonly props: SidebarStateProps;
 	open = $derived.by(() => this.props.open());
 	openMobile = $state(false);
-	sidebarWidth = $state(SIDEBAR_MIN_WIDTH);
+	/** Remembered on this device (SIDEBAR_WIDTH_STORAGE_KEY) once the person resizes it. */
+	sidebarWidth = $state(readStoredWidth());
 	isResizing = $state(false);
 	setOpen: SidebarStateProps['setOpen'];
 	state = $derived.by(() => (this.open ? 'expanded' : 'collapsed'));
@@ -45,6 +59,14 @@ class SidebarState {
 		if (e.key === SIDEBAR_KEYBOARD_SHORTCUT && (e.metaKey || e.ctrlKey)) {
 			e.preventDefault();
 			this.toggle();
+		}
+	};
+
+	persistWidth = () => {
+		try {
+			localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, this.sidebarWidth);
+		} catch {
+			// Private mode or storage full: the width lasts this visit only.
 		}
 	};
 
