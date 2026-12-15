@@ -75,8 +75,10 @@
 		if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === '\\') {
 			e.preventDefault();
 			if (workspacePaneStore.isOpen) {
-				artifactPanelStore.close();
-				workspacePaneStore.close();
+				artifactPanelStore.whenSaved(() => {
+					artifactPanelStore.close();
+					workspacePaneStore.close();
+				});
 			} else workspacePaneStore.show();
 		}
 	}

@@ -141,6 +141,7 @@ await test('6. unreadable answers not_found everywhere; readable-but-not-editabl
     store.writeArtifactFile(OUT, a.id, 'x.html', 'x'), store.editArtifactFile(OUT, a.id, 'index.html', 'hi', 'yo'),
     store.renameArtifact(OUT, a.id, { title: 'x' }), store.setArtifactAccess(OUT, a.id, { projectAccess: 'inherit' }),
     store.sealArtifact(OUT, a.id), store.listRevisions(OUT, a.id), store.createArtifact(OUT, { from: a.id }),
+    store.saveArtifactFileByHand(OUT, a.id, 'index.html', 'x', { base: a.head || 0 }),
   ]) assert(r.code === 'not_found', `not 404: ${JSON.stringify(r)}`)
   const b = made()
   const w = store.writeArtifactFile(VIC, b.id, 'x.html', 'x')
@@ -148,6 +149,7 @@ await test('6. unreadable answers not_found everywhere; readable-but-not-editabl
   assert(store.editArtifactFile(VIC, b.id, 'index.html', 'hi', 'yo').code === 'forbidden', 'viewer edited')
   assert(store.renameArtifact(VIC, b.id, { title: 'x' }).code === 'forbidden', 'viewer renamed')
   assert(store.restoreRevision(VIC, b.id, 1).code === 'forbidden', 'viewer restored')
+  assert(store.saveArtifactFileByHand(VIC, b.id, 'index.html', 'hi', { base: b.head || 0 }).code === 'forbidden', 'viewer saved by hand')
 })
 
 console.log('\n-- the role table --')

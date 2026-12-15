@@ -18,6 +18,7 @@
 		X
 	} from '@lucide/svelte';
 	import { ArtifactViewer } from '$lib/components/app/artifacts';
+	import DialogConfirmation from '$lib/components/app/dialogs/DialogConfirmation.svelte';
 	import ProjectNotebook from '$lib/components/app/projects/ProjectNotebook.svelte';
 	import WorkspaceBranches from './WorkspaceBranches.svelte';
 	import WorkspaceSources from './WorkspaceSources.svelte';
@@ -75,15 +76,19 @@
 	);
 
 	function closeTab(id: WorkspacePaneTab) {
-		if (id === 'artifact') artifactPanelStore.close();
-		if (tabs.length <= 1) workspacePaneStore.close();
+		artifactPanelStore.whenSaved(() => {
+			if (id === 'artifact') artifactPanelStore.close();
+			if (tabs.length <= 1) workspacePaneStore.close();
+		});
 	}
 
 	function closePane() {
 		// The artifact goes too: an open artifact tells the model the person is
 		// looking at it, which stops being true once the pane is shut.
-		artifactPanelStore.close();
-		workspacePaneStore.close();
+		artifactPanelStore.whenSaved(() => {
+			artifactPanelStore.close();
+			workspacePaneStore.close();
+		});
 	}
 
 	// --- Resize: drag the left edge, arrow keys on it, double-click resets.
@@ -311,10 +316,17 @@
 		aria-labelledby={active ? `pane-tab-${active}` : undefined}
 		class="min-h-0 flex-1 overflow-hidden"
 	>
+		<!-- The artifact stays mounted while another tab is shown, so its code
+		     editor keeps unsaved edits (and the page its state). -->
+		{#if artifact}
+			<div class="h-full {active === 'artifact' ? '' : 'hidden'}">
+				{#key artifact.id}
+					<ArtifactViewer id={artifact.id} conversationId={artifact.conversationId} mode="panel" />
+				{/key}
+			</div>
+		{/if}
 		{#if active === 'artifact' && artifact}
-			{#key artifact.id}
-				<ArtifactViewer id={artifact.id} conversationId={artifact.conversationId} mode="panel" />
-			{/key}
+			<!-- The viewer above. -->
 		{:else if active === 'sources' && conversationId}
 			<WorkspaceSources {conversationId} />
 		{:else if active === 'files' && conversationId}
@@ -340,6 +352,17 @@
 		{/if}
 	</div>
 </aside>
+
+<DialogConfirmation
+	open={artifactPanelStore.pendingDiscard !== null}
+	title="Discard your changes?"
+	description="The artifact has code edits that have not been saved."
+	confirmText="Discard"
+	cancelText="Keep editing"
+	variant="destructive"
+	onConfirm={() => artifactPanelStore.confirmDiscard()}
+	onCancel={() => artifactPanelStore.cancelDiscard()}
+/>
 
 <style>
 	.pane-tab-strip {

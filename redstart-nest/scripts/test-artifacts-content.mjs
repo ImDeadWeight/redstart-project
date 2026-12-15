@@ -241,6 +241,26 @@ await test('routes are recognised; an unreadable id is 404 everywhere, a view-on
   }
 })
 
+await test('files: a hand edit through the route seals a revision; 404 outsider, 403 viewer, 409 stale', async () => {
+  const C = ok(store.createArtifact(ALICE, { title: 'Editable', files: [{ path: 'index.html', content: '<p>1</p>' }] }, { sealNow: true })).artifact
+  ok(store.setArtifactAccess(ALICE, C.id, { members: [{ type: 'account', id: BOB.id, role: 'viewer' }] }))
+  const p = `/artifacts/${C.id}/files/index.html`
+  assert(isArtifactRoute(p) && isArtifactRoute(`/artifacts/${C.id}/files/js/app.js`), 'files route not recognised')
+  assert((await route('PUT', p, EVE, { content: 'x', base: 1 })).status === 404, 'outsider PUT')
+  assert((await route('DELETE', `${p}?base=1`, EVE)).status === 404, 'outsider DELETE')
+  assert((await route('PUT', p, BOB, { content: 'x', base: 1 })).status === 403, 'viewer PUT')
+  assert((await route('PUT', p, ALICE, { base: 1 })).status === 400, 'no content')
+  const put = await route('PUT', p, ALICE, { content: '<p>2</p>', base: 1 })
+  assert(put.status === 200 && put.json.revision === 2 && put.json.action === 'overwrote', JSON.stringify(put.json))
+  const stale = await route('PUT', p, ALICE, { content: '<p>3</p>', base: 1 })
+  assert(stale.status === 409 && stale.json.error.code === 'stale' && stale.json.error.head === 2, JSON.stringify(stale.json))
+  const made = await route('PUT', `/artifacts/${C.id}/files/js/app.js`, ALICE, { content: 'console.log(2)', base: 2 })
+  assert(made.status === 200 && made.json.action === 'created' && made.json.revision === 3, JSON.stringify(made.json))
+  const del = await route('DELETE', `/artifacts/${C.id}/files/js/app.js?base=3`, ALICE)
+  assert(del.status === 200 && del.json.action === 'deleted' && del.json.revision === 4, JSON.stringify(del.json))
+  assert((await route('GET', p, ALICE)).handled === false, 'GET on files is not a route')
+})
+
 await test('view: a URL on the content origin with a token, framed by the asking page', async () => {
   const r = await route('POST', `/artifacts/${A.id}/view`, BOB, {}, { host: '192.168.0.5:19080', origin: 'http://192.168.0.5:19080' })
   assert(r.status === 200, JSON.stringify(r.json))

@@ -23,6 +23,13 @@ class ArtifactPanelStore {
 	open = $state<OpenArtifact | null>(null);
 	/** Bumped when the open artifact changed; the viewer reloads on it. */
 	revision = $state(0);
+	/** The open artifact has edits in its code editor that are not saved. */
+	unsaved = $state(false);
+	/**
+	 * Something that would drop those edits, waiting for the person to say
+	 * Discard (the workspace pane shows the question).
+	 */
+	pendingDiscard = $state<(() => void) | null>(null);
 	/** Conversations whose current turn has already opened the panel by itself. */
 	private autoOpened = new Set<string>();
 
@@ -31,11 +38,30 @@ class ArtifactPanelStore {
 			this.revision++;
 			return;
 		}
-		this.open = { id, conversationId };
+		this.whenSaved(() => {
+			this.open = { id, conversationId };
+		});
 	}
 
 	close() {
 		this.open = null;
+	}
+
+	/** Run `action` now, or after the person agrees to drop unsaved edits. */
+	whenSaved(action: () => void) {
+		if (!this.unsaved) return action();
+		this.pendingDiscard = action;
+	}
+
+	confirmDiscard() {
+		const a = this.pendingDiscard;
+		this.pendingDiscard = null;
+		this.unsaved = false;
+		a?.();
+	}
+
+	cancelDiscard() {
+		this.pendingDiscard = null;
 	}
 
 	/** The artifact this conversation has open, for redstart_artifact. */

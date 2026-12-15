@@ -64,6 +64,44 @@ export interface ArtifactRevision {
 	byName: string | null;
 	conversationId: string | null;
 	restoredFrom?: number;
+	/** 'editor': a person saved it from the code editor, not a chat. */
+	via?: 'editor';
+}
+
+/** What a save from the code editor did. */
+export interface ArtifactSaveResult {
+	path: string;
+	action: 'created' | 'overwrote' | 'deleted';
+	/** The revision now at head: the new one, or the same when nothing changed. */
+	revision: number;
+	unchanged: boolean;
+}
+
+/**
+ * A save Nest refused. `stale`: the artifact moved on since the editor opened
+ * it (`head` is where it is now); `busy`: a chat is writing it right now.
+ */
+export class ArtifactSaveError extends Error {
+	constructor(
+		message: string,
+		readonly code: 'stale' | 'busy' | 'forbidden' | 'too_large' | 'invalid',
+		readonly head: number | null = null
+	) {
+		super(message);
+		this.name = 'ArtifactSaveError';
+	}
+}
+
+/** Nest's error answer to a save, as an ArtifactSaveError. Exported for tests. */
+export function saveErrorFrom(status: number, body: unknown): ArtifactSaveError {
+	const e = (body as { error?: { message?: unknown; code?: unknown; head?: unknown } } | null)?.error;
+	const message = typeof e?.message === 'string' ? e.message : `Could not save it (${status})`;
+	if (status === 409 && (e?.code === 'stale' || e?.code === 'busy')) {
+		return new ArtifactSaveError(message, e.code, typeof e.head === 'number' ? e.head : null);
+	}
+	if (status === 403) return new ArtifactSaveError(message, 'forbidden');
+	if (status === 413) return new ArtifactSaveError(message, 'too_large');
+	return new ArtifactSaveError(message, 'invalid');
 }
 
 export interface ArtifactView {
@@ -159,6 +197,23 @@ export class ArtifactService {
 		const res = await fetch(resolveApiPath(`/artifacts/${enc(id)}/source/${sourcePathForUrl(path)}${q}`), { headers: getAuthHeaders() });
 		if (!res.ok) throw new Error(`Could not read ${path} (${res.status})`);
 		return res.text();
+	}
+
+	/**
+	 * Save one file from the code editor, or delete it (content null). Nest
+	 * seals it at once as a revision. `base` is the revision the editor
+	 * opened; a newer head answers `stale` instead of overwriting it.
+	 */
+	static async writeFile(id: string, path: string, content: string | null, base: number): Promise<ArtifactSaveResult> {
+		const url = `/artifacts/${enc(id)}/files/${sourcePathForUrl(path)}`;
+		const res = await fetch(
+			resolveApiPath(content === null ? `${url}?base=${base}` : url),
+			content === null
+				? { method: 'DELETE', headers: getAuthHeaders() }
+				: { method: 'PUT', headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ content, base }) }
+		);
+		if (!res.ok) throw saveErrorFrom(res.status, await res.json().catch(() => null));
+		return (await res.json()) as ArtifactSaveResult;
 	}
 
 	static async downloadZip(id: string, revision?: number | 'draft'): Promise<void> {
