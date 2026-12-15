@@ -26,22 +26,49 @@ function comparable(p) {
   return process.platform === 'win32' ? p.toLowerCase() : p
 }
 
+// Thrown for every escape, so callers (and tryResolveWithinRoot) treat them alike.
+const ESCAPE = 'Path escapes the configured root directory'
+
+// Whether an entry is there AS AN ENTRY: lstat, not exists/stat, because a
+// dangling symlink is an entry whose target is missing, and existsSync calls
+// it absent.
+function entryExists(p) {
+  try { fs.lstatSync(p); return true } catch { return false }
+}
+
 // Resolves symlinks on the deepest ancestor of `p` that actually exists.
 // The target file itself may not exist yet (e.g. a document about to be
 // created), but every escape has to travel through some existing directory —
 // so realpath-ing the existing portion is sufficient to expose symlinks.
+//
+// DANGLING LINKS. A link inside the root pointing at a file that does not
+// exist yet (root/link -> /elsewhere/new.txt) is an entry, but realpath cannot
+// resolve it. Walking past it to its parent would judge the lexical path
+// root/link as inside, and a write through it would then create
+// /elsewhere/new.txt. So the walk stops at any entry (lstat), and an entry
+// realpath cannot resolve is refused as an escape: where it leads cannot be
+// checked, and nothing a person keeps in a folder needs a write through a
+// link to nowhere.
 function realpathDeepestExisting(p) {
   let current = p
   const tail = []
   // Walk up until we find something that exists (the root of a valid config
   // always exists, so this terminates before the filesystem root in practice).
-  while (!fs.existsSync(current)) {
+  while (!entryExists(current)) {
     const parent = path.dirname(current)
     if (parent === current) return p // nothing exists on this drive — leave lexical
     tail.unshift(path.basename(current))
     current = parent
   }
-  return path.join(fs.realpathSync.native(current), ...tail)
+  let real
+  try {
+    real = fs.realpathSync.native(current)
+  } catch (err) {
+    // ENOENT: a dangling link (or a chain ending in one); ELOOP: a link cycle.
+    if (err.code === 'ENOENT' || err.code === 'ELOOP') throw new Error(ESCAPE)
+    throw err
+  }
+  return path.join(real, ...tail)
 }
 
 /**
@@ -76,7 +103,7 @@ export function resolveWithinRoot(root, userPath) {
   const rootCmp = comparable(realRoot)
   const realCmp = comparable(real)
   if (realCmp !== rootCmp && !realCmp.startsWith(rootCmp + path.sep)) {
-    throw new Error('Path escapes the configured root directory')
+    throw new Error(ESCAPE)
   }
   return real
 }
@@ -90,7 +117,7 @@ export function tryResolveWithinRoot(root, userPath) {
   try {
     return resolveWithinRoot(root, userPath)
   } catch (err) {
-    if (err.message === 'Path escapes the configured root directory' ||
+    if (err.message === ESCAPE ||
         err.message === 'Path contains an invalid character' ||
         err.message === 'Path must be a string') {
       return null
