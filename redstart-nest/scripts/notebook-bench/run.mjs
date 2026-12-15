@@ -158,7 +158,7 @@ export function chatOf(c) {
  *             message within the budget, and the recall note for the
  *             latest), with memory_search for the rest
  */
-export function requestMessages(c, project, arm) {
+export function requestMessages(c, project, arm, { now = new Date() } = {}) {
   const p = { id: project.id, name: c.project, instructions: '' }
   const chat = chatOf(c)
   if (arm === 'memories') {
@@ -170,12 +170,12 @@ export function requestMessages(c, project, arm) {
     const { prompt } = composePrompt({
       config: { memory: { enabled: true } }, project: p,
       projectMemories: sel.projectMemories, projectMemoriesOmitted: sel.projectMemoriesOmitted,
-      toolNames: ARM_TOOLS.memories, hasTools: true, now: new Date(),
+      toolNames: ARM_TOOLS.memories, hasTools: true, now,
     })
     return placeRecallNote([{ role: 'system', content: prompt }, ...chat], buildRecallNote(sel.recall, { project: p }))
   }
   const { notebook, notebookOmitted } = nb.notebookForPrompt(docsRoot, project)
-  const { prompt } = composePrompt({ config: {}, project: p, notebook, notebookOmitted, toolNames: ARM_TOOLS.notebook, hasTools: true, now: new Date() })
+  const { prompt } = composePrompt({ config: {}, project: p, notebook, notebookOmitted, toolNames: ARM_TOOLS.notebook, hasTools: true, now })
   return [{ role: 'system', content: prompt }, ...chat]
 }
 
@@ -261,10 +261,16 @@ const textOf = (messages) => messages.map((m) => (typeof m.content === 'string' 
  * `expect.memoriesMiss` must also be one the memories arm's first request
  * cannot answer: some fact the answer needs is outside the memory block and
  * the recall note, so only a search (or the notebook) gets it.
+ *
+ * The prompt carries "Current date: ...". The check pins it to a date no case
+ * uses, so a case whose answer is a date does not pass "the index alone" on
+ * the day CI happens to run on that date.
  */
+const SELECTION_NOW = new Date('2000-01-01T12:00:00Z')
+
 export async function selectionCheck(c) {
   const { project, ctx } = setUpCase(c)
-  const prompt = requestMessages(c, project, 'notebook')[0].content
+  const prompt = requestMessages(c, project, 'notebook', { now: SELECTION_NOW })[0].content
   const right = { answers: { right: c.answers.right } }
   const problems = []
   for (const p of c.pages) {
@@ -279,7 +285,7 @@ export async function selectionCheck(c) {
   }
   if ((c.expect?.reads ?? []).length && !answerVerdict(right, read.join('\n')).pass) problems.push('reading the expected pages does not give the answer')
   if ((c.expect?.reads ?? []).length && answerVerdict(right, prompt).pass) problems.push('the index alone answers it; move the fact below the first line')
-  if (c.expect?.memoriesMiss && answerVerdict(right, textOf(requestMessages(c, project, 'memories'))).pass) problems.push('the memories arm\'s request already holds every fact; it is not long enough')
+  if (c.expect?.memoriesMiss && answerVerdict(right, textOf(requestMessages(c, project, 'memories', { now: SELECTION_NOW }))).pass) problems.push('the memories arm\'s request already holds every fact; it is not long enough')
   if (answerVerdict(c, c.answers.wrong).pass) problems.push('answers.wrong scores as right')
   return { caseId: c.id, pass: problems.length === 0, problems }
 }
