@@ -288,9 +288,9 @@ const SETTINGS_REGISTRY: Record<string, SettingsSectionEntry> = {
 			},
 			{
 				key: SETTINGS_KEYS.ALWAYS_SHOW_SIDEBAR_ON_DESKTOP,
-				label: 'Always show sidebar on desktop',
-				help: 'Always keep the sidebar visible on desktop instead of auto-hiding it.',
-				defaultValue: false,
+				label: 'Pin the sidebar on desktop',
+				help: 'Dock the sidebar beside the chat, full height, instead of floating it over the page. You can still collapse it to the icon rail (Ctrl+B). Also the pin button at the top of the sidebar.',
+				defaultValue: true,
 				type: SettingsFieldType.CHECKBOX,
 				section: SETTINGS_SECTION_SLUGS.DISPLAY,
 				sync: {

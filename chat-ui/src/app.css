@@ -298,6 +298,12 @@ html.twig-desktop [data-slot='sidebar-container'] {
 	height: calc(100dvh - 1.5rem - var(--twig-titlebar-height)) !important;
 }
 
+/* A pinned (docked) sidebar runs the full height, so only the title bar
+ * comes off it, not the floating variant's 0.75rem margins. */
+html.twig-desktop [data-variant='sidebar'] > [data-slot='sidebar-container'] {
+	height: calc(100dvh - var(--twig-titlebar-height)) !important;
+}
+
 /* The sidebar toggle is position:absolute with no positioned ancestor, so its
  * containing block is the viewport — it ignores the body padding that offsets
  * everything else, and lands under the opaque drag strip (which sits above it

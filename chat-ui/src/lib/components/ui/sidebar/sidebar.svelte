@@ -41,12 +41,34 @@
 
 		function onPointerUp() {
 			sidebar.isResizing = false;
+			sidebar.persistWidth();
 			target.removeEventListener('pointermove', onPointerMove);
 			target.removeEventListener('pointerup', onPointerUp);
 		}
 
 		target.addEventListener('pointermove', onPointerMove);
 		target.addEventListener('pointerup', onPointerUp);
+	}
+	// Arrow keys on the handle resize too; double-click puts the default back.
+	function handleResizeKeydown(e: KeyboardEvent) {
+		const step = e.shiftKey ? 64 : 16;
+		const grow = side === 'left' ? 'ArrowRight' : 'ArrowLeft';
+		const shrink = side === 'left' ? 'ArrowLeft' : 'ArrowRight';
+		if (e.key !== grow && e.key !== shrink) return;
+		e.preventDefault();
+		const w = sidebar.sidebarWidth;
+		const px = w.endsWith('px') ? parseFloat(w) : remToPx(w);
+		const next = Math.min(
+			remToPx(SIDEBAR_MAX_WIDTH),
+			Math.max(remToPx(SIDEBAR_MIN_WIDTH), px + (e.key === grow ? step : -step))
+		);
+		sidebar.sidebarWidth = `${next}px`;
+		sidebar.persistWidth();
+	}
+
+	function handleResizeReset() {
+		sidebar.sidebarWidth = SIDEBAR_MIN_WIDTH;
+		sidebar.persistWidth();
 	}
 </script>
 
@@ -107,7 +129,12 @@
 							'h-svh transition-[left,right,width]',
 							side === 'left'
 								? 'left-0 group-data-[collapsible=offcanvas]:-left-(--sidebar-width)'
-								: 'right-0 group-data-[collapsible=offcanvas]:-right-(--sidebar-width)'
+								: 'right-0 group-data-[collapsible=offcanvas]:-right-(--sidebar-width)',
+							// Docked: a box edge between it and the page, not a shadow.
+							variant === 'sidebar' &&
+								(side === 'left'
+									? 'md:border-r md:border-sidebar-border'
+									: 'md:border-l md:border-sidebar-border')
 						],
 				// Adjust the padding for inset variant.
 				variant === 'inset'
@@ -129,20 +156,34 @@
 			</div>
 			<!-- Resize handle -->
 			{#if side === 'left'}
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 				<div
 					data-slot="sidebar-resize-handle"
-					class="absolute inset-y-0 right-0 z-50 hidden w-1.5 cursor-ew-resize touch-none select-none hover:bg-sidebar-border/50 active:bg-sidebar-border md:block"
+					role="separator"
+					aria-orientation="vertical"
+					aria-label="Resize the sidebar"
+					tabindex="0"
+					title="Drag to resize · double-click to reset"
+					class="absolute inset-y-0 right-0 z-50 hidden w-1.5 cursor-ew-resize touch-none outline-none select-none hover:bg-sidebar-border/50 focus-visible:bg-primary/60 active:bg-sidebar-border md:block"
 					class:bg-sidebar-border={sidebar.isResizing}
 					onpointerdown={handleResizePointerDown}
+					onkeydown={handleResizeKeydown}
+					ondblclick={handleResizeReset}
 				></div>
 			{:else}
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 				<div
 					data-slot="sidebar-resize-handle"
-					class="absolute inset-y-0 left-0 z-50 hidden w-1.5 cursor-ew-resize touch-none select-none hover:bg-sidebar-border/50 active:bg-sidebar-border md:block"
+					role="separator"
+					aria-orientation="vertical"
+					aria-label="Resize the sidebar"
+					tabindex="0"
+					title="Drag to resize · double-click to reset"
+					class="absolute inset-y-0 left-0 z-50 hidden w-1.5 cursor-ew-resize touch-none outline-none select-none hover:bg-sidebar-border/50 focus-visible:bg-primary/60 active:bg-sidebar-border md:block"
 					class:bg-sidebar-border={sidebar.isResizing}
 					onpointerdown={handleResizePointerDown}
+					onkeydown={handleResizeKeydown}
+					ondblclick={handleResizeReset}
 				></div>
 			{/if}
 		</div>

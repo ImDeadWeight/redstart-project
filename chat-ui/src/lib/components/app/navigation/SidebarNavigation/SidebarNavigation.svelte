@@ -10,7 +10,9 @@
 		FolderKanban,
 		FolderInput,
 		ChevronRight,
-		Plus
+		Plus,
+		PinOff,
+		PanelLeftClose
 	} from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { projectsStore } from '$lib/stores/projects.svelte';
@@ -34,8 +36,19 @@
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { getPreviewText } from '$lib/utils';
 	import { APP_NAME } from '$lib/constants';
+	import { config, settingsStore } from '$lib/stores/settings.svelte';
+	import { SETTINGS_KEYS } from '$lib/constants/settings-keys';
+	import { isMobile } from '$lib/stores/viewport.svelte';
 
 	const sidebar = Sidebar.useSidebar();
+
+	// Pinning docks the sidebar beside the page (root layout); the same
+	// setting as Settings → Display → Pin the sidebar on desktop.
+	let pinned = $derived(!!config().alwaysShowSidebarOnDesktop);
+
+	function setPinned(value: boolean) {
+		settingsStore.updateConfig(SETTINGS_KEYS.ALWAYS_SHOW_SIDEBAR_ON_DESKTOP, value);
+	}
 
 	let currentChatId = $derived(page.params.id);
 	let isSearchModeActive = $state(false);
@@ -299,7 +312,35 @@
 				</h1>
 			</a>
 
-			<div class="flex items-center gap-1">
+			<div class="flex items-center gap-0.5">
+				{#if !isMobile.current}
+					<Button
+						class="h-8 w-8 text-muted-foreground hover:text-foreground"
+						variant="ghost"
+						size="icon"
+						data-slot="sidebar-pin"
+						aria-pressed={pinned}
+						title={pinned
+							? 'Unpin: float the sidebar over the page'
+							: 'Pin: dock the sidebar beside the page'}
+						onclick={() => setPinned(!pinned)}
+					>
+						{#if pinned}<PinOff class="h-4 w-4" />{:else}<Pin class="h-4 w-4" />{/if}
+						<span class="sr-only">{pinned ? 'Unpin the sidebar' : 'Pin the sidebar'}</span>
+					</Button>
+					{#if pinned}
+						<Button
+							class="h-8 w-8 text-muted-foreground hover:text-foreground"
+							variant="ghost"
+							size="icon"
+							title="Collapse to the icon rail (Ctrl+B)"
+							onclick={() => sidebar.setOpen(false)}
+						>
+							<PanelLeftClose class="h-4 w-4" />
+							<span class="sr-only">Collapse the sidebar</span>
+						</Button>
+					{/if}
+				{/if}
 				<Button
 					class="rounded-full md:hidden"
 					variant="ghost"

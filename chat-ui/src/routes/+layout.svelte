@@ -60,6 +60,10 @@
 	let { children } = $props();
 	let alwaysShowSidebarOnDesktop = $derived(config().alwaysShowSidebarOnDesktop);
 	let isDesktop = $derived(!isMobile.current);
+	// Pinned: the sidebar is docked beside the page (a box with an edge, full
+	// height) instead of floating over it. Collapsing it (Ctrl+B, or its own
+	// button) leaves the icon rail, as an unpinned sidebar does.
+	let pinned = $derived(alwaysShowSidebarOnDesktop && isDesktop);
 	let sidebarOpen = $state(false);
 	let mounted = $state(false);
 	let appReady = $state(false);
@@ -390,12 +394,9 @@
 		updateFavicon();
 	});
 
+	// Pinning opens it; it can still be collapsed to the rail afterwards.
 	$effect(() => {
-		if (alwaysShowSidebarOnDesktop && isDesktop) {
-			sidebarOpen = true;
-
-			return;
-		}
+		if (pinned) untrack(() => (sidebarOpen = true));
 	});
 
 	// Twig desktop runs frameless: the page draws the title bar (TwigTitleBar,
@@ -417,7 +418,7 @@
 	// below it. Settings hides the button there, so it gets no band.
 	const twigAndroid = twigPlatform() === 'android';
 	let sidebarTriggerShown = $derived(
-		!(alwaysShowSidebarOnDesktop && isDesktop) && !(panelNav.isSettingsRoute && !isDesktop)
+		!(pinned && sidebarOpen) && !(panelNav.isSettingsRoute && !isDesktop)
 	);
 	let triggerBand = $derived(twigAndroid && !isDesktop && sidebarTriggerShown);
 	// One value for the band, --twig-top-band, so what draws over the page
@@ -625,7 +626,7 @@
 	{:else}
 		<Sidebar.Provider bind:open={sidebarOpen}>
 			<div class="app-shell flex h-dvh w-full">
-				<Sidebar.Root variant="floating" class="h-full"
+				<Sidebar.Root variant={pinned ? 'sidebar' : 'floating'} class="h-full"
 					><SidebarNavigation bind:this={chatSidebar} /></Sidebar.Root
 				>
 
@@ -646,7 +647,7 @@
 					{/if}
 				{/if}
 
-				{#if isDesktop && !alwaysShowSidebarOnDesktop}
+				{#if isDesktop}
 					<DesktopIconStrip
 						{sidebarOpen}
 						onSearchClick={() => {
