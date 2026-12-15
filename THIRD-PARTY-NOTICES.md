@@ -315,7 +315,6 @@ the authority for the full tree.
 | `@tauri-apps/api` | 2.12.4 | Apache-2.0 OR MIT |
 | `@types/qrcode` | 1.5.6 | MIT |
 | `docx` | 9.15.3 | MIT |
-| `exceljs` | 4.4.0 | MIT |
 | `linkedom` | 0.18.15 | ISC |
 | `mammoth` | 1.13.0 | BSD-2-Clause |
 | `pdf-parse` | 2.4.5 | Apache-2.0 |
@@ -324,6 +323,7 @@ the authority for the full tree.
 | `qrcode` | 1.5.4 | MIT |
 | `react` | 19.3.1 | MIT |
 | `react-dom` | 19.3.1 | MIT |
+| `read-excel-file` | 9.3.28 | MIT |
 | `sql.js` | 1.16.0 | MIT |
 
 ### Apache-2.0 packages

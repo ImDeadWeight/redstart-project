@@ -641,15 +641,9 @@ async function main() {
   })
 
   await test('read_file reads a multi-sheet .xlsx as text tables (formulas resolved)', async () => {
-    const ExcelJS = (await import('exceljs')).default
-    const wb = new ExcelJS.Workbook()
-    const ws = wb.addWorksheet('Caseload')
-    ws.addRow(['Client', 'Sessions'])
-    ws.addRow(['Henderson', 12])
-    ws.addRow(['Alvarez', 3])
-    ws.addRow(['Total', { formula: 'SUM(B2:B3)', result: 15 }])
-    wb.addWorksheet('Budget').addRow(['Rent assistance', 1250.5])
-    await wb.xlsx.writeFile(path.join(scopedDocsDir, 'caseload.xlsx'))
+    // Two sheets and a formula with its saved result; written by exceljs
+    // (test-document-formats.mjs has its exact text).
+    fs.copyFileSync(path.join(__dirname, 'fixtures', 'caseload.xlsx'), path.join(scopedDocsDir, 'caseload.xlsx'))
 
     const res = await client.call('tools/call', { name: 'read_file', arguments: { path: 'caseload.xlsx' } })
     assert(!res.result?.isError, `read failed: ${JSON.stringify(res.result)}`)
