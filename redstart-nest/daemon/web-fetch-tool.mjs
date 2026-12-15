@@ -64,24 +64,86 @@ function isAllowed(url, allowedBaseUrls) {
 // Exported so the security suite can drive the range table directly, and shared
 // by BOTH the literal-hostname check and the DNS-resolution check below — one
 // table, so the two can never disagree about what "private" means.
+//
+// IPv6 is judged on its 16 bytes, never its spelling: the URL parser rewrites
+// [::ffff:127.0.0.1] as [::ffff:7f00:1], and a prefix or regex test on the
+// text let that (and [::], NAT64, 6to4) through to loopback. Every form that
+// carries an IPv4 address is judged by that address.
+//
+// A hostname that is not an IP literal is not private by this table; the DNS
+// half (hostResolvesPublic) judges what it resolves to.
 export function isPrivateAddress(address) {
-  const host = String(address).toLowerCase().replace(/^\[|\]$/g, '')
-  if (host === '::1') return true
-  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-  if (ipv4) {
-    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])]
-    if (a === 127 || a === 10 || a === 0) return true
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-    if (a === 169 && b === 254) return true
-    return false
+  const host = String(address).toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '')
+  const v4 = parseIPv4(host)
+  if (v4) return isPrivateIPv4Bytes(v4)
+  const v6 = parseIPv6(host)
+  if (v6) return isPrivateIPv6Bytes(v6)
+  return false
+}
+
+/** Dotted-quad IPv4 to 4 bytes, or null. (The URL parser has already turned
+ *  decimal, octal and hex forms into dotted quads.) */
+function parseIPv4(s) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s)
+  if (!m) return null
+  const b = m.slice(1).map(Number)
+  return b.every((n) => n <= 255) ? b : null
+}
+
+/** An IPv6 literal to 16 bytes, or null. Takes '::' and an IPv4 tail. */
+function parseIPv6(s) {
+  if (!s.includes(':') || !/^[0-9a-f:.]+$/.test(s)) return null
+  const tail4 = /^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s)
+  if (tail4) {
+    const v4 = parseIPv4(tail4[2])
+    if (!v4) return null
+    s = `${tail4[1]}${((v4[0] << 8) | v4[1]).toString(16)}:${((v4[2] << 8) | v4[3]).toString(16)}`
   }
-  // IPv6: loopback handled above; link-local fe80::/10 and unique-local fc00::/7.
-  if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) return true
-  // IPv4-mapped IPv6 (::ffff:192.168.0.1) — recurse on the embedded literal so
-  // the v4 ranges above apply rather than being silently skipped.
-  const mapped = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/)
-  if (mapped) return isPrivateAddress(mapped[1])
+  const halves = s.split('::')
+  if (halves.length > 2) return null
+  const part = (h) => (h === '' ? [] : h.split(':'))
+  const head = part(halves[0])
+  const rest = halves.length === 2 ? part(halves[1]) : []
+  const fill = 8 - head.length - rest.length
+  if (halves.length === 2 ? fill < 1 : fill !== 0) return null
+  const groups = [...head, ...Array(halves.length === 2 ? fill : 0).fill('0'), ...rest]
+  const bytes = []
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null
+    const n = parseInt(g, 16)
+    bytes.push(n >> 8, n & 0xff)
+  }
+  return bytes
+}
+
+function isPrivateIPv4Bytes([a, b, c]) {
+  if (a === 0 || a === 10 || a === 127) return true           // this network, RFC1918, loopback
+  if (a === 100 && b >= 64 && b <= 127) return true           // 100.64/10 CGNAT (Tailscale, carrier NAT)
+  if (a === 169 && b === 254) return true                     // link-local (cloud metadata lives here)
+  if (a === 172 && b >= 16 && b <= 31) return true            // RFC1918
+  if (a === 192 && b === 168) return true                     // RFC1918
+  if (a === 192 && b === 0 && c === 0) return true            // 192.0.0/24 IETF protocol assignments
+  if (a === 198 && (b === 18 || b === 19)) return true        // 198.18/15 benchmarking
+  if (a >= 224) return true                                   // multicast, reserved, broadcast
+  return false
+}
+
+function isPrivateIPv6Bytes(b) {
+  const zero = (from, to) => b.slice(from, to).every((x) => x === 0)
+  const v4 = () => b.slice(12, 16)
+  if (zero(0, 16)) return true                                       // :: unspecified
+  if (zero(0, 15) && b[15] === 1) return true                        // ::1 loopback
+  if (zero(0, 10) && b[10] === 0xff && b[11] === 0xff) return isPrivateIPv4Bytes(v4()) // ::ffff:a.b.c.d mapped
+  if (zero(0, 12)) return isPrivateIPv4Bytes(v4())                   // ::a.b.c.d compatible (deprecated)
+  if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b) {
+    if (zero(4, 12)) return isPrivateIPv4Bytes(v4())                 // 64:ff9b::/96 NAT64
+    if (b[4] === 0x00 && b[5] === 0x01) return true                  // 64:ff9b:1::/48 local-use NAT64
+  }
+  if (b[0] === 0x20 && b[1] === 0x02) return isPrivateIPv4Bytes(b.slice(2, 6)) // 2002::/16 6to4
+  if ((b[0] & 0xfe) === 0xfc) return true                            // fc00::/7 unique-local
+  if (b[0] === 0xfe && (b[1] & 0xc0) === 0x80) return true           // fe80::/10 link-local
+  if (b[0] === 0xfe && (b[1] & 0xc0) === 0xc0) return true           // fec0::/10 site-local (deprecated)
+  if (b[0] === 0xff) return true                                     // ff00::/8 multicast
   return false
 }
 

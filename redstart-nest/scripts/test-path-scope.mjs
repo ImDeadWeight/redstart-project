@@ -146,6 +146,54 @@ if (linkMade) {
   })
 }
 
+console.log('\n--- dangling symlinks (the target does not exist yet) ---')
+
+// A link to a file that does not exist is an entry existsSync calls absent.
+// Judged by its parent, root/dangling looked inside, and a write through it
+// created the file OUTSIDE the root. Each case: the link is made, and if the
+// platform refuses (a file symlink on Windows without Developer Mode), skipped.
+function tryLink(target, at, type) {
+  try { fs.symlinkSync(target, at, type); return true } catch (err) {
+    console.log(`  (skipping: could not create ${path.basename(at)}: ${err.message})`)
+    return false
+  }
+}
+const outsideNew = path.join(outside, 'created-through-link.txt')
+
+if (tryLink(outsideNew, path.join(root, 'dangling'), 'file')) {
+  await test('🔒 a dangling link to a missing file outside the root is rejected', () => {
+    expectThrow(() => resolveWithinRoot(root, 'dangling'), 'dangling link escape')
+    if (tryResolveWithinRoot(root, 'dangling') !== null) throw new Error('tryResolveWithinRoot did not return null')
+  })
+  await test('🔒 ...and nothing is created outside through it', () => {
+    let p = null
+    try { p = resolveWithinRoot(root, 'dangling') } catch { /* refused: nothing to write */ }
+    if (p) fs.writeFileSync(p, 'escaped')
+    if (fs.existsSync(outsideNew)) throw new Error(`a file was created outside the root: ${outsideNew}`)
+  })
+  await test('🔒 a dangling link in a subfolder is rejected too', () => {
+    fs.symlinkSync(path.join(outside, 'other-new.txt'), path.join(root, 'sub', 'dangling2'), 'file')
+    expectThrow(() => resolveWithinRoot(root, path.join('sub', 'dangling2')), 'nested dangling link')
+  })
+}
+
+if (tryLink(path.join(outside, 'no-such-dir'), path.join(root, 'dangling-dir'), process.platform === 'win32' ? 'junction' : 'dir')) {
+  await test('🔒 a path under a dangling directory link is rejected', () => {
+    expectThrow(() => resolveWithinRoot(root, path.join('dangling-dir', 'x.txt')), 'under a dangling dir link')
+  })
+}
+
+if (tryLink(path.join(root, 'loop-b'), path.join(root, 'loop-a'), 'file') && tryLink(path.join(root, 'loop-a'), path.join(root, 'loop-b'), 'file')) {
+  await test('🔒 a symlink cycle is rejected, not thrown as a raw ELOOP', () => {
+    if (tryResolveWithinRoot(root, 'loop-a') !== null) throw new Error('cycle resolved')
+  })
+}
+
+await test('a missing file under a real folder is still allowed (the write case)', () => {
+  const p = resolveWithinRoot(root, path.join('sub', 'not-yet', 'new.txt'))
+  if (p !== path.join(fs.realpathSync.native(root), 'sub', 'not-yet', 'new.txt')) throw new Error(p)
+})
+
 console.log('\n--- tryResolveWithinRoot ---')
 
 await test('returns the path on success', () => {

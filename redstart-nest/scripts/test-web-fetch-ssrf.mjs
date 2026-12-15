@@ -84,6 +84,27 @@ await test('🔍 every private / loopback / link-local range is recognised', () 
     'fe80::1',                       // IPv6 link-local
     'fc00::1', 'fd12:3456::1',       // IPv6 unique-local
     '::ffff:192.168.0.1',            // IPv4-mapped IPv6
+    // The spellings the URL parser produces, judged by their bytes: before
+    // this, each of these reached loopback or the LAN.
+    '[::ffff:7f00:1]',               // ::ffff:127.0.0.1 as new URL() writes it
+    '::ffff:c0a8:101',               // ::ffff:192.168.1.1, hex
+    '::ffff:a9fe:a9fe',              // ::ffff:169.254.169.254 (cloud metadata)
+    '::', '[::]',                    // unspecified: connects to this host
+    '0:0:0:0:0:0:0:1',               // ::1 written out
+    '::127.0.0.1', '::7f00:1',       // IPv4-compatible (deprecated)
+    '64:ff9b::7f00:1', '64:ff9b::10.0.0.1', // NAT64 of a private v4
+    '64:ff9b:1::1',                  // local-use NAT64
+    '2002:7f00:1::',                 // 6to4 of 127.0.0.1
+    '2002:c0a8:101::1',              // 6to4 of 192.168.1.1
+    'fec0::1',                       // site-local (deprecated)
+    'ff02::1',                       // multicast
+    'fe80::1%eth0',                  // link-local with a zone
+    'FE80::1', 'FD00::1',            // upper case
+    '100.64.0.1', '100.127.255.255', // CGNAT 100.64/10 (Tailscale)
+    '192.0.0.1',                     // IETF protocol assignments
+    '198.18.0.1', '198.19.255.255',  // benchmarking
+    '224.0.0.1', '239.255.255.250',  // multicast (SSDP)
+    '240.0.0.1', '255.255.255.255',  // reserved, broadcast
   ]
   for (const addr of mustBePrivate) {
     assert(isPrivateAddress(addr), `${addr} was NOT classified private`)
@@ -98,6 +119,14 @@ await test('public addresses are not swept up by the ranges', () => {
     '192.169.0.1', '191.168.0.1', // near-misses on the /16
     '11.0.0.1',
     '2606:4700::1111',            // public IPv6
+    '::ffff:808:808',             // ::ffff:8.8.8.8, mapped public
+    '64:ff9b::808:808',           // NAT64 of 8.8.8.8
+    '2002:808:808::1',            // 6to4 of 8.8.8.8
+    '100.63.255.255', '100.128.0.1', // either side of 100.64/10
+    '198.17.0.1', '198.20.0.1',   // either side of 198.18/15
+    '192.0.1.1',                  // beside 192.0.0/24
+    '223.255.255.255',            // last unicast /8
+    '2001:4860:4860::8888',       // Google public DNS v6
   ]
   for (const addr of mustBePublic) {
     assert(!isPrivateAddress(addr), `${addr} was wrongly classified private`)
@@ -122,6 +151,18 @@ await test('🔍 loopback and private literals are refused', async () => {
     'http://169.254.169.254/latest/meta-data/',   // cloud metadata endpoint
     'http://[::1]:19080/',
     'http://redstart.local:19080/',
+    // IPv6 spellings of loopback and private space (the URL parser rewrites
+    // the first to [::ffff:7f00:1], which a text check missed).
+    'http://[::ffff:127.0.0.1]:19080/',
+    'http://[::ffff:7f00:1]:19080/',
+    'http://[::]:19080/',
+    'http://[0:0:0:0:0:0:0:1]:19080/',
+    'http://[64:ff9b::7f00:1]/',
+    'http://[2002:c0a8:101::]/',
+    'http://[::ffff:a9fe:a9fe]/latest/meta-data/',
+    'http://100.100.100.100/',                    // a Tailscale peer
+    'http://2130706433:19080/',                   // 127.0.0.1 as one decimal number
+    'http://0x7f.1/',                             // 127.0.0.1, hex shorthand
   ]
   for (const url of targets) {
     assert(denied(await fetchUrl(url)), `NOT refused: ${url}`)

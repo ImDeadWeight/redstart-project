@@ -4,6 +4,15 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2026-12-15
+
+**Three containment fixes from a review of the codebase.**
+
+- **A dangling symlink no longer escapes a folder's root** (`daemon/path-scope.mjs`). `resolveWithinRoot` walked up past anything `existsSync` called missing, and a link to a file that does not exist yet is exactly that. So `root/link -> /elsewhere/new.txt` was judged by its parent, passed as inside, and a write through it created `/elsewhere/new.txt`. The walk now stops at any entry (`lstat`), and an entry realpath cannot resolve (a dangling link, a link cycle) is refused as an escape. A link needs to be planted first (a git checkout or an unpacked archive can do it; `run_python` cannot). Tests: five new cases in `test-path-scope`, each failing on the old code.
+- **The web-fetch SSRF guard judges IPv6 by its bytes** (`daemon/web-fetch-tool.mjs`, whitelist-off mode). `new URL()` rewrites `[::ffff:127.0.0.1]` as `[::ffff:7f00:1]`, which the text check did not recognise, so it reached loopback; `[::]`, NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`) got through the same way. `isPrivateAddress` now parses IPv6 into 16 bytes and judges any embedded IPv4 by the IPv4 table, which also gained 100.64/10 (CGNAT, Tailscale peers), 192.0.0/24, 198.18/15 and 224/4 and above. Tests: 38 more addresses in `test-web-fetch-ssrf` (28 that must be private, 10 public near-misses), and ten more URLs refused end to end.
+- **Chat markdown drops links that are not http, https or mailto** (`chat-ui` `rehypeEnhanceLinks`). The model writes the markdown and reads web pages, so a page could have it write `[click](javascript:...)`; the pipeline kept that href, and the chat UI has no CSP. In Chromium the `target="_blank"` + `noopener` already ran it in an empty tab, but that is a browser's behaviour, not ours. The link text stays; the href goes. Tests: new `tests/unit/enhance-links.test.ts`.
+- The notebook bench's no-model check pins the prompt's date: on 2026-12-15 the "Current date" line held `nb-status-moved`'s answer (`12-15`) and CI failed on main.
+
 ## 2026-12-14
 
 **`--moe-cache-mib auto`: the GPU expert cache is sized from the memory a launch leaves free.** After alpha.42, Qwen4-35B-A3B on an RTX 3060 (12 GB) dropped from 32 to 17 t/s. The profile's extra flags fixed the expert cache at 4096 MiB. Balanced's new q8_0/q8_0 cache took 340 MiB more than q8_0/q4_0, and with an MTP draft and a vision projector also on the card, `nvidia-smi` showed 143 MiB free. The Windows driver backed the rest with system RAM and gave no error. The extra flags also had `--fit off`, so llama-server did not adjust either.
