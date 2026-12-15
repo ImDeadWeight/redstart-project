@@ -36,6 +36,8 @@
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { getPreviewText } from '$lib/utils';
 	import { APP_NAME } from '$lib/constants';
+	import { searchConversations } from '$lib/utils/conversation-search';
+	import { messageJumpStore } from '$lib/stores/message-jump.svelte';
 	import { config, settingsStore } from '$lib/stores/settings.svelte';
 	import { SETTINGS_KEYS } from '$lib/constants/settings-keys';
 	import { isMobile } from '$lib/stores/viewport.svelte';
@@ -62,18 +64,19 @@
 		selectedConversation ? getPreviewText(selectedConversation.name) : ''
 	);
 
+	// Side chats live in their parent's workspace pane, not in these lists;
+	// search still finds them.
+	let listedConversations = $derived(conversations().filter((c) => !c.sideChatOf));
+
+	// Search reads titles and message text alike (utils/conversation-search).
+	let searchHits = $derived(
+		isSearchModeActive ? searchConversations(conversations(), searchQuery) : []
+	);
+
 	let filteredConversations = $derived.by(() => {
-		if (isSearchModeActive) {
-			if (searchQuery.trim().length > 0) {
-				return conversations().filter((conversation: { name: string }) =>
-					conversation.name.toLowerCase().includes(searchQuery.toLowerCase())
-				);
-			}
+		if (isSearchModeActive) return searchHits.map((h) => h.conversation);
 
-			return [];
-		}
-
-		return conversations();
+		return listedConversations;
 	});
 
 	let conversationTree = $derived(buildConversationTree(filteredConversations));
@@ -100,7 +103,7 @@
 		projectsStore.projects.map((project) => ({
 			project,
 			chats: buildConversationTree(
-				conversations().filter((c) => c.projectId === project.id && !c.pinned)
+				listedConversations.filter((c) => c.projectId === project.id && !c.pinned)
 			)
 		}))
 	);
@@ -254,6 +257,12 @@
 				document.dispatchEvent(event);
 			}
 		}
+	}
+
+	/** A search hit in a message: open its chat there (message-jump store). */
+	async function openHit(conversationId: string, messageId: string) {
+		messageJumpStore.request(conversationId, messageId);
+		await selectConversation(conversationId);
 	}
 
 	async function selectConversation(id: string) {
@@ -455,13 +464,38 @@
 
 			<Sidebar.GroupContent>
 				<Sidebar.Menu>
-					{#each isSearchModeActive ? conversationTree : unpinnedConversations as { conversation, depth } (conversation.id)}
-						<Sidebar.MenuItem class="mb-1 p-0">
-							{@render conversationRow(conversation, depth)}
-						</Sidebar.MenuItem>
-					{/each}
+					{#if isSearchModeActive}
+						{#each searchHits as { conversation, hit, count } (conversation.id)}
+							<Sidebar.MenuItem class="mb-1 p-0" data-testid="search-hit">
+								{@render conversationRow(conversation, 0)}
+								{#if hit}
+									<button
+										type="button"
+										class="mt-0.5 mb-1 ml-3 block w-[calc(100%-0.75rem)] rounded-md border-l-2 border-primary/40 px-2 py-1 text-left text-xs leading-snug text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+										onclick={() => openHit(conversation.id, hit.messageId)}
+										title="Open the chat at this message"
+									>
+										<span class="mr-1 font-medium text-foreground/70"
+											>{hit.role === 'user' ? 'You' : 'Assistant'}:</span
+										>{hit.snippet.slice(0, hit.matchStart)}<mark
+											class="rounded-sm bg-primary/25 px-0.5 text-foreground"
+											>{hit.snippet.slice(hit.matchStart, hit.matchEnd)}</mark
+										>{hit.snippet.slice(hit.matchEnd)}
+										{#if count > 1}<span class="ml-1 text-[10px] opacity-70">+{count - 1} more</span
+											>{/if}
+									</button>
+								{/if}
+							</Sidebar.MenuItem>
+						{/each}
+					{:else}
+						{#each unpinnedConversations as { conversation, depth } (conversation.id)}
+							<Sidebar.MenuItem class="mb-1 p-0">
+								{@render conversationRow(conversation, depth)}
+							</Sidebar.MenuItem>
+						{/each}
+					{/if}
 
-					{#if (isSearchModeActive ? conversationTree : unpinnedConversations).length === 0}
+					{#if (isSearchModeActive ? searchHits : unpinnedConversations).length === 0}
 						<div class="px-2 py-4 text-center">
 							<p class="mb-4 p-4 text-sm text-muted-foreground">
 								{searchQuery.length > 0

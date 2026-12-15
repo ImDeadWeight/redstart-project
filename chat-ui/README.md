@@ -56,7 +56,7 @@ server rather than in the browser.
 - **Regeneration** - Regenerate responses with optional model switching (ROUTER mode)
 - **Import/Export** - JSON format for backup and sharing
 - **Server-side storage** - conversations are kept by Nest, per account, so they follow you between devices
-- **Search** - Find conversations by title or content
+- **Search** - Find conversations by title or message text, and jump to the matching message
 
 ### Advanced Rendering
 

@@ -5,10 +5,24 @@
 	 * resize; a narrow screen shows it as a full-screen sheet, as the artifact
 	 * panel was.
 	 */
-	import { FileCode2, GitBranch, NotebookPen, PanelRightClose, X } from '@lucide/svelte';
+	import {
+		BookOpen,
+		FileCode2,
+		FolderOpen,
+		GitBranch,
+		MessagesSquare,
+		NotebookPen,
+		PanelRightClose,
+		X
+	} from '@lucide/svelte';
 	import { ArtifactViewer } from '$lib/components/app/artifacts';
 	import ProjectNotebook from '$lib/components/app/projects/ProjectNotebook.svelte';
 	import WorkspaceBranches from './WorkspaceBranches.svelte';
+	import WorkspaceSources from './WorkspaceSources.svelte';
+	import WorkspaceFiles from './WorkspaceFiles.svelte';
+	import WorkspaceSideChat from './WorkspaceSideChat.svelte';
+	import { conversationsStore } from '$lib/stores/conversations.svelte';
+	import { sourcesOnPath } from '$lib/utils/citations';
 	import { artifactPanelStore } from '$lib/stores/artifact-panel.svelte';
 	import {
 		workspacePaneStore,
@@ -34,10 +48,20 @@
 		closable?: boolean;
 	}
 
+	// Sources only once the chat has searched, so the tab means something.
+	let hasSources = $derived(
+		!!conversationId && sourcesOnPath(conversationsStore.activeMessages).length > 0
+	);
+
 	let tabs = $derived.by(() => {
 		const out: TabDef[] = [];
 		if (artifact) out.push({ id: 'artifact', label: 'Artifact', icon: FileCode2, closable: true });
-		if (conversationId) out.push({ id: 'branches', label: 'Branches', icon: GitBranch });
+		if (hasSources) out.push({ id: 'sources', label: 'Sources', icon: BookOpen });
+		if (conversationId) {
+			out.push({ id: 'files', label: 'Files', icon: FolderOpen });
+			out.push({ id: 'branches', label: 'Branches', icon: GitBranch });
+			out.push({ id: 'side', label: 'Side chat', icon: MessagesSquare });
+		}
 		if (projectId) out.push({ id: 'notebook', label: 'Notebook', icon: NotebookPen });
 		return out;
 	});
@@ -201,8 +225,14 @@
 			{#key artifact.id}
 				<ArtifactViewer id={artifact.id} conversationId={artifact.conversationId} mode="panel" />
 			{/key}
+		{:else if active === 'sources' && conversationId}
+			<WorkspaceSources {conversationId} />
+		{:else if active === 'files' && conversationId}
+			{#key conversationId}<WorkspaceFiles {conversationId} />{/key}
 		{:else if active === 'branches' && conversationId}
 			<WorkspaceBranches {conversationId} />
+		{:else if active === 'side' && conversationId}
+			{#key conversationId}<WorkspaceSideChat {conversationId} {projectId} />{/key}
 		{:else if active === 'notebook' && projectId}
 			<div class="h-full overflow-y-auto p-4">
 				{#key projectId}<ProjectNotebook {projectId} />{/key}
@@ -212,7 +242,10 @@
 				class="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground"
 			>
 				<GitBranch class="h-5 w-5" />
-				<p>Start a chat and its branches, artifacts and project notebook show here.</p>
+				<p>
+					Start a chat and its sources, files, branches, side chats, artifacts and project notebook
+					show here.
+				</p>
 			</div>
 		{/if}
 	</div>

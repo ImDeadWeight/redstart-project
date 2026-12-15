@@ -322,3 +322,21 @@ html.twig-desktop [data-slot='sidebar-trigger'] {
 html.twig-desktop [data-slot='desktop-icon-strip'] {
 	top: var(--twig-titlebar-height);
 }
+
+/* A message brought into view by a search hit (routes/(chat)/+layout). */
+@keyframes message-flash {
+	0%,
+	30% {
+		background-color: color-mix(in oklch, var(--primary) 18%, transparent);
+		box-shadow: 0 0 0 6px color-mix(in oklch, var(--primary) 18%, transparent);
+	}
+	100% {
+		background-color: transparent;
+		box-shadow: 0 0 0 6px transparent;
+	}
+}
+
+.message-flash {
+	border-radius: 0.75rem;
+	animation: message-flash 2.2s ease-out;
+}

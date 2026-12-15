@@ -44,6 +44,8 @@
 	import MemorySavedChip from './MemorySavedChip.svelte';
 	import NotebookWriteChip from './NotebookWriteChip.svelte';
 	import ArtifactCard from '$lib/components/app/artifacts/ArtifactCard.svelte';
+	import { passagesIn, passageFileName } from '$lib/utils/citations';
+	import { workspacePaneStore } from '$lib/stores/workspace-pane.svelte';
 
 	/**
 	 * Download a file a tool produced, reporting failures.
@@ -81,6 +83,23 @@
 	}: Props = $props();
 
 	let expandedStates: Record<number, boolean> = $state({});
+
+	// Knowledge-search passages this reply found, so its [n] citations become
+	// chips that open the passage in the workspace pane (utils/citations).
+	const citations = $derived.by(() => {
+		const passages = passagesIn([message, ...toolMessages]);
+		if (!passages.length) return undefined;
+		return new Map(
+			passages.map((p) => {
+				const start = p.text.replace(/\s+/g, ' ').slice(0, 140);
+				return [p.n, { title: `${passageFileName(p)} — ${start}${p.text.length > 140 ? '…' : ''}` }];
+			})
+		);
+	});
+
+	function openCitation(n: number) {
+		workspacePaneStore.focusSource(message.convId, message.id, n);
+	}
 
 	const showToolCallInProgress = $derived(config().showToolCallInProgress as boolean);
 	const showThoughtInProgress = $derived(config().showThoughtInProgress as boolean);
@@ -290,7 +309,12 @@
 {#snippet renderSection(section: (typeof sectionsParsed)[number], index: number)}
 	{#if section.type === AgenticSectionType.TEXT}
 		<div class="agentic-text">
-			<MarkdownContent content={section.content} attachments={message?.extra} />
+			<MarkdownContent
+				content={section.content}
+				attachments={message?.extra}
+				{citations}
+				onCitation={openCitation}
+			/>
 		</div>
 	{:else if section.type === AgenticSectionType.TOOL_CALL_STREAMING}
 		{@const streamingIcon = isStreaming ? Loader2 : Loader2}

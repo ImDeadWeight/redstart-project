@@ -9,6 +9,12 @@
  *   exists only while one is open; closing it closes the artifact, so the
  *   chat stops telling the model the person is looking at it.
  * - `branches`: every branch of the conversation as a tree, to jump between.
+ * - `sources`: the passages knowledge search found for this chat, which the
+ *   reply's [n] citation chips point at.
+ * - `files`: this chat's workspace (attachments, run_python output, made
+ *   documents and pictures).
+ * - `side`: a side chat, a separate conversation for a quick question that
+ *   should not land in this one.
  * - `notebook`: the notebook of the chat's project, when it is in one.
  *
  * Whether the pane is open, its tab and its width are a layout preference of
@@ -18,7 +24,17 @@
 import { browser } from '$app/environment';
 import { persisted } from './persisted.svelte';
 
-export type WorkspacePaneTab = 'artifact' | 'branches' | 'notebook';
+export type WorkspacePaneTab = 'artifact' | 'sources' | 'files' | 'branches' | 'side' | 'notebook';
+
+/** A citation chip someone chose: the Sources tab scrolls to it. */
+export interface FocusedSource {
+	conversationId: string;
+	/** The reply's first assistant message (utils/citations ReplySources). */
+	messageId: string;
+	n: number;
+	/** Bumped each time, so choosing the same chip again scrolls again. */
+	seq: number;
+}
 
 /** Pixels. The chat keeps at least CHAT_MIN_WIDTH beside the pane. */
 export const PANE_MIN_WIDTH = 320;
@@ -40,6 +56,8 @@ class WorkspacePaneStore {
 	tab = $state<WorkspacePaneTab>(tabPref.value);
 	width = $state(widthPref.value);
 	isResizing = $state(false);
+	focusedSource = $state<FocusedSource | null>(null);
+	private focusSeq = 0;
 
 	show(tab?: WorkspacePaneTab) {
 		if (tab) this.setTab(tab);
@@ -66,6 +84,12 @@ class WorkspacePaneStore {
 	setWidth(px: number, commit = true) {
 		this.width = clampPaneWidth(px);
 		if (commit) widthPref.value = this.width;
+	}
+
+	/** A citation chip was chosen: open Sources on that passage. */
+	focusSource(conversationId: string, messageId: string, n: number) {
+		this.focusedSource = { conversationId, messageId, n, seq: ++this.focusSeq };
+		this.show('sources');
 	}
 
 	resetWidth() {

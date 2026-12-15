@@ -7,6 +7,8 @@
 	import { conversationsStore } from '$lib/stores/conversations.svelte';
 	import { workspacePaneStore } from '$lib/stores/workspace-pane.svelte';
 	import { isMobile } from '$lib/stores/viewport.svelte';
+	import { messageJumpStore } from '$lib/stores/message-jump.svelte';
+	import { tick } from 'svelte';
 
 	let { children } = $props();
 
@@ -36,6 +38,38 @@
 	// On a phone the pane is a sheet over the chat, so it only comes up for
 	// an artifact, as before; the docked pane is a wide-screen layout.
 	let paneShown = $derived(isMobile.current ? !!artifact : workspacePaneStore.isOpen);
+
+	// A search hit chosen in the sidebar: once its chat is loaded, bring the
+	// message into view, switching to its branch when it is on another one.
+	$effect(() => {
+		const id = conversationId;
+		const loaded = conversationsStore.activeConversation?.id === id;
+		const count = conversationsStore.activeMessages.length;
+		if (!id || !loaded || !count || !messageJumpStore.pending) return;
+		const jump = messageJumpStore.take(id);
+		if (!jump) return;
+		void (async () => {
+			if (!conversationsStore.activeMessages.some((m) => m.id === jump.messageId)) {
+				await conversationsStore.navigateToSibling(jump.messageId);
+			}
+			await tick();
+			await new Promise((r) => setTimeout(r, 150));
+			// A reply's later steps are drawn inside its first message: walk
+			// back along the path to the message that has a place on screen.
+			const path = conversationsStore.activeMessages;
+			let el: HTMLElement | null = null;
+			for (let i = path.findIndex((m) => m.id === jump.messageId); i >= 0 && !el; i--) {
+				el = document.querySelector(`[data-message-id="${CSS.escape(path[i].id)}"]`)
+					?.firstElementChild as HTMLElement | null;
+			}
+			if (!el) return;
+			el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+			el.classList.remove('message-flash');
+			void el.offsetWidth;
+			el.classList.add('message-flash');
+			setTimeout(() => el.classList.remove('message-flash'), 2200);
+		})();
+	});
 
 	function onKeydown(e: KeyboardEvent) {
 		if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === '\\') {
