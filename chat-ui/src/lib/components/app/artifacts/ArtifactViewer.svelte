@@ -15,7 +15,7 @@
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
-		Code, Copy, Download, ExternalLink, History, Loader, Monitor, Pencil, RefreshCw,
+		Code, Copy, Download, Ellipsis, ExternalLink, History, Loader, Monitor, Pencil, RefreshCw,
 		RotateCcw, Share2, Smartphone, Tablet, Trash2, X
 	} from '@lucide/svelte';
 	import { goto } from '$app/navigation';
@@ -28,6 +28,7 @@
 	import { artifactPanelStore } from '$lib/stores/artifact-panel.svelte';
 	import { isArtifactWindow, twigArtifactsApi } from '$lib/utils/twig';
 	import ArtifactShareDialog from './ArtifactShareDialog.svelte';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import SyntaxHighlightedCode from '$lib/components/app/content/SyntaxHighlightedCode.svelte';
 
 	interface Props {
@@ -166,6 +167,8 @@
 			await loadRevisions();
 		});
 
+	const download = () => void act(() => ArtifactService.downloadZip(id, viewing ?? undefined));
+
 	const fork = () =>
 		act(() => ArtifactService.create({ title: `${detail!.title} (copy)`, from: id, projectId: detail!.projectId }), (r) => {
 			toast.success(r.placedIn === 'project' ? 'Copied into the project' : 'Copied into your artifacts');
@@ -230,20 +233,23 @@
 	{:else if !detail}
 		<div class="flex flex-1 items-center justify-center"><Loader class="h-5 w-5 animate-spin" /></div>
 	{:else}
-		<!-- Toolbar -->
-		<div class="flex flex-wrap items-center gap-1.5 border-b px-3 py-2">
+		<!-- Toolbar. It sizes itself by its own width, not the window's: in a
+		     narrow pane the title takes the first row and the controls the
+		     second, and below that the less-used actions fold into a menu. -->
+		<div class="@container/at border-b">
+		<div class="flex flex-wrap items-center gap-1.5 px-3 py-2">
 			{#if renaming}
 				<input
-					class="min-w-0 flex-1 rounded-md border bg-background px-2 py-1 text-sm"
+					class="min-w-0 flex-1 @max-2xl/at:basis-full rounded-md border bg-background px-2 py-1 text-sm"
 					bind:value={titleDraft}
 					aria-label="Title"
 					onkeydown={(e) => { if (e.key === 'Enter') saveTitle(); if (e.key === 'Escape') renaming = false; }}
 				/>
 				<button type="button" class="rounded-md px-2 py-1 text-xs hover:bg-accent" onclick={saveTitle} disabled={busy}>Save</button>
 			{:else}
-				<div class="min-w-0 flex-1">
+				<div class="min-w-0 flex-1 @max-2xl/at:basis-full">
 					<div class="flex items-center gap-1.5">
-						<h2 class="truncate text-sm font-semibold">{detail.title}</h2>
+						<h2 class="truncate text-sm font-semibold" title={detail.title}>{detail.title}</h2>
 						{#if canEdit}
 							<button type="button" class="text-muted-foreground hover:text-foreground" onclick={() => (renaming = true)} aria-label="Rename">
 								<Pencil class="h-3 w-3" />
@@ -296,18 +302,42 @@
 			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={() => void load()} aria-label="Reload" title="Reload"><RefreshCw class="h-3.5 w-3.5" /></button>
 			<button type="button" class="rounded-md p-1 hover:bg-accent {showSource ? 'bg-accent' : ''}" onclick={() => (showSource = !showSource)} aria-label="Files" title="Files and source"><Code class="h-3.5 w-3.5" /></button>
 			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={openFull} disabled={!viewUrl} aria-label={openFullLabel} title={openFullLabel}><ExternalLink class="h-3.5 w-3.5" /></button>
-			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={() => act(() => ArtifactService.downloadZip(id, viewing ?? undefined))} aria-label="Download" title="Download as .zip"><Download class="h-3.5 w-3.5" /></button>
-			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={fork} disabled={busy} aria-label="Make a copy" title="Make a copy (fork)"><Copy class="h-3.5 w-3.5" /></button>
-			{#if canManage}
-				<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={() => (shareOpen = true)} aria-label="Share" title="Share"><Share2 class="h-3.5 w-3.5" /></button>
-				<button type="button" class="rounded-md p-1 hover:bg-accent hover:text-destructive {confirmDelete ? 'bg-accent text-destructive' : ''}" onclick={() => (confirmDelete = !confirmDelete)} aria-label="Delete" title="Delete"><Trash2 class="h-3.5 w-3.5" /></button>
-			{/if}
-			{#if mode === 'panel'}
-				<a class="rounded-md p-1 hover:bg-accent" href={RouterService.artifact(id)} aria-label="Its own page" title="Its own page"><History class="h-3.5 w-3.5" /></a>
-			{/if}
+			<div class="flex items-center gap-1.5 @max-md/at:hidden">
+				<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={download} aria-label="Download" title="Download as .zip"><Download class="h-3.5 w-3.5" /></button>
+				<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={fork} disabled={busy} aria-label="Make a copy" title="Make a copy (fork)"><Copy class="h-3.5 w-3.5" /></button>
+				{#if canManage}
+					<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={() => (shareOpen = true)} aria-label="Share" title="Share"><Share2 class="h-3.5 w-3.5" /></button>
+					<button type="button" class="rounded-md p-1 hover:bg-accent hover:text-destructive {confirmDelete ? 'bg-accent text-destructive' : ''}" onclick={() => (confirmDelete = !confirmDelete)} aria-label="Delete" title="Delete"><Trash2 class="h-3.5 w-3.5" /></button>
+				{/if}
+				{#if mode === 'panel'}
+					<a class="rounded-md p-1 hover:bg-accent" href={RouterService.artifact(id)} aria-label="Its own page" title="Its own page"><History class="h-3.5 w-3.5" /></a>
+				{/if}
+			</div>
+			<div class="@md/at:hidden">
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger class="rounded-md p-1 hover:bg-accent data-[state=open]:bg-accent" aria-label="More actions" title="More actions">
+						<Ellipsis class="h-3.5 w-3.5" />
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end" class="w-48">
+						<DropdownMenu.Item onSelect={download}><Download class="h-3.5 w-3.5" /> Download as .zip</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={fork} disabled={busy}><Copy class="h-3.5 w-3.5" /> Make a copy</DropdownMenu.Item>
+						{#if canManage}
+							<DropdownMenu.Item onSelect={() => (shareOpen = true)}><Share2 class="h-3.5 w-3.5" /> Share</DropdownMenu.Item>
+						{/if}
+						{#if mode === 'panel'}
+							<DropdownMenu.Item onSelect={() => (window.location.href = RouterService.artifact(id))}><History class="h-3.5 w-3.5" /> Its own page</DropdownMenu.Item>
+						{/if}
+						{#if canManage}
+							<DropdownMenu.Separator />
+							<DropdownMenu.Item class="text-destructive data-highlighted:text-destructive" onSelect={() => (confirmDelete = true)}><Trash2 class="h-3.5 w-3.5" /> Delete</DropdownMenu.Item>
+						{/if}
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			</div>
 			{#if onClose}
 				<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={onClose} aria-label="Close"><X class="h-4 w-4" /></button>
 			{/if}
+		</div>
 		</div>
 
 		{#if confirmDelete && canManage}
