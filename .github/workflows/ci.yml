@@ -32,9 +32,9 @@ jobs:
       run:
         working-directory: redstart-nest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           # 26: the Node the desktop shell bundles and runs nestd on
           # (tooling/stage-node.mjs), so the suites run where the daemon does.
@@ -194,7 +194,7 @@ jobs:
       # pass on every Pyodide bump. Linux is where a symlink can be created
       # unprivileged, so this job is the one that proves the link refusal.
       - name: Cache the pinned Pyodide runtime
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/pyodide
           key: pyodide-314.0.7
@@ -354,9 +354,9 @@ jobs:
       run:
         working-directory: redstart-nest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           # 26: the Node the desktop shell bundles and runs nestd on
           # (tooling/stage-node.mjs), so the suites run where the daemon does.
@@ -542,9 +542,9 @@ jobs:
       run:
         working-directory: redstart-nest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           # 26: the Node the desktop shell bundles and runs nestd on
           # (tooling/stage-node.mjs), so the suites run where the daemon does.
@@ -579,9 +579,9 @@ jobs:
       run:
         working-directory: redstart-nest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           # 26: the Node the desktop shell bundles and runs nestd on
           # (tooling/stage-node.mjs), so the suites run where the daemon does.
@@ -644,9 +644,9 @@ jobs:
       run:
         working-directory: redstart-nest/shell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -682,9 +682,9 @@ jobs:
       run:
         working-directory: redstart-twig/desktop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
 
@@ -707,9 +707,9 @@ jobs:
       run:
         working-directory: infra/name-service
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
 
@@ -730,9 +730,9 @@ jobs:
       run:
         working-directory: redstart-twig/desktop/shell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -762,9 +762,9 @@ jobs:
       run:
         working-directory: redstart-twig/android/shell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -772,7 +772,7 @@ jobs:
             redstart-twig/android/shell/target
           key: twig-android-shell-${{ runner.os }}-${{ hashFiles('redstart-twig/android/shell/Cargo.lock') }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
 

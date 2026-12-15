@@ -101,12 +101,12 @@ jobs:
     outputs:
       version: ${{ steps.bump.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
 
@@ -194,11 +194,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ needs.version.outputs.version }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           # 26: the Node the shells bundle; the chat-ui's tooling needs >= 22.
           node-version: 26
@@ -330,7 +330,7 @@ jobs:
       # the details). This is not the updater's minisign signature further
       # down; a Windows build carries both. The dlib is a .NET 8 library that
       # signtool loads.
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         if: runner.os == 'Windows'
         with:
           dotnet-version: 8.0.x
@@ -367,7 +367,7 @@ jobs:
       # `tauri build`, which signs the installer for the updater with the CI
       # secret (one key for both apps). No secret, no .sig, and
       # make-shell-manifests refuses, so an unsigned build never publishes.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -441,7 +441,7 @@ jobs:
       - name: Show what was built
         run: ls -la "${{ matrix.dir }}/release/${{ needs.version.outputs.version }}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.app }}-${{ runner.os }}
           # <app>-latest.<platform>.json are the Tauri manifest fragments the
@@ -483,7 +483,7 @@ jobs:
       matrix:
         variant: [cpu, cuda]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ needs.version.outputs.version }}
 
@@ -505,9 +505,9 @@ jobs:
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "tags=$image:$VERSION-$VARIANT,$image:$VARIANT" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -515,7 +515,7 @@ jobs:
 
       - name: Build and push
         id: push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         env:
           # Don't attach a build-record artifact to the run; nothing reads it.
           DOCKER_BUILD_RECORD_UPLOAD: false
@@ -531,7 +531,7 @@ jobs:
             org.opencontainers.image.title=Redstart Nest (${{ matrix.variant }})
             org.opencontainers.image.licenses=AGPL-3.0-only
 
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-name: ${{ steps.meta.outputs.image }}
           subject-digest: ${{ steps.push.outputs.digest }}
@@ -561,11 +561,11 @@ jobs:
       # The NDK the app was brought up with (twig-android plan, Phase 0).
       NDK_VERSION: 29.0.14206865
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ needs.version.outputs.version }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
@@ -574,10 +574,19 @@ jobs:
             redstart-twig/android/package-lock.json
 
       # AGP 9 needs JDK 17+.
-      - uses: actions/setup-java@v4
+      # Gradle's downloads are cached (~/.gradle caches and wrapper, keyed on
+      # these files): without it every release fetched the Kotlin and Android
+      # Gradle plugins from Maven Central, and a 429 from it (2026-12-14,
+      # kotlin-gradle-plugin 2.3.21) failed the APK. A cache entry belongs to
+      # the branch that saved it: a release from main reads only main's.
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            redstart-twig/android/shell/gen/android/**/*.gradle*
+            redstart-twig/android/shell/gen/android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Android SDK platform and NDK
         run: |
@@ -592,7 +601,7 @@ jobs:
       - name: Rust target
         run: rustup target add aarch64-linux-android
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -651,7 +660,7 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/twig-release.jks" redstart-twig/android/shell/gen/android/keystore.properties
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: twig-Android
           if-no-files-found: error
@@ -669,7 +678,7 @@ jobs:
       # Only the app builds' artifacts. The docker job also leaves *.dockerbuild
       # build records in the run, which download-artifact cannot extract, and
       # they are not release assets anyway.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: "{nest,twig}-*"
           path: dist
@@ -677,7 +686,7 @@ jobs:
 
       # The Tauri manifest is per platform until here: each build job wrote a
       # fragment, and only this job has all of them.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ needs.version.outputs.version }}
           path: src
