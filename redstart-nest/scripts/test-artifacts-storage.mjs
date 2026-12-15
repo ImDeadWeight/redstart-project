@@ -16,6 +16,9 @@
 //     allowed extensions; 255 files, 2 MB a file, 10 MB in all
 //   - an interrupted seal is cleaned up at startup and the draft seals again
 //   - delete moves it to the trash, recoverably
+//   - a person's hand edit (the viewer's code editor) seals at once as a
+//     revision marked via 'editor'; refused as stale when the artifact moved
+//     on since the edit began, as busy while a chat is writing it
 //
 // Run:  node scripts/test-artifacts-storage.mjs
 // =============================================================================
@@ -163,6 +166,66 @@ await test('sealNow makes revision 1 at once (the UI\'s New)', async () => {
   const r = ok(store.createArtifact(ALICE, { title: 'Logo', kind: 'svg', files: [{ path: 'logo.svg', content: '<svg xmlns="http://www.w3.org/2000/svg"/>' }] }, { sealNow: true }))
   assert(r.artifact.head === 1 && r.artifact.draft === null, JSON.stringify(r.artifact))
   assert(ok(store.getManifest(ALICE, r.artifact.id)).entry === 'logo.svg', 'svg entry not found')
+})
+
+console.log('\n-- hand edits from the code editor --')
+
+await test('a hand edit seals at once as the next revision, marked via editor', async () => {
+  const r = ok(store.createArtifact(ALICE, { title: 'Hand', files: [{ path: 'index.html', content: '<p>v1</p>' }] }, { sealNow: true }))
+  const id = r.artifact.id
+  const s = ok(store.saveArtifactFileByHand(ALICE, id, 'index.html', '<p>v2</p>', { base: 1, now: T0 }))
+  assert(s.revision === 2 && s.action === 'overwrote' && !s.unchanged && s.artifact.draft === null, JSON.stringify(s))
+  assert(text(store.readArtifactFile(ALICE, id, 'index.html')) === '<p>v2</p>', 'not written')
+  const rev = ok(store.listRevisions(ALICE, id)).revisions[0]
+  assert(rev.n === 2 && rev.via === 'editor' && rev.by === ALICE.id, JSON.stringify(rev))
+  const c = ok(store.saveArtifactFileByHand(ALICE, id, 'app.js', 'console.log(1)', { base: 2, now: T0 + 1 }))
+  assert(c.action === 'created' && c.revision === 3, JSON.stringify(c))
+  const d = ok(store.saveArtifactFileByHand(ALICE, id, 'app.js', null, { base: 3, now: T0 + 2 }))
+  assert(d.action === 'deleted' && d.revision === 4, JSON.stringify(d))
+  assert(!store.readArtifactFile(ALICE, id, 'app.js').ok, 'delete left the file')
+})
+
+await test('saving the same text makes no revision', async () => {
+  const r = ok(store.createArtifact(ALICE, { title: 'Same', files: [{ path: 'a.txt', content: 'x' }] }, { sealNow: true }))
+  const s = ok(store.saveArtifactFileByHand(ALICE, r.artifact.id, 'a.txt', 'x', { base: 1 }))
+  assert(s.unchanged && s.revision === 1, JSON.stringify(s))
+  assert(store.getArtifact(ALICE, r.artifact.id).draft === null, 'a draft was left behind')
+})
+
+await test('stale: the artifact moved on since the edit began; nothing is written', async () => {
+  const r = ok(store.createArtifact(ALICE, { title: 'Moved', files: [{ path: 'index.html', content: 'one' }] }, { sealNow: true }))
+  const id = r.artifact.id
+  ok(store.writeArtifactFile(ALICE, id, 'index.html', 'model', { conversationId: 'cm', now: T0 }))
+  ok(store.sealArtifact(ALICE, id, { conversationId: 'cm', now: T0 + 1 }))
+  const s = store.saveArtifactFileByHand(ALICE, id, 'index.html', 'mine', { base: 1, now: T0 + 2 })
+  assert(s.code === 'stale' && s.head === 2, JSON.stringify(s))
+  assert(text(store.readArtifactFile(ALICE, id, 'index.html')) === 'model', 'the newer work was overwritten')
+  assert(store.getArtifact(ALICE, id).draft === null, 'a draft was left behind')
+})
+
+await test('busy while a chat is writing; an idle chat draft is sealed first, which makes the edit stale', async () => {
+  const r = ok(store.createArtifact(ALICE, { title: 'Busy', files: [{ path: 'index.html', content: 'one' }] }, { sealNow: true }))
+  const id = r.artifact.id
+  ok(store.writeArtifactFile(ALICE, id, 'index.html', 'chat', { conversationId: 'cb', now: T0 }))
+  const b = store.saveArtifactFileByHand(ALICE, id, 'index.html', 'mine', { base: 1, now: T0 + 1000 })
+  assert(b.code === 'busy', JSON.stringify(b))
+  const later = T0 + store.HOLD_MS + 1
+  const s = store.saveArtifactFileByHand(ALICE, id, 'index.html', 'mine', { base: 1, now: later })
+  assert(s.code === 'stale' && s.head === 2, JSON.stringify(s))
+  assert(text(store.readArtifactFile(ALICE, id, 'index.html', { revision: 2 })) === 'chat', 'the chat\'s work was lost')
+  ok(store.saveArtifactFileByHand(ALICE, id, 'index.html', 'mine', { base: 2, now: later + 1 }))
+})
+
+await test('a refused hand edit leaves no draft: bad path, too large, missing file, bad base', async () => {
+  const r = ok(store.createArtifact(ALICE, { title: 'Refused', files: [{ path: 'a.txt', content: 'x' }] }, { sealNow: true }))
+  const id = r.artifact.id
+  assert(!store.saveArtifactFileByHand(ALICE, id, '../x.html', 'x', { base: 1 }).ok, 'traversal')
+  assert(store.saveArtifactFileByHand(ALICE, id, 'big.txt', 'x'.repeat(store.MAX_FILE_BYTES + 1), { base: 1 }).code === 'too_large', 'too large')
+  assert(store.saveArtifactFileByHand(ALICE, id, 'nope.txt', null, { base: 1 }).code === 'not_found', 'deleted a missing file')
+  assert(!store.saveArtifactFileByHand(ALICE, id, 'a.txt', 'y', {}).ok, 'no base')
+  assert(!store.saveArtifactFileByHand(ALICE, id, 'a.txt', 42, { base: 1 }).ok, 'non-string content')
+  const a = store.getArtifact(ALICE, id)
+  assert(a.draft === null && a.head === 1, JSON.stringify(a))
 })
 
 console.log('\n-- paths and limits --')

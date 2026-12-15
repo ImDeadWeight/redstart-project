@@ -15,12 +15,12 @@
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
-		Code, Copy, Download, ExternalLink, History, Loader, Monitor, Pencil, RefreshCw,
-		RotateCcw, Share2, Smartphone, Tablet, Trash2, X
+		Code, Copy, Download, ExternalLink, FilePlus, History, Loader, Monitor, Pencil, RefreshCw,
+		RotateCcw, Save, Share2, Smartphone, Tablet, Trash2, X
 	} from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import {
-		ArtifactService, VIEWPORTS, canEditArtifact, canManageArtifact,
+		ArtifactService, ArtifactSaveError, VIEWPORTS, canEditArtifact, canManageArtifact,
 		type ArtifactDetail, type ArtifactRevision, type Viewport
 	} from '$lib/services/artifact.service';
 	import { RouterService } from '$lib/services/router.service';
@@ -29,6 +29,9 @@
 	import { isArtifactWindow, twigArtifactsApi } from '$lib/utils/twig';
 	import ArtifactShareDialog from './ArtifactShareDialog.svelte';
 	import SyntaxHighlightedCode from '$lib/components/app/content/SyntaxHighlightedCode.svelte';
+	import DialogConfirmation from '$lib/components/app/dialogs/DialogConfirmation.svelte';
+	import ArtifactCodeEditor from './code-editor/ArtifactCodeEditor.svelte';
+	import { checkNewFilePath, isEditableFile } from '$lib/utils/artifact-editing';
 
 	interface Props {
 		id: string;
@@ -188,6 +191,168 @@
 			else void goto(ROUTES.ARTIFACTS);
 		});
 
+	// --- Editing a file by hand (the code editor). Every save is its own
+	// revision, sealed by Nest at once; `editBase` is the revision the edit
+	// started from, so a newer one (the assistant's, say) is never silently
+	// overwritten: Nest answers `stale` and the person chooses.
+	let editing = $state(false);
+	let editText = $state('');
+	let editOriginal = $state('');
+	let editBase = $state(0);
+	let editorKey = $state(0);
+	let saving = $state(false);
+	let stale = $state<{ head: number } | null>(null);
+	const dirty = $derived(editing && editText !== editOriginal);
+
+	/**
+	 * Why this file cannot be edited right now, or null when it can. Only the
+	 * newest revision is edited, and not while a chat holds a draft of it.
+	 */
+	const editBlock = $derived.by(() => {
+		if (!detail || !canEdit) return null;
+		if (viewing === 'draft' || detail.draft) return 'A chat is changing this artifact. You can edit it once that is finished.';
+		if (typeof viewing === 'number' && viewing !== detail.head) return 'This is an older revision. Choose Latest to edit.';
+		return null;
+	});
+	const canEditFiles = $derived(canEdit && !editBlock && typeof viewing === 'number');
+
+	// Unsaved changes: ask before anything that would drop them.
+	let discardOpen = $state(false);
+	let afterDiscard: (() => void) | null = null;
+	let afterKeep: (() => void) | null = null;
+	function guard(action: () => void, onKeep?: () => void) {
+		if (!dirty) {
+			stopEditing();
+			return action();
+		}
+		afterDiscard = action;
+		afterKeep = onKeep ?? null;
+		discardOpen = true;
+	}
+	function confirmDiscard() {
+		discardOpen = false;
+		stopEditing();
+		const a = afterDiscard;
+		afterDiscard = afterKeep = null;
+		a?.();
+	}
+	function keepEditing() {
+		discardOpen = false;
+		const k = afterKeep;
+		afterDiscard = afterKeep = null;
+		k?.();
+	}
+
+	function startEditing() {
+		if (!sourcePath || !sourceLoaded || !detail || !canEditFiles) return;
+		editOriginal = editText = sourceText;
+		editBase = detail.head;
+		stale = null;
+		editing = true;
+		editorKey++;
+	}
+	function stopEditing() {
+		editing = false;
+		stale = null;
+	}
+
+	/** After any save: show the new revision, and the file again. */
+	async function afterSaved(r: { revision: number; unchanged: boolean; action: string }, path: string | null) {
+		toast.success(r.unchanged ? 'No changes to save' : r.action === 'deleted' ? `Deleted. Saved as revision ${r.revision}` : `Saved as revision ${r.revision}`);
+		stopEditing();
+		chosen = undefined;
+		await load();
+		if (revisions.length) await loadRevisions();
+		showSource = true;
+		if (path && detail?.files.some((f) => f.path === path)) await openSource(path);
+		else sourcePath = null;
+	}
+
+	async function saveEdit(overwrite = false) {
+		if (!sourcePath || saving || (!dirty && !overwrite)) return;
+		const path = sourcePath;
+		saving = true;
+		try {
+			const base = overwrite && stale ? stale.head : editBase;
+			await afterSaved(await ArtifactService.writeFile(id, path, editText, base), path);
+		} catch (e) {
+			if (e instanceof ArtifactSaveError && e.code === 'stale' && e.head !== null) stale = { head: e.head };
+			else toast.error(e instanceof Error ? e.message : 'Could not save it');
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function discardForLatest() {
+		const path = sourcePath;
+		stopEditing();
+		chosen = undefined;
+		await load();
+		if (path && detail?.files.some((f) => f.path === path)) await openSource(path);
+	}
+
+	// New file and delete file.
+	let newFileOpen = $state(false);
+	let newFileName = $state('');
+	let newFileError = $state('');
+	let pendingDelete = $state<string | null>(null);
+
+	async function createFile() {
+		if (!detail) return;
+		const check = checkNewFilePath(newFileName, detail.files.map((f) => f.path));
+		if (!check.ok) {
+			newFileError = check.error;
+			return;
+		}
+		saving = true;
+		try {
+			const r = await ArtifactService.writeFile(id, check.path, '', detail.head);
+			newFileOpen = false;
+			newFileName = newFileError = '';
+			await afterSaved(r, check.path);
+			startEditing();
+		} catch (e) {
+			newFileError = e instanceof Error ? e.message : 'Could not make it';
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function deleteFile(path: string) {
+		if (!detail) return;
+		pendingDelete = null;
+		saving = true;
+		try {
+			await afterSaved(await ArtifactService.writeFile(id, path, null, detail.head), sourcePath === path ? null : sourcePath);
+		} catch (e) {
+			toast.error(e instanceof Error ? e.message : 'Could not delete it');
+		} finally {
+			saving = false;
+		}
+	}
+
+	// Ctrl/Cmd+S saves while a file is open for editing, wherever the focus is
+	// (back on the file list after a dialog, say); the editor handles it too.
+	$effect(() => {
+		if (!editing) return;
+		const onKey = (e: KeyboardEvent) => {
+			if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's' && !e.defaultPrevented) {
+				e.preventDefault();
+				void saveEdit();
+			}
+		};
+		window.addEventListener('keydown', onKey);
+		return () => window.removeEventListener('keydown', onKey);
+	});
+
+	// Leaving the page (or Twig's window) with unsaved changes asks first.
+	$effect(() => {
+		if (!dirty) return;
+		const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+		window.addEventListener('beforeunload', warn);
+		return () => window.removeEventListener('beforeunload', warn);
+	});
+
 	const openFullLabel =
 		!isArtifactWindow && twigArtifactsApi() ? 'Open in a window' : 'Open full page (print from there)';
 
@@ -225,7 +390,7 @@
 	{#if error}
 		<div class="flex items-center justify-between gap-2 border-b px-3 py-2">
 			<p class="text-sm text-destructive">{error}</p>
-			{#if onClose}<button type="button" onclick={onClose} aria-label="Close"><X class="h-4 w-4" /></button>{/if}
+			{#if onClose}<button type="button" onclick={() => guard(onClose)} aria-label="Close"><X class="h-4 w-4" /></button>{/if}
 		</div>
 	{:else if !detail}
 		<div class="flex flex-1 items-center justify-center"><Loader class="h-5 w-5 animate-spin" /></div>
@@ -261,7 +426,10 @@
 				aria-label="Revision"
 				value={chosen === undefined ? '' : String(chosen)}
 				onfocus={() => { if (!revisions.length) void loadRevisions(); }}
-				onchange={(e) => pick(e.currentTarget.value)}
+				onchange={(e) => {
+					const el = e.currentTarget;
+					guard(() => void pick(el.value), () => (el.value = chosen === undefined ? '' : String(chosen)));
+				}}
 			>
 				<option value="">Latest{detail.draft?.mine ? ' (your live draft)' : ''}</option>
 				{#if detail.draft?.mine}<option value="draft">Live draft</option>{/if}
@@ -294,7 +462,7 @@
 			{/if}
 
 			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={() => void load()} aria-label="Reload" title="Reload"><RefreshCw class="h-3.5 w-3.5" /></button>
-			<button type="button" class="rounded-md p-1 hover:bg-accent {showSource ? 'bg-accent' : ''}" onclick={() => (showSource = !showSource)} aria-label="Files" title="Files and source"><Code class="h-3.5 w-3.5" /></button>
+			<button type="button" class="rounded-md p-1 hover:bg-accent {showSource ? 'bg-accent' : ''}" onclick={() => guard(() => (showSource = !showSource))} aria-label="Files" title="Files and source"><Code class="h-3.5 w-3.5" /></button>
 			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={openFull} disabled={!viewUrl} aria-label={openFullLabel} title={openFullLabel}><ExternalLink class="h-3.5 w-3.5" /></button>
 			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={() => act(() => ArtifactService.downloadZip(id, viewing ?? undefined))} aria-label="Download" title="Download as .zip"><Download class="h-3.5 w-3.5" /></button>
 			<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={fork} disabled={busy} aria-label="Make a copy" title="Make a copy (fork)"><Copy class="h-3.5 w-3.5" /></button>
@@ -306,7 +474,7 @@
 				<a class="rounded-md p-1 hover:bg-accent" href={RouterService.artifact(id)} aria-label="Its own page" title="Its own page"><History class="h-3.5 w-3.5" /></a>
 			{/if}
 			{#if onClose}
-				<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={onClose} aria-label="Close"><X class="h-4 w-4" /></button>
+				<button type="button" class="rounded-md p-1 hover:bg-accent" onclick={() => guard(onClose)} aria-label="Close"><X class="h-4 w-4" /></button>
 			{/if}
 		</div>
 
@@ -330,25 +498,115 @@
 		<div class="flex min-h-0 flex-1">
 			{#if showSource}
 				<div class="flex w-56 flex-shrink-0 flex-col border-r text-xs">
+					{#if canEditFiles}
+						<div class="border-b p-1.5">
+							{#if newFileOpen}
+								<form class="flex flex-col gap-1" onsubmit={(e) => { e.preventDefault(); void createFile(); }}>
+									<!-- svelte-ignore a11y_autofocus -->
+									<input
+										class="w-full rounded-md border bg-background px-2 py-1 font-mono text-xs"
+										placeholder="about.html"
+										aria-label="New file name"
+										autofocus
+										bind:value={newFileName}
+										oninput={() => (newFileError = '')}
+										onkeydown={(e) => { if (e.key === 'Escape') { newFileOpen = false; newFileName = newFileError = ''; } }}
+									/>
+									{#if newFileError}<p class="text-[11px] text-destructive">{newFileError}</p>{/if}
+									<div class="flex gap-1">
+										<button type="submit" class="rounded-md bg-primary px-2 py-0.5 font-medium text-primary-foreground disabled:opacity-50" disabled={saving}>Create</button>
+										<button type="button" class="rounded-md px-2 py-0.5 hover:bg-accent" onclick={() => { newFileOpen = false; newFileName = newFileError = ''; }}>Cancel</button>
+									</div>
+								</form>
+							{:else}
+								<button type="button" class="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-muted-foreground hover:bg-accent hover:text-foreground" onclick={() => guard(() => (newFileOpen = true))}>
+									<FilePlus class="h-3.5 w-3.5" /> New file
+								</button>
+							{/if}
+						</div>
+					{/if}
 					<ul class="overflow-y-auto py-1">
 						{#each detail.files as f (f.path)}
-							<li>
-								<button type="button" class="w-full truncate px-3 py-1 text-left hover:bg-accent {sourcePath === f.path ? 'bg-accent' : ''}" onclick={() => openSource(f.path)}>
-									{f.path}
-								</button>
+							<li class="group/file relative">
+								{#if pendingDelete === f.path}
+									<div class="flex items-center gap-1 bg-destructive/10 px-3 py-1" role="alert">
+										<span class="min-w-0 flex-1 truncate">Delete {f.path}?</span>
+										<button type="button" class="font-medium text-destructive hover:underline" onclick={() => void deleteFile(f.path)} disabled={saving}>Delete</button>
+										<button type="button" class="hover:underline" onclick={() => (pendingDelete = null)}>Cancel</button>
+									</div>
+								{:else}
+									<button type="button" class="w-full truncate px-3 py-1 text-left hover:bg-accent {sourcePath === f.path ? 'bg-accent' : ''} {canEditFiles ? 'pr-7' : ''}" onclick={() => sourcePath !== f.path && guard(() => void openSource(f.path))}>
+										{f.path}
+									</button>
+									{#if canEditFiles && detail.files.length > 1}
+										<button
+											type="button"
+											class="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground opacity-0 group-hover/file:opacity-100 hover:text-destructive focus-visible:opacity-100"
+											aria-label="Delete {f.path}"
+											title="Delete {f.path}"
+											onclick={() => guard(() => (pendingDelete = f.path))}
+										>
+											<Trash2 class="h-3 w-3" />
+										</button>
+									{/if}
+								{/if}
 							</li>
 						{/each}
 					</ul>
 				</div>
 			{/if}
-			{#if showSource && sourcePath && sourceLoaded}
-				<!-- highlight.js escapes the text it colours, so a file's markup is
-				     shown, never parsed. The language is the file's extension (its
-				     aliases cover html, svg, mjs, md...); unknown ones are guessed. -->
-				<SyntaxHighlightedCode code={sourceText} language={sourceLanguage(sourcePath)}
-					class="min-w-0 flex-1 rounded-none border-0 bg-transparent p-3" maxHeight="none" />
-			{:else if showSource && sourcePath}
-				<pre class="min-w-0 flex-1 overflow-auto p-3 font-mono text-xs whitespace-pre">{sourceText}</pre>
+			{#if showSource && sourcePath}
+				<div class="flex min-w-0 flex-1 flex-col">
+					<div class="flex min-h-9 items-center gap-2 border-b px-3 py-1 text-xs">
+						<span class="truncate font-mono">{sourcePath}</span>
+						{#if dirty}<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title="Unsaved changes" aria-label="Unsaved changes"></span>{/if}
+						<span class="flex-1"></span>
+						{#if editing}
+							<button type="button" class="rounded-md px-2 py-1 hover:bg-accent" onclick={() => guard(stopEditing)} disabled={saving}>Discard</button>
+							<button
+								type="button"
+								class="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 font-medium text-primary-foreground disabled:opacity-50"
+								onclick={() => void saveEdit()}
+								disabled={!dirty || saving}
+								title="Save (Ctrl+S)"
+							>
+								{#if saving}<Loader class="h-3 w-3 animate-spin" />{:else}<Save class="h-3 w-3" />{/if} Save
+							</button>
+						{:else if canEdit && sourceLoaded && isEditableFile(sourcePath)}
+							{#if editBlock}
+								<span class="truncate text-muted-foreground" title={editBlock}>{editBlock}</span>
+							{:else}
+								<button type="button" class="inline-flex items-center gap-1 rounded-md border px-2 py-1 hover:bg-accent" onclick={startEditing}>
+									<Pencil class="h-3 w-3" /> Edit
+								</button>
+							{/if}
+						{:else if canEdit && sourceLoaded}
+							<span class="text-muted-foreground">This file can't be edited here.</span>
+						{/if}
+					</div>
+					{#if stale}
+						<div class="flex flex-wrap items-center gap-2 border-b bg-amber-500/10 px-3 py-1.5 text-xs" role="alert">
+							<span class="min-w-0 flex-1">
+								This artifact changed while you were editing: it is at revision {stale.head} now. Saving yours replaces this file in it (every revision is kept, so it can be restored).
+							</span>
+							<button type="button" class="rounded-md px-2 py-0.5 font-medium hover:bg-amber-500/20" onclick={() => void saveEdit(true)} disabled={saving}>Save mine anyway</button>
+							<button type="button" class="rounded-md px-2 py-0.5 hover:bg-amber-500/20" onclick={() => void discardForLatest()} disabled={saving}>Discard mine</button>
+						</div>
+					{/if}
+					{#if editing}
+						{#key editorKey}
+							<ArtifactCodeEditor path={sourcePath} doc={editOriginal} onChange={(t) => (editText = t)} onSave={() => void saveEdit()} />
+						{/key}
+					{:else if sourceLoaded}
+						<!-- highlight.js escapes the text it colours, so a file's markup is
+						     shown, never parsed. The language is the file's extension (its
+						     aliases cover html, svg, mjs, md...); unknown ones are guessed. -->
+						<SyntaxHighlightedCode code={sourceText} language={sourceLanguage(sourcePath)}
+							class="min-h-0 min-w-0 flex-1 rounded-none border-0 bg-transparent p-3" maxHeight="none" />
+					{:else}
+						<pre class="min-w-0 flex-1 overflow-auto p-3 font-mono text-xs whitespace-pre">{sourceText}</pre>
+					{/if}
+				</div>
 			{:else}
 				<div class="min-w-0 flex-1 overflow-auto {frameWidth ? 'bg-muted/40 p-4' : ''}">
 					{#if viewUrl}
@@ -379,14 +637,25 @@
 					<ul class="mt-1 max-h-48 overflow-y-auto text-xs">
 						{#each revisions as r (r.n)}
 							<li class="flex items-center gap-2 py-0.5">
-								<button type="button" class="hover:underline" onclick={() => pick(String(r.n))}>Revision {r.n}</button>
-								<span class="text-muted-foreground">{new Date(r.sealedAt).toLocaleString()}{r.byName ? ` · ${r.byName}` : ''}{r.restoredFrom ? ` · restored from ${r.restoredFrom}` : ''}</span>
+								<button type="button" class="hover:underline" onclick={() => guard(() => void pick(String(r.n)))}>Revision {r.n}</button>
+								<span class="text-muted-foreground">{new Date(r.sealedAt).toLocaleString()}{r.byName ? ` · ${r.byName}` : ''}{r.restoredFrom ? ` · restored from ${r.restoredFrom}` : ''}{r.via === 'editor' ? ' · edited by hand' : ''}</span>
 							</li>
 						{/each}
 					</ul>
 				</details>
 			</div>
 		{/if}
+
+		<DialogConfirmation
+			bind:open={discardOpen}
+			title="Discard your changes?"
+			description="Your edits to {sourcePath ?? 'this file'} have not been saved."
+			confirmText="Discard"
+			cancelText="Keep editing"
+			variant="destructive"
+			onConfirm={confirmDiscard}
+			onCancel={keepEditing}
+		/>
 
 		{#if canManage}
 			<ArtifactShareDialog bind:open={shareOpen} artifact={detail} onChanged={(a) => (detail = detail ? { ...detail, ...a } : detail)} />

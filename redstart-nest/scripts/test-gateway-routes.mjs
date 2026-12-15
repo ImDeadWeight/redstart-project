@@ -1355,6 +1355,8 @@ async function main() {
       '/artifacts/8d75ba4f-82f5-4a5e-b4c1-cb2722ba6427/source/index.html',
       '/artifacts/8d75ba4f-82f5-4a5e-b4c1-cb2722ba6427/source/js/app.js',
       '/artifacts/8d75ba4f-82f5-4a5e-b4c1-cb2722ba6427/source/styles.css',
+      // The code editor's save route names the file it writes.
+      '/artifacts/8d75ba4f-82f5-4a5e-b4c1-cb2722ba6427/files/index.html',
     ]
     for (const p of probes) {
       const res = await fetch(`${gw}${p}`)

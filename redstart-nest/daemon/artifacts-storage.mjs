@@ -11,7 +11,7 @@
 //   <config>/artifacts/
 //     index.json        { version: 1, artifacts: [meta] }  — every field that
 //                       listing and access need, so both are one read
-//     <id>/record.json  { revisions: [{ n, sealedAt, by, conversationId, restoredFrom? }] }
+//     <id>/record.json  { revisions: [{ n, sealedAt, by, conversationId, restoredFrom?, via? }] }
 //     <id>/draft/       the mutable working files (absent when clean)
 //     <id>/draft.json   { base, holder: { accountKey, conversationId }, touchedAt }
 //     <id>/revisions/<n>/   immutable, one full copy per revision (all kept, U2)
@@ -299,7 +299,7 @@ const sameHolder = (a, b) => !!a && !!b && a.accountKey === b.accountKey && (a.c
  * Seal the draft into the next revision, or discard it when it changed
  * nothing. Returns the new revision number, or null when nothing was sealed.
  */
-function sealDraft(data, meta, now) {
+function sealDraft(data, meta, now, extra = {}) {
   const draft = readDraft(meta.id)
   if (!draft) return null
   const headDir = meta.head ? revisionDir(meta.id, meta.head) : null
@@ -313,7 +313,7 @@ function sealDraft(data, meta, now) {
     // Temp files (dot-names) are never part of a revision.
     fs.cpSync(draftDir(meta.id), tmp, { recursive: true, filter: (src) => !path.basename(src).startsWith('.') })
     fs.renameSync(tmp, revisionDir(meta.id, n))
-    record.revisions.push({ n, sealedAt: now, by: draft.holder?.accountKey ?? null, conversationId: draft.holder?.conversationId ?? null })
+    record.revisions.push({ n, sealedAt: now, by: draft.holder?.accountKey ?? null, conversationId: draft.holder?.conversationId ?? null, ...extra })
     writeJsonAtomic(recordFile(meta.id), record)
     meta.head = n
     meta.updatedAt = now
@@ -804,6 +804,54 @@ export function restoreRevision(account, id, n, { now = Date.now() } = {}) {
   meta.updatedAt = now
   writeIndex(data)
   return { ok: true, artifact: view(meta, account), revision: next }
+}
+
+/** The holder a person's own edits in the viewer write under: never a chat's. */
+export const EDITOR_HOLDER_CONVERSATION = 'editor'
+
+/**
+ * A person's own edit from the viewer's code editor: create, overwrite
+ * (content a string) or delete (content null) one file, sealed at once into a
+ * revision marked `via: 'editor'`. Editors and up.
+ *
+ * `base` is the revision the person opened. When the artifact has moved on
+ * since (the model sealed a revision, someone restored one), nothing is
+ * written and the answer is `stale` with the head now, so a hand edit never
+ * silently undoes newer work. A chat's draft still being written answers
+ * `busy`; an idle one is sealed first, as a restore does.
+ * @param {{ base: number, now?: number }} opts
+ */
+export function saveArtifactFileByHand(account, id, filePath, content, { base, now = Date.now() } = {}) {
+  if (content !== null && typeof content !== 'string') return { ok: false, error: 'content must be a string, or null to delete the file' }
+  if (!Number.isInteger(base) || base < 0) return { ok: false, error: 'base must be the revision number the edit started from' }
+  const data = readIndex()
+  const e = editable(data, account, id)
+  if (!e.ok) return e
+  const meta = e.meta
+  const p = validatePath(filePath)
+  if (!p.ok) return p
+
+  const holder = holderFor(account, EDITOR_HOLDER_CONVERSATION)
+  const draft = readDraft(meta.id)
+  if (draft && !sameHolder(draft.holder, holder) && now - (draft.touchedAt || 0) < HOLD_MS) {
+    return { ok: false, code: 'busy', error: 'This artifact is being changed in a chat right now. Try again in a moment.' }
+  }
+  if (draft) sealDraft(data, meta, now)
+  if ((meta.head || 0) !== base) {
+    return { ok: false, code: 'stale', head: meta.head || 0, error: `This artifact has changed since you opened it: it is at revision ${meta.head || 0} now, not ${base}.` }
+  }
+
+  const w = writeArtifactFile(account, id, p.path, content, { conversationId: EDITOR_HOLDER_CONVERSATION, now })
+  // Re-read: the write kept its own copy of the index.
+  const fresh = readIndex()
+  const freshMeta = findMeta(fresh, id)
+  if (!w.ok) {
+    // An untouched draft is discarded, so a refused write leaves nothing behind.
+    if (freshMeta && readDraft(freshMeta.id)) sealDraft(fresh, freshMeta, now)
+    return w
+  }
+  const n = sealDraft(fresh, freshMeta, now, { via: 'editor' })
+  return { ok: true, artifact: view(freshMeta, account), path: w.path, action: w.action, revision: freshMeta.head || 0, unchanged: n === null }
 }
 
 /**

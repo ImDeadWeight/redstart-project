@@ -23,6 +23,12 @@
 //   GET    /artifacts/:id/source/<path>  ?revision — one file as text/plain,
 //                                     for the viewer's source view; NEVER as
 //                                     HTML on this origin (nosniff)
+//   PUT    /artifacts/:id/files/<path>   { content, base } — a person's own edit
+//   DELETE /artifacts/:id/files/<path>   ?base             from the code editor,
+//                                     sealed at once as a revision (editor+);
+//                                     409 stale (with head) when the artifact
+//                                     moved on since `base`, 409 busy while a
+//                                     chat is writing it
 //
 // An id the caller cannot read answers 404, not 403 (ids cannot be probed);
 // one they can read but not change answers 403.
@@ -35,6 +41,7 @@
 import {
   listArtifacts, getArtifact, getManifest, createArtifact, renameArtifact, deleteArtifact,
   setArtifactAccess, transferArtifact, listRevisions, restoreRevision, sealArtifact, readArtifactFile,
+  saveArtifactFileByHand,
   isArtifactId, KINDS, MAX_FILES, MAX_FILE_BYTES, MAX_REVISION_BYTES, MAX_TITLE_CHARS, MAX_MEMBERS,
 } from '../artifacts-storage.mjs'
 import { issueViewToken, isEmbedderOrigin } from '../artifact-view-tokens.mjs'
@@ -52,12 +59,13 @@ const ITEM = new RegExp(`^/artifacts/(${UUID})$`)
 const SUB = new RegExp(`^/artifacts/(${UUID})/(access|transfer|revisions|seal|view|export\\.zip)$`)
 const RESTORE = new RegExp(`^/artifacts/(${UUID})/revisions/(\\d{1,6})/restore$`)
 const SOURCE = new RegExp(`^/artifacts/(${UUID})/source/(.+)$`)
+const FILE = new RegExp(`^/artifacts/(${UUID})/files/(.+)$`)
 
 /** Request bodies here are small JSON, except a UI create with files. */
 const MAX_BODY_BYTES = MAX_REVISION_BYTES * 2
 
 export function isArtifactRoute(urlPath) {
-  return urlPath === '/artifacts' || ITEM.test(urlPath) || SUB.test(urlPath) || RESTORE.test(urlPath) || SOURCE.test(urlPath)
+  return urlPath === '/artifacts' || ITEM.test(urlPath) || SUB.test(urlPath) || RESTORE.test(urlPath) || SOURCE.test(urlPath) || FILE.test(urlPath)
 }
 
 async function readBody(req, max = 64 * 1024) {
@@ -74,9 +82,9 @@ async function readBody(req, max = 64 * 1024) {
 const NOT_FOUND = { error: { message: 'Not found', type: 'not_found' } }
 
 function fail(res, r) {
-  const status = r.code === 'not_found' ? 404 : r.code === 'forbidden' ? 403 : r.code === 'busy' ? 409 : r.code === 'too_large' ? 413 : 400
+  const status = r.code === 'not_found' ? 404 : r.code === 'forbidden' ? 403 : r.code === 'busy' || r.code === 'stale' ? 409 : r.code === 'too_large' ? 413 : 400
   const type = { 404: 'not_found', 403: 'permission_error', 409: 'conflict', 413: 'too_large' }[status] ?? 'invalid_request_error'
-  sendJson(res, status, { error: { message: r.error, type } })
+  sendJson(res, status, { error: { message: r.error, type, ...(r.code === 'busy' || r.code === 'stale' ? { code: r.code } : {}), ...(r.code === 'stale' ? { head: r.head } : {}) } })
 }
 
 const FORWARDED_HOST = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$/
@@ -167,6 +175,30 @@ export async function handleArtifactRoute(req, res, urlPath, account) {
         'Access-Control-Allow-Origin': '*',
       })
       res.end(r.data)
+      return true
+    }
+
+    const file = FILE.exec(urlPath)
+    if (file) {
+      if (req.method !== 'PUT' && req.method !== 'DELETE') return false
+      let rel
+      try { rel = decodeURIComponent(file[2]) } catch { fail(res, { error: 'Bad path' }); return true }
+      let content = null
+      let base
+      if (req.method === 'PUT') {
+        // A file is at most MAX_FILE_BYTES; JSON escaping can grow it a few times.
+        const { body, tooLarge } = await readBody(req, MAX_FILE_BYTES * 6 + 1024)
+        if (tooLarge) { fail(res, { code: 'too_large', error: `A file is at most ${MAX_FILE_BYTES} bytes.` }); return true }
+        if (!body || typeof body.content !== 'string') { fail(res, { error: 'Expected { content, base }' }); return true }
+        content = body.content
+        base = body.base
+      } else {
+        base = query.get('base') === null ? undefined : Number(query.get('base'))
+      }
+      const r = saveArtifactFileByHand(account, file[1], rel, content, { base })
+      if (!r.ok) { fail(res, r); return true }
+      logEvent('artifact', 'edited', { account: account?.username ?? undefined, via: 'editor', action: r.action, revision: r.revision, unchanged: r.unchanged || undefined })
+      sendJson(res, 200, { ...view(r.artifact, req.headers), path: r.path, action: r.action, revision: r.revision, unchanged: r.unchanged })
       return true
     }
 
