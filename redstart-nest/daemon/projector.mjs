@@ -30,6 +30,7 @@
 //   config.mmprojPath set, file missing → none, with a warning
 //   paired in PROJECTOR_INDEX, exists   → that file ('paired')
 //   otherwise                           → none
+//   chosen, but made for another model  → none, with a warning (projectorMismatch)
 //
 // Applied by ipc/server.mjs to both the launch and the command preview, like
 // the chat-template choice, so the preview shows what will run.
@@ -37,6 +38,7 @@
 
 import * as fs from 'fs'
 import * as path from 'path'
+import { readGgufGeneral } from './gguf-meta.mjs'
 
 /** The pairing file, inside the models folder. Not a .gguf, so no listing shows it. */
 export const PROJECTOR_INDEX = 'projectors.json'
@@ -141,6 +143,29 @@ export function forgetProjectorPairing(modelsDir, file) {
 }
 
 /**
+ * Why this projector cannot serve this model, or null when it can or the
+ * files do not say. A projector writes image tokens of one width, the model's
+ * own; llama-server refuses to load at all when the two differ, so a wrong
+ * pairing costs the whole model, not just its images.
+ *
+ * Only a header with `general.type = mmproj` is judged. The current converter
+ * writes that, and writes the text model's width as projection_dim. The older
+ * per-family scripts did not, and left unrelated numbers there (768 for LLaVA).
+ *
+ * @param {string} modelPath
+ * @param {string} projectorPath
+ * @returns {string | null}
+ */
+export function projectorMismatch(modelPath, projectorPath) {
+  const projector = readGgufGeneral(projectorPath)
+  if (projector?.type !== 'mmproj') return null
+  const makes = projector.geometry.ints['vision.projection_dim']
+  const takes = readGgufGeneral(modelPath)?.geometry.ints.embedding_length
+  if (!makes || !takes || makes === takes) return null
+  return `${path.basename(projectorPath)} was made for a different model (its image tokens are ${makes} wide, this model's are ${takes})`
+}
+
+/**
  * The --mmproj decision for a launch. Returns the config to build args from
  * (with mmprojPath set or removed) and the decision, for the run log and the
  * status.
@@ -155,11 +180,16 @@ export function resolveProjector(config) {
     decision: { source: 'none', projector: null, warning },
     logLine: warning ? `[redstart] vision: off — ${warning}` : '[redstart] vision: off (no projector for this model; the Model page can look for one: Look for vision)',
   })
-  const use = (source, file) => ({
-    config: { ...rest, mmprojPath: file },
-    decision: { source, projector: path.basename(file), warning: null },
-    logLine: `[redstart] vision: on — projector ${path.basename(file)} (${source})`,
-  })
+  const modelPath = typeof config?.modelPath === 'string' ? config.modelPath.trim() : ''
+  const use = (source, file) => {
+    const mismatch = modelPath ? projectorMismatch(modelPath, file) : null
+    if (mismatch) return none(mismatch)
+    return {
+      config: { ...rest, mmprojPath: file },
+      decision: { source, projector: path.basename(file), warning: null },
+      logLine: `[redstart] vision: on — projector ${path.basename(file)} (${source})`,
+    }
+  }
 
   if (config?.vision === false) {
     return { ...none(), logLine: '[redstart] vision: off (turned off in this profile)' }
@@ -169,7 +199,6 @@ export function resolveProjector(config) {
     if (fs.existsSync(file)) return use('profile', file)
     return none(`the profile's projector file is missing: ${path.basename(file)}`)
   }
-  const modelPath = typeof config?.modelPath === 'string' ? config.modelPath.trim() : ''
   if (!modelPath) return none()
   const dir = path.dirname(modelPath)
   const paired = readProjectorIndex(dir)[path.basename(modelPath)]
