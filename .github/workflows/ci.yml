@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Manual runs on any branch, e.g. when a pull_request event never arrived
+  # (GitHub webhook outage) or to check a branch before opening its PR.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
