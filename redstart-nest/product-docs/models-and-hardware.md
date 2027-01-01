@@ -40,7 +40,9 @@ and errs high.
 ## Hardware
 
 The Model page shows "This computer": the GPU and its memory, total memory, and free space on the
-models drive. **Check hardware** (or **Check again**) scans it. The GPU figure comes from
+models drive. **Check hardware** (or **Check again**) scans it, sets the
+profile's threads to the processor's physical cores (on Apple Silicon, its performance cores; at most
+12), and leaves GPU layers automatic. The GPU figure comes from
 `llama-server --list-devices`, the same number llama-server sizes the model against. On a Mac with
 Apple Silicon, the GPU shares the computer's memory, so it shows "up to N GB of M GB unified memory".
 

@@ -85,10 +85,19 @@ await test('Apple Silicon threads default to the performance cores, not every co
     }),
   })
   assert(specs.cpu.performanceCores === 4, `performanceCores was ${specs.cpu.performanceCores}`)
+  assert(specs.cpu.recommendedThreads === 4, `recommendedThreads was ${specs.cpu.recommendedThreads}`)
   let store = { profiles: {} }
   const [assistant, productivity] = generateDefaultProfiles(specs, { readProfiles: () => store, writeProfiles: (d) => { store = d } })
   assert(assistant.threads === 4 && productivity.threads === 4, `profile threads were ${assistant.threads}/${productivity.threads}`)
   return 'M5: 4 performance + 6 efficiency -> --threads 4'
+})
+
+await test('recommended threads are the physical cores, not the logical ones', async () => {
+  const specs = await scanHardware({
+    platform: 'darwin', arch: 'x64',
+    execFileAsync: fakeExec({ 'sysctl -n hw.physicalcpu': '8', 'sysctl -n hw.logicalcpu': '16' }),
+  })
+  assert(specs.cpu.threads === 16 && specs.cpu.recommendedThreads === 8, `recommended ${specs.cpu.recommendedThreads} of ${specs.cpu.threads}`)
 })
 
 await test('no performanceCores when every core is a performance core, or the probe fails', async () => {

@@ -15,6 +15,7 @@ import { conversationsStore } from '$lib/stores/conversations.svelte';
 import { config } from '$lib/stores/settings.svelte';
 import { agenticStore } from '$lib/stores/agentic.svelte';
 import { mcpStore } from '$lib/stores/mcp.svelte';
+import { toolsStore } from '$lib/stores/tools.svelte';
 import { uploadToWorkspace } from '$lib/utils/workspace-upload';
 import { isRouterMode } from '$lib/stores/server.svelte';
 import { selectedModelName, modelsStore } from '$lib/stores/models.svelte';
@@ -44,6 +45,11 @@ import type {
 import type { DatabaseConversation, DatabaseMessage, DatabaseMessageExtra } from '$lib/types';
 import type { ChatRuntimeState } from '$lib/stores/chat/chat-runtime.svelte';
 import type { ChatUiState } from '$lib/stores/chat/chat-ui-state.svelte';
+
+interface PreEncodeRequest {
+	messages: DatabaseMessage[];
+	options: SettingsChatServiceOptions;
+}
 
 export class ChatSendController {
 	private preEncodeAbortController: AbortController | null = null;
@@ -315,6 +321,11 @@ export class ChatSendController {
 		this.runtime.setActiveProcessingConversation(convId);
 		const abortController = this.runtime.getOrCreateAbortController(convId);
 
+		const apiOptions = {
+			...computeApiOptions(),
+			...(effectiveModel ? { model: effectiveModel } : {})
+		};
+
 		const streamCallbacks: ChatStreamCallbacks = {
 			onChunk: (chunk: string) => {
 				streamedContent += chunk;
@@ -457,7 +468,11 @@ export class ChatSendController {
 
 				if (onComplete) onComplete(streamedContent);
 				if (isRouterMode()) modelsStore.fetchRouterModels().catch(console.error);
-				const finalContent = streamedContent;
+				// Taken now: once the flow returns, the MCP connections its tools
+				// came from may be closed, and the user may open another chat.
+				const preEncodeRequest = config().preEncodeConversation
+					? this.preEncodeRequest(convId, allMessages, assistantMessage.id, apiOptions)
+					: null;
 				// Naming goes first: on a single-slot server its request replaces the
 				// slot's cached prompt, and the pre-encode below puts the
 				// conversation back. The other order would throw that work away.
@@ -465,15 +480,7 @@ export class ChatSendController {
 				void memoryReviewStore.scheduleReview(convId);
 				void this.nameConversation(convId, effectiveModel).finally(() => {
 					// Pre-encode conversation in KV cache for faster next turn
-					if (config().preEncodeConversation) {
-						this.triggerPreEncode(
-							allMessages,
-							assistantMessage,
-							finalContent,
-							effectiveModel,
-							!!config().excludeReasoningFromContext
-						);
-					}
+					if (preEncodeRequest) void this.triggerPreEncode(preEncodeRequest, effectiveModel);
 				});
 			},
 			onError: async (error: Error) => {
@@ -516,10 +523,7 @@ export class ChatSendController {
 			const agenticResult = await agenticStore.runAgenticFlow({
 				conversationId: convId,
 				messages: allMessages,
-				options: {
-					...computeApiOptions(),
-					...(effectiveModel ? { model: effectiveModel } : {})
-				},
+				options: apiOptions,
 				callbacks: streamCallbacks,
 				signal: abortController.signal,
 				perChatOverrides,
@@ -538,8 +542,7 @@ export class ChatSendController {
 		await ChatService.sendMessage(
 			allMessages,
 			{
-				...computeApiOptions(),
-				...(effectiveModel ? { model: effectiveModel } : {}),
+				...apiOptions,
 				stream: true,
 				onChunk: streamCallbacks.onChunk,
 				onReasoningChunk: streamCallbacks.onReasoningChunk,
@@ -698,12 +701,30 @@ export class ChatSendController {
 		}
 	}
 
+	/**
+	 * What the next turn's prompt will start with: the history as it was sent,
+	 * then every message of the reply (its tool calls and results too, not only
+	 * the last text), with the same options and tools. Null when the chat is no
+	 * longer the open one, whose messages are the only ones at hand.
+	 */
+	private preEncodeRequest(
+		convId: string,
+		sentMessages: DatabaseMessage[],
+		replyId: string,
+		apiOptions: Record<string, unknown>
+	): PreEncodeRequest | null {
+		if (conversationsStore.activeConversation?.id !== convId) return null;
+		const replyStart = conversationsStore.findMessageIndex(replyId);
+		if (replyStart === -1) return null;
+		return {
+			messages: [...sentMessages, ...conversationsStore.activeMessages.slice(replyStart)],
+			options: { ...apiOptions, tools: toolsStore.getEnabledToolsForLLM() }
+		};
+	}
+
 	private async triggerPreEncode(
-		allMessages: DatabaseMessage[],
-		assistantMessage: DatabaseMessage,
-		assistantContent: string,
-		model?: string | null,
-		excludeReasoning?: boolean
+		{ messages, options }: PreEncodeRequest,
+		model?: string | null
 	): Promise<void> {
 		this.cancelPreEncode();
 		this.preEncodeAbortController = new AbortController();
@@ -714,12 +735,7 @@ export class ChatSendController {
 			const allIdle = await areAllSlotsIdle(model, signal);
 			if (!allIdle || signal.aborted) return;
 
-			const messagesWithAssistant: DatabaseMessage[] = [
-				...allMessages,
-				{ ...assistantMessage, content: assistantContent }
-			];
-
-			await preEncode(messagesWithAssistant, model, excludeReasoning, signal);
+			await preEncode(messages, options, signal);
 		} catch (err) {
 			if (!isAbortError(err)) {
 				console.warn('[ChatStore] Pre-encode failed:', err);

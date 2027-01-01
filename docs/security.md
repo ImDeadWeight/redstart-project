@@ -257,7 +257,7 @@ Enforcement is per request at both chokepoints (the completions proxy and the MC
 llama-server speaks the raw OpenAI API with no authentication of its own. It must never be reachable from the LAN, and that is enforced in two independent places:
 
 1. **The launch arguments.** `--host` is hardwired to `127.0.0.1` in `llama-args.mjs` and is never derived from any config field.
-2. **The advanced-args field.** `additionalArgs` is free text appended to the launch command, and llama.cpp honours the *last* `--host` it sees — so a hand-typed `--host 0.0.0.0` would silently defeat the invariant. Both the `--host X` and `--host=X` forms are stripped. The stripping is visible in the launcher's command preview, which uses the same builder.
+2. **The advanced-args field.** `additionalArgs` is free text appended to the launch command, and llama.cpp honours the *last* `--host` it sees — so a hand-typed `--host 0.0.0.0` would silently defeat the invariant. Both the `--host X` and `--host=X` forms are stripped, after the field is split into arguments (`extra-args.mjs`), so a quoted `"--host"` is caught too. The stripping is visible in the launcher's command preview, which uses the same builder.
 
 The gateway is the only way in, and it authenticates first. `scripts/test-llama-args.mjs` asserts the invariant across spoofed config fields and injection strings.
 

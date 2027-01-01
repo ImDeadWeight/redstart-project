@@ -52,6 +52,9 @@ Look at the **Terminal** page for the error.
   memory left after the model, its context, a vision projector and an MTP draft.
 - Replies that get slower as a conversation grows can mean the context cache is on a slow path.
   Memory saving Light or Maximum keeps it on the fast one.
+- A profile saved before January 2027 may hold slower settings: a batch size of 256, or threads set to
+  every logical core. In **Model → Advanced settings**, set the batch size to 512 and press **Check
+  hardware** to reset the threads, then save the profile and restart the model.
 - Making a picture pauses the chat model until the picture is done.
 - One model serves everyone: answers slow down while several people use it at once.
 

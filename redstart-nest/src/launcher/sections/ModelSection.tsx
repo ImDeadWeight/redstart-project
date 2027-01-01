@@ -251,7 +251,7 @@ export function ModelSection({
                 Disable memory-mapping
               </label>
               <div className="w-full max-w-2xl">
-                <Field label="Extra llama-server flags">
+                <Field label="Extra llama-server flags" hint="Put quotes around a path with spaces.">
                   <input type="text" value={config.additionalArgs ?? ''} placeholder="e.g. --flash-attn on"
                     onChange={e => set('additionalArgs', e.target.value)} className={`${inputCls.sm} font-mono`} />
                 </Field>

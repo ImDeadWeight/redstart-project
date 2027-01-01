@@ -14,8 +14,7 @@ import {
 	API_SLOTS,
 	CONTROL_ACTION
 } from '$lib/constants';
-import { convertDbMessageToApiChatMessageData, stripReasoningContent } from './chat-message-convert';
-import { wireSafeToolCalls } from '$lib/agent-core';
+import { ChatService } from '$lib/services/chat.service';
 
 export async function areAllSlotsIdle(model?: string | null, signal?: AbortSignal): Promise<boolean> {
 	try {
@@ -68,64 +67,45 @@ export async function stopReasoning(completionId: string, model?: string | null)
 	}
 }
 
+/**
+ * Stands in for the next message, which is not written yet. Many templates
+ * (Qwen's among them) write an answer differently once a user message follows
+ * it, so a prompt that ends at the answer is not how the next turn starts.
+ * Opens as the agent loop's own notes do (agent-core loop-note.mjs), so Nest
+ * does not take it for something the person said and recall memories for it.
+ */
+export const NEXT_MESSAGE_STAND_IN = '[Automatic note, not from the user]';
+
+/**
+ * Reads a conversation into the server's KV cache without generating anything,
+ * so the next turn starts from it. `options` must be the ones the turn itself
+ * was sent with, tools included: the cache is only reused up to the first
+ * token that differs, and tools come first in the prompt.
+ */
 export async function preEncode(
 	messages: ApiChatMessageData[] | (DatabaseMessage & { extra?: DatabaseMessageExtra[] })[],
-	model?: string | null,
-	excludeReasoning?: boolean,
+	options: SettingsChatServiceOptions,
 	signal?: AbortSignal
 ): Promise<void> {
-	const normalizedMessages: ApiChatMessageData[] = (
-		await Promise.all(
-			messages.map((msg) => {
-				if ('id' in msg && 'convId' in msg && 'timestamp' in msg) {
-					return convertDbMessageToApiChatMessageData(
-						msg as DatabaseMessage & { extra?: DatabaseMessageExtra[] }
-					);
-				}
-
-				return msg as ApiChatMessageData;
-			})
-		)
-	).filter((msg: { role: ChatRole; content: string | ApiChatMessageContentPart[] }) => {
-		if (msg.role === MessageRole.SYSTEM) {
-			const content = typeof msg.content === 'string' ? msg.content : '';
-
-			return content.trim().length > 0;
-		}
-
-		return true;
-	});
-
-	const requestBody: Record<string, unknown> = {
-		messages: normalizedMessages.map((msg: ApiChatMessageData) => {
-			const mapped: Record<string, unknown> = {
-				role: msg.role,
-				content: excludeReasoning ? stripReasoningContent(msg.content) : msg.content,
-				// Same request history as a completion, so the same rule: see
-				// wireSafeToolCalls in shared/agent-core.
-				tool_calls: wireSafeToolCalls(msg.tool_calls),
-				tool_call_id: msg.tool_call_id
-			};
-
-			if (!excludeReasoning && msg.reasoning_content) {
-				mapped.reasoning_content = msg.reasoning_content;
-			}
-
-			return mapped;
-		}),
-		stream: false,
-		n_predict: 0
-	};
-
-	if (model) {
-		requestBody.model = model;
-	}
-
 	try {
+		const body = (await ChatService.buildRequestBody(messages, {
+			...options,
+			stream: false
+		})) as unknown as Record<string, unknown>;
+		// After the body, so neither a "Max tokens" setting nor custom JSON can
+		// turn this into a reply.
+		delete body.max_tokens;
+		delete body.max_completion_tokens;
+		body.stream = false;
+		body.n_predict = 0;
+		const sent = body.messages as { role: string; content: unknown }[];
+		if (sent[sent.length - 1]?.role === MessageRole.ASSISTANT)
+			sent.push({ role: MessageRole.USER, content: NEXT_MESSAGE_STAND_IN });
+
 		await fetch(resolveApiPath(API_CHAT.COMPLETIONS), {
 			method: 'POST',
 			headers: getJsonHeaders(),
-			body: JSON.stringify(requestBody),
+			body: JSON.stringify(body),
 			signal
 		});
 	} catch (error) {

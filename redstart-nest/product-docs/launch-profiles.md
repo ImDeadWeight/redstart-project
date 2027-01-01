@@ -19,7 +19,7 @@ not to a profile, so switching profiles never changes it.
 - **Save changes to "<name>"** writes changes back over the profile in use.
 - **Use** switches to a profile. If your current settings are not saved, it asks first.
 - **Add starting profiles for this computer** adds two profiles sized from the hardware scan:
-  **Assistant** (4K context, batch 256) and **Productivity** (16K context, batch 512), both with
+  **Assistant** (4K context) and **Productivity** (16K context), both with batch 512 and
   Balanced memory saving. It replaces existing profiles with those two names.
 
 Your current settings are kept when Nest closes, whether or not a profile holds them.
@@ -31,16 +31,16 @@ Your current settings are kept when Nest closes, whether or not a profile holds 
 | Model | Model → Your models | Which GGUF file answers. |
 | Memory for each conversation (context size) | Model → How it runs | How much text the model holds at once, in tokens (a token is about 3/4 of a word). More lets it read longer documents and use more tools, and uses more GPU memory. |
 | Memory saving (KV cache) | Model → How it runs | Compresses the conversation memory. Light and Balanced hold about twice as much with almost no loss (with the bundled llama.cpp they are the same); Maximum holds about 3.5 times as much. Nest keeps the two halves of the cache the same type, because NVIDIA and Apple GPUs slow down a lot when they differ. |
-| Batch size | Advanced settings | How much text is read in one step. Larger is faster at reading long prompts and uses more memory. |
+| Batch size | Advanced settings | How much text is read in one step. Larger is faster at reading long prompts and uses more memory. 512 is the default; below that, long prompts are read more slowly. |
 | Reply limit | Advanced settings | The longest one reply may be. Blank is 16384 tokens; 0 is no limit. |
-| Threads | Advanced settings | How many CPU cores work on the model. Physical cores are best; more than about 12 rarely helps. |
+| Threads | Advanced settings | How many CPU cores work on the model. Physical cores are best; more than about 12 rarely helps. **Check hardware** on the Model page sets this for you. |
 | GPU layers | Advanced settings | How much of the model goes on the GPU. Blank lets llama-server decide, which is usually best. |
 | Experts on the CPU (N-CPU-MoE) | Advanced settings | MoE models only: how many expert layers stay on the CPU. Blank is automatic. |
 | Process priority | Advanced settings | High makes the model process take priority over other programs. |
 | Port | Advanced settings | The chat's port (default 19080). llama-server uses the next port and the MCP server the one after. |
 | Host | Advanced settings | Where it listens. Set to 0.0.0.0 by "Everyone on my network". |
 | Disable memory-mapping | Advanced settings | Loads the whole model into memory up front instead of reading it from disk as needed. |
-| Extra llama-server flags | Advanced settings | Any other llama-server option, for people who know llama.cpp. `--moe-cache-mib auto` sizes an expert cache to the free GPU memory. |
+| Extra llama-server flags | Advanced settings | Any other llama-server option, for people who know llama.cpp. Put quotes around a path with spaces: `-md "D:\My Models\helper.gguf"`. `--moe-cache-mib auto` sizes an expert cache to the free GPU memory. |
 | Tools | Tools | Which capabilities are on and which tools are banned. |
 
 **The command Nest will run** (Advanced settings → Show) shows the exact llama-server command for

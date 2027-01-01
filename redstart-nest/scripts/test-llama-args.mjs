@@ -145,8 +145,27 @@ await test('additionalArgs passes through (non-host flags preserved)', async () 
   assert(joined.endsWith('--foo bar --baz'), `additionalArgs not appended: ${joined}`)
 })
 
+await test('additionalArgs: quotes keep a path with spaces in one argument', async () => {
+  const extra = (additionalArgs, raw = true) => buildArgs({ ...baseConfig, additionalArgs }, raw).slice(buildArgs(baseConfig, raw).length)
+  const same = (got, want) => assert(JSON.stringify(got) === JSON.stringify(want), `got ${JSON.stringify(got)}`)
+  same(extra('-md "D:\\My Models\\mtp.gguf" --foo'), ['-md', 'D:\\My Models\\mtp.gguf', '--foo'])
+  same(extra("--lora '/m/a b.gguf'"), ['--lora', '/m/a b.gguf'])
+  same(extra('--model-draft="/m/a b.gguf"'), ['--model-draft=/m/a b.gguf'])
+  same(extra('-md "C:\\dir\\" --foo'), ['-md', 'C:\\dir\\', '--foo'])
+  same(extra('--x ""'), ['--x', ''])
+  // The preview shows it the way it has to be typed.
+  same(extra('-md "/m/a b.gguf" --foo', false), ['-md', '"/m/a b.gguf"', '--foo'])
+})
+
+await test('additionalArgs saved before quotes meant anything split as they did', async () => {
+  for (const text of ['--flash-attn on', '  -a   b ', '--chat-template-kwargs {"enable_thinking":false}', "-md /home/o'brien/m.gguf --foo", "--foo 'never closed", '--k={"a":"b"} --z', 'a"b c"d']) {
+    const got = buildArgs({ ...baseConfig, additionalArgs: text }, true).slice(buildArgs(baseConfig, true).length)
+    assert(JSON.stringify(got) === JSON.stringify(text.trim().split(/\s+/)), `${text} -> ${JSON.stringify(got)}`)
+  }
+})
+
 await test('🔍 a --host override in additionalArgs is stripped (cannot defeat localhost bind)', async () => {
-  for (const inject of ['--host 0.0.0.0', '--host=0.0.0.0', '-ngl 40 --host 0.0.0.0 --foo bar', '--foo x --host=:: --baz']) {
+  for (const inject of ['"--host" 0.0.0.0', '\'--host\' "0.0.0.0"', '"--host=0.0.0.0"', '--host="0.0.0.0"', '--host 0.0.0.0', '--host=0.0.0.0', '-ngl 40 --host 0.0.0.0 --foo bar', '--foo x --host=:: --baz']) {
     const args = buildArgs({ ...baseConfig, additionalArgs: inject })
     assert(flagValue(args, '--host') === '127.0.0.1', `--host became ${flagValue(args, '--host')} via additionalArgs "${inject}"`)
     assert(count(args, '--host') === 1, `duplicate --host from additionalArgs "${inject}": ${args.filter(a => a === '--host').length}`)

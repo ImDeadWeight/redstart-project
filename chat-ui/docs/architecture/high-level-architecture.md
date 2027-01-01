@@ -181,7 +181,7 @@ end
     subgraph Services["⚙️ Services"]
         direction TB
         subgraph SV1["ChatService"]
-            SV1Msg["<b>Messaging:</b><br/>sendMessage()"]
+            SV1Msg["<b>Messaging:</b><br/>sendMessage()<br/>buildRequestBody()"]
             SV1Stream["<b>Streaming:</b><br/>handleStreamResponse()<br/>handleNonStreamResponse()"]
             SV1Convert["<b>Conversion:</b><br/>convertDbMessageToApiChatMessageData()<br/>mergeToolCallDeltas()"]
             SV1Utils["<b>Utilities:</b><br/>stripReasoningContent()<br/>extractModelName()<br/>parseErrorResponse()"]

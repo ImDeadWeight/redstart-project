@@ -184,6 +184,7 @@ await test('draftModelFromArgs finds -md, --model-draft and --model-draft=', () 
   assert(draftModelFromArgs('--spec-type draft-mtp --spec-draft-n-max 3 -md /m/mtp-g.gguf') === '/m/mtp-g.gguf', '-md')
   assert(draftModelFromArgs('--model-draft /m/d.gguf --foo') === '/m/d.gguf', '--model-draft')
   assert(draftModelFromArgs('--model-draft=/m/d.gguf') === '/m/d.gguf', '=')
+  assert(draftModelFromArgs('-md "/my models/d.gguf" --foo') === '/my models/d.gguf', 'quoted path')
   assert(draftModelFromArgs('--flash-attn on') === null && draftModelFromArgs('') === null && draftModelFromArgs(undefined) === null && draftModelFromArgs('-md') === null, 'invented one')
 })
 

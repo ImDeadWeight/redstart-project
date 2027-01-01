@@ -4,6 +4,16 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2027-01-01
+
+**Four launch and cache defaults that worked against llama.cpp**, from a review of what Nest passes the bundled build (b13002).
+
+- **"Check hardware" sets physical cores, not logical.** It used every hyperthread (16 on an 8-core Ryzen) while the generated profiles and `propose_launch_profile` used `inferenceThreads()`. The scan now returns that function's answer as `cpu.recommendedThreads`, and the launcher uses it.
+- **Batch 512 in the default config and the Assistant profile** (was 256). llama-server caps its working batch (`-ub`, default 512) at `-b`, so 256 also halved that. Saved profiles keep their value.
+- **Extra flags can hold a path with spaces, in quotes** (new `daemon/extra-args.mjs`, used by the launch and the draft-model check). A quote only opens at the start of an argument or after `--flag=`, and an unclosed one is literal, so unquoted JSON and apostrophes in paths split as before. `--host` is stripped after the split, so a quoted one is caught too.
+- **"Pre-fill KV cache after response" sends the prompt the next turn will.** It left out the tools, which come first in the prompt, so nothing it read was reused; it also replaced a multi-step reply with its last text, and ended at the answer, which Qwen's template writes differently once a message follows. On b13002 with the Qwen3.5 template (toy model), the next turn re-read 122 tokens with or without the old pre-fill, and 9 with this one. The body now comes from `ChatService.buildRequestBody`, which `sendMessage` uses too. Still only for replies the browser runs with tools: a chat run on the server (the default) is not pre-filled, and the setting now says so.
+- Tests: `test-llama-args`, `test-model-compat`, `test-hardware-scan`, and new `tests/unit/pre-encode.test.ts`.
+
 ## 2026-12-15
 
 **Three containment fixes from a review of the codebase.**

@@ -37,6 +37,7 @@
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
+import { inferenceThreads } from './profiles.mjs'
 
 const GB = 1024 ** 3
 
@@ -232,6 +233,9 @@ export async function scanHardware({ execFileAsync, resolveBinary, platform = pr
     probeLlamaDevices({ execFileAsync, resolveBinary }),
   ])
   applyLlamaDevices(specs, devices)
+  // For the launcher's "Check hardware", so it sets what the generated
+  // profiles do instead of keeping a second rule.
+  specs.cpu.recommendedThreads = inferenceThreads(specs.cpu)
   return specs
 }
 
