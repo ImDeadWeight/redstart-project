@@ -23,8 +23,9 @@ export function useHardwareAndBinary(
     setHardware(specs)
     setConfig(prev => ({
       ...prev,
-      // On Apple Silicon, the performance cores only (see hardware.mjs).
-      threads: specs.cpu.performanceCores || specs.cpu.threads || 4,
+      // Physical cores, or the performance cores on Apple Silicon: the
+      // daemon's rule (inferenceThreads in ipc/profiles.mjs).
+      threads: specs.cpu.recommendedThreads,
       // gpuLayers left unset — llama-server's own --fit picks the real value
       // live against actual free VRAM and the model's tensor sizes, which a
       // flat guess here can't match.

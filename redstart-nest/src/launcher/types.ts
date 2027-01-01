@@ -17,7 +17,8 @@ export type HardwareDevice = { id: string; backend: string; name: string; totalM
 export type HardwareSpecs = {
   // performanceCores: Apple Silicon only, when it has efficiency cores too.
   // The thread count llama-server should use there.
-  cpu: { name: string; cores: number; threads: number; architecture: string; supportsAVX: boolean; performanceCores?: number }
+  // recommendedThreads: what --threads should be on this CPU.
+  cpu: { name: string; cores: number; threads: number; architecture: string; supportsAVX: boolean; performanceCores?: number; recommendedThreads: number }
   // unifiedMemory: Apple Silicon — the GPU shares system RAM, so vram is the
   // share of memory.total the GPU may use, not a separate pool.
   // name/vram/vramFree describe the largest device; devices lists all of them.
@@ -447,7 +448,7 @@ export type UpdateState = UpdateStatus & {
 // devices on the home network. A toggle exists to switch to localhost-only
 // (useful if the user only wants to use the chat from the same PC).
 export const DEFAULT_CONFIG: LlamaConfig = {
-  modelPath: '', ctxSize: 4096, batchSize: 256, threads: 4,
+  modelPath: '', ctxSize: 4096, batchSize: 512, threads: 4,
   gpuLayers: undefined, port: 19080, host: '0.0.0.0', networkMode: true,
   nCpuMoe: undefined, kvCache: 'balanced', additionalArgs: '',
 }

@@ -83,31 +83,17 @@ export class ChatService {
 	 */
 
 	/**
-	 * Sends a chat completion request to the llama-server.
-	 * Supports both streaming and non-streaming responses with comprehensive parameter configuration.
-	 * Automatically converts database messages with attachments to the appropriate API format.
-	 *
-	 * @param messages - Array of chat messages to send to the API (supports both ApiChatMessageData and DatabaseMessage with attachments)
-	 * @param options - Configuration options for the chat completion request. See `SettingsChatServiceOptions` type for details.
-	 * @returns {Promise<string | void>} that resolves to the complete response string (non-streaming) or void (streaming)
-	 * @throws {Error} if the request fails or is aborted
+	 * The body of a completion request. Separate from sendMessage so the cache
+	 * pre-fill (chat-slots preEncode) sends what the next turn will: a prompt
+	 * that differs early on, by its tools say, shares no cache with it.
 	 */
-	static async sendMessage(
+	static async buildRequestBody(
 		messages: ApiChatMessageData[] | (DatabaseMessage & { extra?: DatabaseMessageExtra[] })[],
 		options: SettingsChatServiceOptions = {},
-		conversationId?: string,
-		signal?: AbortSignal
-	): Promise<string | void> {
+		conversationId?: string
+	): Promise<ApiChatCompletionRequest> {
 		const {
 			stream,
-			onChunk,
-			onComplete,
-			onError,
-			onReasoningChunk,
-			onToolCallChunk,
-			onModel,
-			onCompletionId,
-			onTimings,
 			// Tools for function calling
 			tools,
 			// Generation parameters
@@ -323,6 +309,39 @@ export class ChatService {
 				console.warn('Failed to parse custom parameters:', error);
 			}
 		}
+
+		return requestBody;
+	}
+
+	/**
+	 * Sends a chat completion request to the llama-server.
+	 * Supports both streaming and non-streaming responses with comprehensive parameter configuration.
+	 * Automatically converts database messages with attachments to the appropriate API format.
+	 *
+	 * @param messages - Array of chat messages to send to the API (supports both ApiChatMessageData and DatabaseMessage with attachments)
+	 * @param options - Configuration options for the chat completion request. See `SettingsChatServiceOptions` type for details.
+	 * @returns {Promise<string | void>} that resolves to the complete response string (non-streaming) or void (streaming)
+	 * @throws {Error} if the request fails or is aborted
+	 */
+	static async sendMessage(
+		messages: ApiChatMessageData[] | (DatabaseMessage & { extra?: DatabaseMessageExtra[] })[],
+		options: SettingsChatServiceOptions = {},
+		conversationId?: string,
+		signal?: AbortSignal
+	): Promise<string | void> {
+		const {
+			stream,
+			onChunk,
+			onComplete,
+			onError,
+			onReasoningChunk,
+			onToolCallChunk,
+			onModel,
+			onCompletionId,
+			onTimings
+		} = options;
+
+		const requestBody = await ChatService.buildRequestBody(messages, options, conversationId);
 
 		try {
 			const response = await fetch(resolveApiPath(API_CHAT.COMPLETIONS), {

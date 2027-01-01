@@ -39,8 +39,9 @@ applied unchecked. `scripts/test-chat-template-choice.mjs` fails if a
 `.jinja` here has no entry.
 
 ### Use it
-Point a profile at it. Either set `chatTemplateFile` in the profile config
-(handles paths with spaces), or add to the profile's **Extra llama-server flags** (Model → Advanced settings):
+Point a profile at it. Either set `chatTemplateFile` in the profile config,
+or add to the profile's **Extra llama-server flags** (Model → Advanced settings), with quotes around
+the path if it has spaces:
 
 ```
 --chat-template-file <abs-path>/redstart-nest/chat-templates/qwen3.6-tools.jinja

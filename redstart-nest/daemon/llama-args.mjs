@@ -3,6 +3,7 @@
 import { isPackaged, resourcesDir } from './platform-paths.mjs'
 import { EMBED_PORT } from './ports.mjs'
 import { kvCacheTypes } from './kv-cache.mjs'
+import { splitExtraArgs, quoteForPreview } from './extra-args.mjs'
 import { MMAP_OFF_ARGS, DIAGNOSTIC_VERBOSITY } from './server-help.mjs'
 import * as path from 'path'
 import { fileURLToPath } from 'url'
@@ -145,7 +146,9 @@ export function buildArgs(config, raw = false) {
   // the one constant. Before the extra flags, so an admin's own -lv wins.
   if (config.logVerbosity === DIAGNOSTIC_VERBOSITY) args.push('-lv', String(DIAGNOSTIC_VERBOSITY))
   if (config.additionalArgs?.trim()) {
-    args.push(...sanitizeAdditionalArgs(config.additionalArgs.trim().split(/\s+/)))
+    // Stripped after splitting, so a quoted "--host" is caught as well.
+    const extra = sanitizeAdditionalArgs(splitExtraArgs(config.additionalArgs))
+    args.push(...(raw ? extra : extra.map(quoteForPreview)))
   }
   return args
 }

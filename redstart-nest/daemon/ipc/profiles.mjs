@@ -78,7 +78,9 @@ export function generateDefaultProfiles(hardware, { readProfiles, writeProfiles 
     name: 'Assistant',
     modelPath: '',
     ctxSize: 4096,
-    batchSize: 256,
+    // Not lower: llama-server caps its working batch (-ub, 512) at -b, so 256
+    // halves prompt-reading steps.
+    batchSize: 512,
     threads: inferThreads,
     port: 19080,
     host: '127.0.0.1',

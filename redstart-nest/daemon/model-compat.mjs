@@ -30,6 +30,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { fileURLToPath } from 'url'
+import { splitExtraArgs } from './extra-args.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -182,11 +183,10 @@ export function explainLoadFailure(lines, { tag = LLAMA_ARCHS.tag } = {}) {
 
 /**
  * The draft model path given in a free-text additionalArgs (-md X,
- * --model-draft X, --model-draft=X), split the way llama-args.mjs splits it.
+ * --model-draft X, --model-draft=X), split as the launch splits it.
  */
 export function draftModelFromArgs(additionalArgs) {
-  if (typeof additionalArgs !== 'string' || !additionalArgs.trim()) return null
-  const toks = additionalArgs.trim().split(/\s+/)
+  const toks = splitExtraArgs(additionalArgs)
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i]
     if ((t === '-md' || t === '--model-draft') && toks[i + 1]) return toks[i + 1]
