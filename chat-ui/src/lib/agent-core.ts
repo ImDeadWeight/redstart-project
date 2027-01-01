@@ -42,7 +42,8 @@ export {
 } from '../../../shared/agent-core/tool-result.mjs';
 export {
 	mergeToolCallDeltas,
-	streamErrorMessage
+	streamErrorMessage,
+	readableServerError
 } from '../../../shared/agent-core/chat-stream.mjs';
 export { attachmentNote } from '../../../shared/agent-core/attachment-note.mjs';
 export { LOOKUP_TOOLS } from '../../../shared/agent-core/lookup.mjs';

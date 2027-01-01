@@ -29,7 +29,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runAgentLoop, createTurnAccumulator, DROPPED_RESULT, DROPPED_REASONING_KEEP, droppedReasoning } from '../../shared/agent-core/loop.mjs'
-import { readChatStream, mergeToolCallDeltas, streamErrorMessage } from '../../shared/agent-core/chat-stream.mjs'
+import { readChatStream, mergeToolCallDeltas, streamErrorMessage, TOOL_CALL_PARSE_MESSAGE } from '../../shared/agent-core/chat-stream.mjs'
 import { parseToolCallsFromTurn } from '../../shared/agent-core/tool-call-parser.mjs'
 import { formatMcpToolResult } from '../../shared/agent-core/tool-result.mjs'
 import { buildFinalTimings } from '../../shared/agent-core/timings.mjs'
@@ -1020,6 +1020,12 @@ await test('an error event mid-stream throws its message, and the partial answer
   } catch (e) { err = e }
   eq(err?.message, 'The server stopped this reply: Context size has been exceeded.', 'thrown message')
   eq(acc.content, 'Partial ', 'partial answer kept')
+  const report = 'my whole report '.repeat(900)
+  const parse = { error: { code: 500, message: `Failed to parse tool call arguments as JSON: [json.exception.parse_error.101] invalid string: missing closing quote; last read: '"${report}'` } }
+  eq(streamErrorMessage(parse), `The server stopped this reply: ${TOOL_CALL_PARSE_MESSAGE}`, 'the quoted reply was passed on')
+  let http = null
+  try { await readChatStream(new Response(JSON.stringify(parse), { status: 500 }), createTurnAccumulator(undefined)) } catch (e) { http = e }
+  eq(http?.message, `Completion request failed: HTTP 500: ${TOOL_CALL_PARSE_MESSAGE}`, 'the same before the stream starts')
   eq([streamErrorMessage({ choices: [] }), streamErrorMessage({ error: 'boom' })], [null, 'The server stopped this reply: boom'], 'helper shapes')
 })
 

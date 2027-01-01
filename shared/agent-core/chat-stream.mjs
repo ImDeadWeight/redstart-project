@@ -66,6 +66,27 @@ export function mergeToolCallDeltas(existing, deltas, indexOffset = 0) {
 	return result;
 }
 
+/** What a person is told when llama-server could not read the model's own tool call. */
+export const TOOL_CALL_PARSE_MESSAGE =
+	'The model wrote a tool call the server could not read. It was probably cut off at the reply length limit, or is not valid JSON. Try again, raise "Max tokens" in Settings, or ask for a shorter result.';
+
+/** Longest server message passed on as it is. */
+const MAX_SERVER_MESSAGE = 500;
+
+/**
+ * A server error's text, fit to show. llama-server quotes the whole reply in
+ * "Failed to parse tool call arguments as JSON: ..." (13 KB of a person's own
+ * report, in an error dialog), so that one is replaced by what to do about it
+ * and anything else very long is cut.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function readableServerError(text) {
+	if (/failed to parse tool call/i.test(text)) return TOOL_CALL_PARSE_MESSAGE;
+	return text.length > MAX_SERVER_MESSAGE ? `${text.slice(0, MAX_SERVER_MESSAGE)}…` : text;
+}
+
 /**
  * The message of an error event inside a completion stream, or null.
  *
@@ -84,7 +105,7 @@ export function streamErrorMessage(parsed) {
 	const err = parsed?.error;
 	if (!err) return null;
 	const text = typeof err === 'string' ? err : typeof err.message === 'string' ? err.message : JSON.stringify(err);
-	return `The server stopped this reply: ${text}`;
+	return `The server stopped this reply: ${readableServerError(text)}`;
 }
 
 /**
@@ -108,7 +129,7 @@ export async function readChatStream(response, acc, hooks = {}) {
 	const { signal } = hooks;
 	if (!response.ok) {
 		const body = await response.text().catch(() => '');
-		throw new Error(`Completion request failed: HTTP ${response.status}${body ? `: ${body.slice(0, 500)}` : ''}`);
+		throw new Error(`Completion request failed: HTTP ${response.status}${body ? `: ${readableServerError(body)}` : ''}`);
 	}
 	const reader = response.body?.getReader();
 	if (!reader) throw new Error('No response body');
