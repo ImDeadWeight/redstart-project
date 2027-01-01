@@ -18,6 +18,7 @@
 // =============================================================================
 
 import * as crypto from 'node:crypto'
+import { attachedImageTokens, imageUrlTokens } from '../../shared/agent-core/image-tokens.mjs'
 import { linkedImagePaths, linkedImageParts } from './linked-images.mjs'
 import { readChatStream } from '../../shared/agent-core/chat-stream.mjs'
 import { wireSafeToolCalls, CUT_OFF_ARGS_HINT } from '../../shared/agent-core/tool-calls.mjs'
@@ -398,7 +399,7 @@ async function payloadFor(pass, msgs, ready, t, overheadTokens, runFacts = null)
   const current = conversations.getConversation(t.storeAccountId, t.conversationId)
   if (!current) throw new TaskEnded('cancelled', 'The conversation was deleted.')
   const stored = currentBranch(current).filter((m) => m.type !== 'root')
-  const compacted = await compact(pass, stored, current, ready, t, overheadTokens, runFacts)
+  const compacted = await compact(pass, stored, current, ready, t, overheadTokens, runFacts, resultImages(msgs))
   const wire = withResultImages(branchToWire(compacted, pass.wireOpts), msgs)
   return toWire(tail ? [...wire, tail] : wire)
 }
@@ -418,12 +419,7 @@ async function payloadFor(pass, msgs, ready, t, overheadTokens, runFacts = null)
  * @param {any[]} loopMessages the loop's messages for this pass
  */
 export function withResultImages(wire, loopMessages) {
-  const byCall = new Map()
-  for (const m of loopMessages) {
-    if (m?.role !== 'tool' || !m.tool_call_id || !Array.isArray(m.content)) continue
-    const images = m.content.filter((p) => p?.type === 'image_url')
-    if (images.length > 0) byCall.set(m.tool_call_id, images)
-  }
+  const byCall = resultImages(loopMessages)
   if (byCall.size === 0) return wire
   return wire.map((m) => {
     const images = m.role === 'tool' ? byCall.get(m.tool_call_id) : undefined
@@ -431,6 +427,17 @@ export function withResultImages(wire, loopMessages) {
     const text = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : Array.isArray(m.content) ? m.content : []
     return { ...m, content: [...text, ...images] }
   })
+}
+
+/** Tool call id → the image parts its result carries in the loop's messages. */
+function resultImages(loopMessages) {
+  const byCall = new Map()
+  for (const m of loopMessages) {
+    if (m?.role !== 'tool' || !m.tool_call_id || !Array.isArray(m.content)) continue
+    const images = m.content.filter((p) => p?.type === 'image_url')
+    if (images.length > 0) byCall.set(m.tool_call_id, images)
+  }
+  return byCall
 }
 
 /**
@@ -468,7 +475,7 @@ async function overheadFor(pass, head, facts, ready) {
 }
 
 /** chat-ui's maybeCompact, with the daemon's I/O (compaction.mjs runCompaction). Never blocks a send. */
-async function compact(pass, stored, current, ready, t, overheadTokens = 0, runFacts = null) {
+async function compact(pass, stored, current, ready, t, overheadTokens = 0, runFacts = null, byCall = new Map()) {
   if (pass.generation.contextCompaction === false) return stored
   const budget = compactionBudget(ready.config?.ctxSize, pass.generation.max_tokens, overheadTokens)
   if (!budget) return stored
@@ -479,6 +486,10 @@ async function compact(pass, stored, current, ready, t, overheadTokens = 0, runF
       stored: current.contextSummary,
       tokenize: (text) => pass.seams.tokenize(ready.port, text),
       summarize: (request) => summarize(pass, request, ready, t),
+      // What payloadFor sends: the attachments when the model has vision, and
+      // this pass's tool-result images.
+      pictureTokens: (m) => (pass.wireOpts.vision ? attachedImageTokens(m) : 0)
+        + (byCall.get(m.toolCallId) ?? []).reduce((n, p) => n + imageUrlTokens(p.image_url?.url), 0),
       format: pass.generation.structuredSummary === false ? 'plain' : 'sections',
       // The run state's record (C3): the summary is told, not left to find.
       facts: runFacts,

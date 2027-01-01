@@ -22,6 +22,8 @@
  * model with summaryPrompt() and hands the text to finishCompaction().
  */
 
+import { attachedImageTokens, isPicture } from './image-tokens.mjs';
+
 /** Compact when the estimated prompt passes this fraction of the usable context. */
 export const TRIGGER_RATIO = 0.85;
 /** After compacting, keep verbatim tail messages up to this fraction (the hysteresis). */
@@ -383,9 +385,13 @@ export function capToolCallArguments(toolCalls, keepChars) {
  * @param {StoredMessage} message
  * @param {number} tokenCount
  * @param {number} limitTokens
+ * @param {number} [pictureTokens] the part of tokenCount that is pictures. They are
+ *   neither counted against the cap nor dropped by it: only text can be cut short,
+ *   and a picture the person just attached is usually the point of the message.
  * @returns {StoredMessage}
  */
-export function capOversizedMessage(message, tokenCount, limitTokens) {
+export function capOversizedMessage(message, tokenCount, limitTokens, pictureTokens = 0) {
+	tokenCount -= pictureTokens;
 	if (limitTokens <= 0 || tokenCount <= limitTokens) return message;
 	const measured = messageText(message);
 	// The content and attachments only. Until 2026-11-24 this was messageText,
@@ -394,13 +400,15 @@ export function capOversizedMessage(message, tokenCount, limitTokens) {
 	const text = visibleText(message);
 	const approxCharsPerToken = Math.max(1, measured.length / Math.max(1, tokenCount));
 	const keepChars = Math.max(200, Math.floor(limitTokens * approxCharsPerToken * 0.45));
+	// A PDF sent as pictures also carries its text, which visibleText put above.
+	const pictures = message.extra?.filter(isPicture).map((e) => (e.type === 'PDF' ? { ...e, content: '' } : e));
 	return {
 		...message,
 		id: `elided-${message.id}`,
 		content: text.length <= keepChars * 2 ? text : text.slice(0, keepChars) + ELISION_MARKER + text.slice(-keepChars),
 		reasoningContent: undefined,
 		toolCalls: capToolCallArguments(message.toolCalls, keepChars),
-		extra: undefined
+		extra: pictures?.length ? pictures : undefined
 	};
 }
 
@@ -411,13 +419,14 @@ export function capOversizedMessage(message, tokenCount, limitTokens) {
  * @param {StoredMessage[]} messages
  * @param {Map<string, number>} countById
  * @param {number} limitTokens
+ * @param {Map<string, number>} [pictureById] the pictures' part of each count
  */
-export function capPayload(messages, countById, limitTokens) {
+export function capPayload(messages, countById, limitTokens, pictureById) {
 	let capped = false;
 	const out = messages.map((message) => {
 		const count = countById.get(message.id);
 		if (count === undefined) return message;
-		const next = capOversizedMessage(message, count, limitTokens);
+		const next = capOversizedMessage(message, count, limitTokens, pictureById?.get(message.id) ?? 0);
 		if (next !== message) capped = true;
 		return next;
 	});
@@ -514,13 +523,15 @@ export function summaryPrompt(existingSummary, messages, format = 'sections', fa
  * this cut does not either: the prefix holds until the person writes again.
  *
  * Counts are re-estimated by length: a message's tokens scale with the text
- * it keeps (messageText, as the counts were measured).
+ * it keeps (messageText, as the counts were measured). Its pictures' tokens do not,
+ * and stay as they are.
  *
  * @param {StoredMessage[]} messages
  * @param {number[]} counts
+ * @param {number[]} [pictures] the pictures' part of each count
  * @returns {{ messages: StoredMessage[], counts: number[], total: number, changed: boolean }}
  */
-export function leanEarlierTurns(messages, counts) {
+export function leanEarlierTurns(messages, counts, pictures = []) {
 	let lastUser = -1;
 	for (let i = messages.length - 1; i >= 0; i--) {
 		if (messages[i].role === 'user') {
@@ -536,7 +547,8 @@ export function leanEarlierTurns(messages, counts) {
 	const replace = (i, next) => {
 		const before = messageText(out[i]).length;
 		const after = messageText(next).length;
-		const count = Math.max(PER_MESSAGE_OVERHEAD_TOKENS, Math.ceil(outCounts[i] * (after / Math.max(1, before))));
+		const fixed = pictures[i] ?? 0;
+		const count = fixed + Math.max(PER_MESSAGE_OVERHEAD_TOKENS, Math.ceil((outCounts[i] - fixed) * (after / Math.max(1, before))));
 		total += count - outCounts[i];
 		outCounts[i] = count;
 		out[i] = next;
@@ -546,7 +558,7 @@ export function leanEarlierTurns(messages, counts) {
 		const m = out[i];
 		if (m.reasoningContent) replace(i, { ...m, reasoningContent: undefined });
 		if (m.role === 'tool' && visibleText(m).length > LEAN_RESULT_STUB.length) {
-			replace(i, { ...out[i], content: LEAN_RESULT_STUB, extra: undefined });
+			replace(i, { ...out[i], content: LEAN_RESULT_STUB, extra: out[i].extra?.filter(isPicture) });
 		}
 	}
 	return { messages: changed ? out : messages, counts: outCounts, total, changed };
@@ -564,10 +576,12 @@ export function leanEarlierTurns(messages, counts) {
 /**
  * maybeCompact's decision, without its I/O.
  *
- * @param {{ messages: StoredMessage[], counts: number[], usable: number, stored: StoredSummary }} input
+ * @param {{ messages: StoredMessage[], counts: number[], usable: number, stored: StoredSummary, pictures?: number[] }} input
+ *   pictures: the part of each count that is pictures (none by default)
  * @returns {CompactionPlan}
  */
-export function planCompaction({ messages, counts, usable, stored }) {
+export function planCompaction({ messages, counts, usable, stored, pictures = [] }) {
+	const pictureById = new Map(messages.map((m, i) => [m.id, pictures[i] ?? 0]));
 	const countById = new Map(messages.map((m, i) => [m.id, counts[i]]));
 	const perMessageLimit = usable * MAX_SINGLE_MESSAGE_TOKENS_RATIO;
 	const trigger = usable * TRIGGER_RATIO;
@@ -589,16 +603,16 @@ export function planCompaction({ messages, counts, usable, stored }) {
 
 	if (total <= trigger) {
 		// Under threshold; the per-message cap still applies.
-		const capped = capPayload(eff, effCountById, perMessageLimit);
+		const capped = capPayload(eff, effCountById, perMessageLimit, pictureById);
 		return { action: 'send', messages: capped, compacted: effective.applied || capped !== eff, total };
 	}
 
 	// Before a summary is paid for, earlier turns give up their reasoning and
 	// their old tool results. When that fits, no model call is made.
-	const lean = leanEarlierTurns(eff, effCounts);
+	const lean = leanEarlierTurns(eff, effCounts, eff.map((m) => pictureById.get(m.id) ?? 0));
 	if (lean.changed && lean.total <= trigger) {
 		const leanCounts = new Map(lean.messages.map((m, i) => [m.id, lean.counts[i]]));
-		return { action: 'send', messages: capPayload(lean.messages, leanCounts, perMessageLimit), compacted: true, total };
+		return { action: 'send', messages: capPayload(lean.messages, leanCounts, perMessageLimit, pictureById), compacted: true, total };
 	}
 
 	// The stored summary, when applied, sits at firstChat: it is not one of
@@ -608,12 +622,12 @@ export function planCompaction({ messages, counts, usable, stored }) {
 	const pruned = effective.applied && span.length > 0 ? span.slice(1) : span;
 	if (pruned.length === 0) {
 		// Nothing old enough to summarize: capping is the only lever left.
-		const capped = capPayload(eff, effCountById, perMessageLimit);
+		const capped = capPayload(eff, effCountById, perMessageLimit, pictureById);
 		return { action: 'send', messages: capped, compacted: effective.applied || capped !== eff, total };
 	}
 
 	const existingSummary = effective.applied ? (stored?.text ?? '') : '';
-	const cappedTail = capPayload(eff.slice(tailStart), effCountById, perMessageLimit);
+	const cappedTail = capPayload(eff.slice(tailStart), effCountById, perMessageLimit, pictureById);
 	return { action: 'summarize', head: eff.slice(0, firstChat), cappedTail, pruned, existingSummary, toSummarize: pruned, total };
 }
 
@@ -670,6 +684,7 @@ export function planManualCompaction({ messages, counts, usable, stored }) {
  *   stored: StoredSummary,
  *   tokenize: (text: string) => Promise<number | undefined>,
  *   summarize: (request: { prompt: string, maxTokens: number }) => Promise<string | null>,
+ *   pictureTokens?: (message: StoredMessage) => number,
  *   format?: SummaryFormat,
  *   facts?: import('./types').RunFacts | null
  * }} CompactionIO
@@ -686,6 +701,10 @@ export function planManualCompaction({ messages, counts, usable, stored }) {
  * summary or null; a throw is a null. Nothing is stored here: when
  * `contextSummary` is set, the host stores it.
  *
+ * `pictureTokens` says what a message's pictures take: the attached ones by
+ * default; a host passes 0 for a model that is sent none, and adds any it
+ * puts in the request itself.
+ *
  * `folded` is how many messages the summary path dropped (0: nothing was
  * summarized); with `contextSummary` null it means the summarizer failed
  * and those turns were cut outright. `structured` is false when a new
@@ -696,10 +715,11 @@ export function planManualCompaction({ messages, counts, usable, stored }) {
  * @returns {Promise<{ messages: StoredMessage[], compacted: boolean, folded: number,
  *   contextSummary: { text: string, upToMessageId: string } | null, total: number, structured: boolean | null }>}
  */
-export async function runCompaction({ messages, usable, stored, tokenize, summarize, format = 'sections', facts = null }) {
+export async function runCompaction({ messages, usable, stored, tokenize, summarize, pictureTokens = attachedImageTokens, format = 'sections', facts = null }) {
 	const texts = messages.map((m) => messageText(m));
-	const counts = countsFromTotal(texts, await tokenize(texts.join('\n')));
-	const plan = planCompaction({ messages, counts, usable, stored });
+	const pictures = messages.map(pictureTokens);
+	const counts = countsFromTotal(texts, await tokenize(texts.join('\n'))).map((n, i) => n + pictures[i]);
+	const plan = planCompaction({ messages, counts, usable, stored, pictures });
 	const total = plan.total;
 	if (plan.action === 'send') return { messages: plan.messages, compacted: plan.compacted, folded: 0, contextSummary: null, total, structured: null };
 	/** @type {string | null} */
@@ -756,9 +776,10 @@ function shapeSummary(written, format, facts = null) {
  * @returns {Promise<{ nothing: 'fits' | 'already' } | { failed: true }
  *   | { contextSummary: { text: string, upToMessageId: string }, folded: number }>}
  */
-export async function runManualCompaction({ messages, usable, stored, tokenize, summarize, format = 'sections' }) {
+export async function runManualCompaction({ messages, usable, stored, tokenize, summarize, pictureTokens = attachedImageTokens, format = 'sections' }) {
 	const texts = messages.map((m) => messageText(m));
-	const counts = countsFromTotal(texts, await tokenize(texts.join('\n')));
+	const pictures = messages.map(pictureTokens);
+	const counts = countsFromTotal(texts, await tokenize(texts.join('\n'))).map((n, i) => n + pictures[i]);
 	const plan = planManualCompaction({ messages, counts, usable, stored });
 	if ('nothing' in plan) return plan;
 	const summary = plan.toSummarize.length

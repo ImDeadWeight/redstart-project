@@ -71,6 +71,7 @@ export {
 	approvalRequired,
 	callToolTarget
 } from '../../../shared/agent-core/approval.mjs';
+export { attachedImageTokens } from '../../../shared/agent-core/image-tokens.mjs';
 export {
 	TRIGGER_RATIO,
 	applyStoredSummary,
