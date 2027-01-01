@@ -4,7 +4,7 @@
 // Redstart Nest — `--moe-cache-mib auto`: size the GPU expert cache from the
 // memory a launch leaves free
 // =============================================================================
-// Some llama-server builds (not upstream llama.cpp) take --moe-cache-mib N: a
+// llama-server (the bundled b13002, and some custom builds) takes --moe-cache-mib N: a
 // GPU cache of N MiB for the mixture-of-experts weights kept in RAM by
 // --cpu-moe / --n-cpu-moe. A bigger cache means fewer experts copied over PCIe
 // a token, so it is worth every MiB the GPU can spare, and NOT ONE MORE: on

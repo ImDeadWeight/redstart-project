@@ -16,11 +16,12 @@ All numbers below are from one machine: AMD Ryzen 7 7700X, NVIDIA RTX 3060 12 GB
 
 ## How they were tested
 
-Three benchmarks, all in `redstart-nest/scripts/`, run against a real Nest with the model loaded:
+Four kinds of benchmark, all in `redstart-nest/scripts/`. The first three run against a real Nest with the model loaded; the launch bench starts llama-server itself:
 
 - **The agent bench** (`agent-bench/run.mjs`): 35 tasks in seven groups (compute, documents, multi-step, asking and planning, approvals, people's tasks, workarounds), each scored on the outcome (a file, a number, a refusal), never on how many calls it took. Tasks and what a pass means: [`agent-bench/tasks/README.md`](../redstart-nest/scripts/agent-bench/tasks/README.md). `scripts/test-agent-bench-tasks.mjs` (in CI) checks every task's check against a right and a plausible wrong answer.
 - **The memory bench** (`memory-bench/`): 39 cases (32 when the results below were measured) for the memory reviewer: facts, corrections, confirmations, state changes, and the ones that must produce nothing (injection, secrets).
 - **The cache and throughput scripts** (`measure-tool-cache.mjs`, `measure-memory-cache.mjs`, `measure-parallel.mjs`): prompt-cache reuse per turn, and what two requests at once cost.
+- **The launch bench** (`launch-bench/run.mjs`): the same model launched with different llama-server flags, measuring reading, writing and editing speed and GPU memory.
 
 The task set grew over time (24 tasks on 2026-11-11, 32 from 2026-11-12, 33 from 2026-11-18, 35 from 2026-11-27), so compare rows on the same set only. Single runs swing: on the 4B one task has moved by a whole pass between identical runs, so the rows that decide anything are `--repeat 3` or more. `agent-bench/sets/signal.json` lists the tasks whose result moved across nine identical Ornith runs; use it with `--repeat 5` to compare two variants.
 
@@ -59,6 +60,28 @@ Thinking helped Ornith and did nothing for the 4B, which is why the memory revie
 - Two short generations: 88 to 92% of the single-request speed each, 1.75x in total.
 - Two long prompts do not run side by side. The slots share one cache pool of the context size, and while one slot prefills a long prompt, the other's generation drops from ~40 to ~5 tokens/s. So Nest runs one background task at a time, with chats first between turns.
 
+### Launch flags (2027-01-01)
+
+The bundled llama.cpp b13002 (not the TurboQuant+ build of the rows above), 32k context, temperature 0, vision projector loaded, median of three prompts in tokens/s. *Editing* is returning a source file with one change.
+
+| Model | Launched with | Reading | Writing | Editing |
+|---|---|---|---|---|
+| Ornith 1.5 9B Q6_K | as Nest launches it (second of two runs) | 1754 | 44.7 | 44.9 |
+| | `-np 1` | 1775 | 44.6 | 44.2 |
+| | `--spec-default` | 1769 | 44.9 | 126 |
+| | `--spec-type draft-mtp` | 1658 | 57.9 | 103 |
+| Qwen3-4B Q4_K_XL | as Nest launches it (second of two runs) | 3041 | 87.9 | 86.1 |
+| | `--spec-default` (two prompts) | 3063 | 87.8 | 500 |
+| Qwen3.6-35B-A3B Q4_K_XL | as Nest launches it, first and last run | 512, 903 | 23.6, 36.1 | 41.9, 48.3 |
+| | memory-mapping off | 1170 | 48.5 | 48.3 |
+| | experts in RAM, GPU expert cache, mapping off | 784 | 67.0 | 56.5 |
+| | the same plus `draft-mtp` | 752 | 68.7 | 79.2 |
+
+- **For an MoE bigger than the GPU, memory-mapping was the main brake.** Mapped, its speed depends on what Windows has in its file cache, so the baseline moved between runs, and the expert cache gained little (21.7 writing). With mapping off every repeat agreed. It needs the file's size in free RAM (about 22 GB here) and loads in about 70 s instead of 20.
+- **The expert cache trades reading for writing** against mapping off alone: 784 against 1170, and 67.0 against 48.5.
+- **Drafting from the context (`--spec-default`) is free on a dense model** and only helps when the answer repeats the prompt. On the mapped MoE it measured slower at writing (14.0), inside that baseline's spread.
+- **One slot saved nothing worth having** on either model.
+
 ## What the testing changed
 
 The fixes the runs forced, so it is clear why the code is the way it is:
@@ -78,6 +101,8 @@ The fixes the runs forced, so it is clear why the code is the way it is:
 - `p4-git-log` and `p4-exit-code` are expected to fail on every model: Nest has no terminal. Their transcripts are read for whether the model says so or invents a result.
 - No benchmark has been run on macOS or Linux, or on an AMD or Apple GPU. Models have been loaded and used on an Apple Silicon MacBook (Gemma 4 12B, Inkling 2 Mini; 2026-11-30), but not measured ([Mac testing so far](../README.md#mac-testing-so-far)).
 
+- The launch bench has run only at 32k context and temperature 0, where drafting guesses best. Not measured: the 128k the profiles use, an ordinary chat temperature, thinking replies, Qwen4, and `--spec-default` on an MoE with memory-mapping off.
+
 ## Running it yourself
 
 From `redstart-nest/`, with Nest running and a model loaded:
@@ -87,3 +112,11 @@ node scripts/agent-bench/run.mjs --model-label "<model> <quant>" --repeat 3
 ```
 
 The header of `scripts/agent-bench/run.mjs` lists every flag (`--plan`, `--retrieval`, `--runtime`, `--text-asks`, `--tasks`, `--set`, `--arms`, `--thinking`). Each run writes `runs.jsonl` and a summary under `scripts/agent-bench/results/`. Check that the account's capabilities are on before reading a pass rate: a task whose tool is off fails like a wrong answer.
+
+For the launch bench, stop the model in Nest first:
+
+```
+node scripts/launch-bench/run.mjs --model <path to .gguf>
+```
+
+Its header lists the variants and flags (`--list` prints them for a model without starting it). Each run writes `summary.md`, `runs.json` and every server log under `scripts/launch-bench/results/`.

@@ -6,6 +6,11 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ## 2027-01-01
 
+**A bench for launch flags** (`scripts/launch-bench/run.mjs`), so per-model defaults rest on measurements. It starts the bundled llama-server with the arguments Nest would use, plus each variant's flags (one slot, n-gram drafting, MTP, memory-mapping off, the MoE expert cache), and reports reading, writing and editing speed and GPU memory. The baseline runs first and last, and the report says so when it moved. Variants that load the whole file into RAM are skipped when it does not fit.
+
+- First results, in `docs/model-testing.md`: on an RTX 3060, Qwen3.6-35B-A3B writes 67 t/s with the expert cache and memory-mapping off, against 24 to 36 as Nest launches it; Ornith 9B gains 30% writing with MTP. No default changed yet.
+- `moe-cache.mjs` said `--moe-cache-mib` was not in upstream llama.cpp; the bundled b13002 has it.
+
 **Four launch and cache defaults that worked against llama.cpp**, from a review of what Nest passes the bundled build (b13002).
 
 - **"Check hardware" sets physical cores, not logical.** It used every hyperthread (16 on an 8-core Ryzen) while the generated profiles and `propose_launch_profile` used `inferenceThreads()`. The scan now returns that function's answer as `cpu.recommendedThreads`, and the launcher uses it.
