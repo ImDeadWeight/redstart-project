@@ -33,9 +33,12 @@
 // =============================================================================
 
 import * as dns from 'node:dns/promises'
+import { lookup as dnsLookup } from 'node:dns'
+import * as zlib from 'node:zlib'
 import { parseHTML } from 'linkedom'
 import { Readability } from '@mozilla/readability'
 import { fetchFollowingRedirects } from './http-redirects.mjs'
+import { nodeFetch } from './node-fetch-transport.mjs'
 import * as engines from './web-search-engines.mjs'
 
 const TOOL_NAMES = ['web_fetch', 'web_search']
@@ -176,11 +179,9 @@ function isPublicHttpUrl(url) {
 // succeed should fail as policy rather than as a network error, so the model
 // gets a clear reason.
 //
-// LIMIT, stated plainly: this is check-then-connect, so it does not stop true
-// DNS rebinding, where the record changes between our lookup and the socket's.
-// Closing that needs a custom dispatcher that validates the address actually
-// connected to. The whitelist — on by default — is the primary control here;
-// this raises the floor for deployments that turn it off. See docs/security.md.
+// This check is for the clear refusal. On its own it is check-then-connect: a
+// record that changes between this lookup and the socket's (DNS rebinding)
+// would pass. publicOnlyLookup() below is what closes that.
 async function hostResolvesPublic(url) {
   let hostname
   try { hostname = new URL(url).hostname } catch { return false }
@@ -194,6 +195,50 @@ async function hostResolvesPublic(url) {
   } catch {
     return false // NXDOMAIN / no answer — refuse rather than let fetch try anyway
   }
+}
+
+/**
+ * A dns.lookup that fails when any address is private. Given to the socket
+ * itself (nodeFetch's `lookup`), so what is judged is what is connected to and
+ * there is no second lookup for a changed record to answer.
+ *
+ * Exported, with the resolver as a parameter, so the suite can play a record
+ * that turns private after the first check.
+ */
+export function publicOnlyLookup(resolve = dnsLookup) {
+  return (hostname, options, callback) => {
+    resolve(hostname, { ...options, all: true }, (err, records) => {
+      if (err) { callback(err); return }
+      if (!records.length || records.some(r => isPrivateAddress(r.address))) {
+        callback(new Error(`"${hostname}" resolves to a private address`))
+        return
+      }
+      if (options?.all) callback(null, records)
+      else callback(null, records[0].address, records[0].family)
+    })
+  }
+}
+
+// The transport for whitelist-off mode. Global fetch cannot be told which
+// address to use, so this is node:http(s) with the lookup above.
+const guardedLookup = publicOnlyLookup()
+const publicFetch = (url, init) => nodeFetch(url, { ...init, lookup: guardedLookup })
+
+/** Most a compressed page may unpack to. */
+const MAX_UNPACKED_BYTES = 64 * 1024 * 1024
+
+/**
+ * The body as text. Global fetch has already unpacked it; nodeFetch has not,
+ * and some servers compress whatever the request asked for.
+ */
+async function bodyText(resp, unpacked) {
+  const encoding = unpacked ? '' : (resp.headers.get('content-encoding') || '').trim().toLowerCase()
+  if (!encoding || encoding === 'identity') return resp.text()
+  const raw = Buffer.from(await resp.arrayBuffer())
+  const limit = { maxOutputLength: MAX_UNPACKED_BYTES }
+  if (encoding === 'gzip' || encoding === 'x-gzip' || encoding === 'deflate') return zlib.unzipSync(raw, limit).toString('utf8')
+  if (encoding === 'br') return zlib.brotliDecompressSync(raw, limit).toString('utf8')
+  throw new Error(`The page is compressed in a way Redstart cannot read (${encoding})`)
 }
 
 // ---------------------------------------------------------------------------
@@ -229,17 +274,22 @@ function stripTags(html) {
 // predicate does a DNS lookup, so re-checking would be a second lookup for no
 // gain. Redirect hops are still awaited inside the helper, so a target is
 // judged by what it RESOLVES to, not just what it is named.
-async function fetchPage(url, maxTokens, isUrlAllowed) {
+//
+// publicOnly (whitelist off) sends it over publicFetch, whose socket refuses
+// private addresses. With the whitelist on, an approved name may be an intranet
+// host, so it stays on global fetch.
+export async function fetchPage(url, maxTokens, isUrlAllowed, { publicOnly = false, fetchImpl = publicOnly ? publicFetch : undefined } = {}) {
   const { response: resp } = await fetchFollowingRedirects(url, {
     isUrlAllowed,
-    headers: { 'User-Agent': USER_AGENT },
+    headers: { 'User-Agent': USER_AGENT, ...(fetchImpl ? { Accept: '*/*', 'Accept-Encoding': 'gzip, deflate, br' } : {}) },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     checkInitial: false,
+    ...(fetchImpl ? { fetchImpl } : {}),
   })
   if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`)
 
   const contentType = resp.headers.get('content-type') || ''
-  const raw = await resp.text()
+  const raw = await bodyText(resp, !fetchImpl)
   let text = raw
 
   if (contentType.includes('html')) {
@@ -523,7 +573,7 @@ export async function callTool(name, args, cfg, _ctx) {
   }
 
   try {
-    const text = await fetchPage(url, webFetchCfg?.maxFetchTokens ?? 2000, isUrlAllowed)
+    const text = await fetchPage(url, webFetchCfg?.maxFetchTokens ?? 2000, isUrlAllowed, { publicOnly: !whitelistOn })
     return { content: [{ type: 'text', text }] }
   } catch (err) {
     return { isError: true, content: [{ type: 'text', text: `Fetch error: ${err.message}` }] }
