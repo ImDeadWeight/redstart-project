@@ -28,6 +28,7 @@
 //             thinking, 2-5x when the answer repeats the prompt (an edit). A model
 //             with its own draft head uses both: on Ornith 9B that kept the
 //             edits (3.2x) and added 37% thinking, for 20% slower reading.
+//             Where it turns out slower, draft-record.mjs drops it at a later launch.
 //   spills    the same, for a model a little too big at this context: Ornith at
 //             256k, with 16 of its 34 layers on the CPU, thought 2.1x faster.
 //
@@ -53,6 +54,7 @@ import { modelParts, onDemandTableBytes } from './gguf-tensors.mjs'
 import { projectorCostBytes } from './fit-calc.mjs'
 import { plannerFor, runPlanner } from './fit-probe.mjs'
 import { MMAP_OFF_ARGS } from './server-help.mjs'
+import { draftHeadChoice, draftKey } from './draft-record.mjs'
 
 const MiB = 1024 ** 2
 
@@ -133,10 +135,12 @@ export function longestWholeContext({ fit, ctx, half, halfCtx }) {
  *   config: object, meta: ReturnType<typeof readGgufGeneral>, bytes: number | null,
  *   gpuMiB: number[], fit?: ReturnType<typeof measureFit>,
  *   help: { specDefault?: boolean, specMix?: boolean, moeCache?: boolean, fitTarget?: boolean } | null,
- * }} input gpuMiB: each NVIDIA card's total memory
- * @returns {{ rule: 'experts' | 'fits' | 'spills' | null, args: string[], why: string }}
+ *   draftHead?: { use: boolean, why: string | null },
+ * }} input gpuMiB: each NVIDIA card's total memory; draftHead: what earlier launches measured (draft-record.mjs)
+ * @returns {{ rule: 'experts' | 'fits' | 'spills' | null, args: string[], why: string, draftHead?: boolean | null }}
+ *   draftHead: whether the model's own draft head is on, null when it was not for the tuning to say
  */
-export function planTuning({ config, meta, bytes, gpuMiB, help, fit = null }) {
+export function planTuning({ config, meta, bytes, gpuMiB, help, fit = null, draftHead = { use: true, why: null } }) {
   const none = (why) => ({ rule: null, args: [], why })
   if (config?.tuning === false) return none('turned off in this profile')
   if (!meta?.architecture || !bytes) return none('the model file could not be read')
@@ -161,17 +165,21 @@ export function planTuning({ config, meta, bytes, gpuMiB, help, fit = null }) {
   if (!fits && !spills) return none('bigger than the GPU, where nothing has been measured to help')
   const args = []
   const why = []
+  let head = null
   if (help?.fitTarget && !placed) {
     args.push('--fit-target', String(RESERVE_MIB))
     why.push('a smaller reserve keeps more of it on the GPU')
   }
   if (help?.specDefault && !set.some(isDraftFlag)) {
     const ownHead = (meta.geometry?.ints?.nextn_predict_layers ?? 0) > 0 && help.specMix
-    args.push(...(ownHead ? ['--spec-type', 'draft-mtp,ngram-mod'] : ['--spec-default']))
-    why.push(ownHead ? 'drafts with its own draft head and from text already in the chat' : 'drafts from text already in the chat, which speeds up edits')
+    const useHead = ownHead && draftHead.use
+    if (ownHead) head = useHead
+    args.push(...(useHead ? ['--spec-type', 'draft-mtp,ngram-mod'] : ['--spec-default']))
+    why.push(useHead ? 'drafts with its own draft head and from text already in the chat' : 'drafts from text already in the chat, which speeds up edits')
+    if (ownHead && draftHead.why) why.push(draftHead.why)
   }
   if (!args.length) return none('the profile sets these itself, or this llama-server has no such flags')
-  return { rule: fits ? 'fits' : 'spills', args, why: `${fits ? 'fits the GPU' : 'a little too big for the GPU at this context'}: ${why.join('; ')}` }
+  return { rule: fits ? 'fits' : 'spills', args, why: `${fits ? 'fits the GPU' : 'a little too big for the GPU at this context'}: ${why.join('; ')}`, draftHead: head }
 }
 
 /**
@@ -250,6 +258,7 @@ export async function tuneLaunch(config, { help, execFileAsync, args = [], binar
   const gpuMiB = await nvidiaTotalMiB(execFileAsync)
   // A profile that places the model itself would be measured as it placed it.
   const fit = gpuMiB.length === 1 && config?.modelPath && !placesModel(config) ? await askFit({ config, args, binaryPath, execFileAsync, idle, run }) : null
+  const key = config?.modelPath && binaryPath ? draftKey(config, binaryPath) : null
   const plan = planTuning({
     config,
     meta: config?.modelPath ? readGgufGeneral(config.modelPath) : null,
@@ -257,8 +266,9 @@ export async function tuneLaunch(config, { help, execFileAsync, args = [], binar
     gpuMiB,
     help,
     fit,
+    draftHead: draftHeadChoice(key),
   })
-  return { ...plan, fit, oneGpu: gpuMiB.length === 1 }
+  return { ...plan, draftKey: key, fit, oneGpu: gpuMiB.length === 1 }
 }
 
 /** What the launch needs on the GPU, for the run log, or null when it was not measured. */

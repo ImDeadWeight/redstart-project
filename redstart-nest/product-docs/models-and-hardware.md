@@ -91,9 +91,15 @@ Two settings sit up front on the Model page:
 computer with one NVIDIA GPU. A mixture-of-experts model too big for the GPU keeps its
 experts in RAM, with the busy ones cached on the GPU and memory-mapping off, when at least 4 GB of
 RAM would stay free; it then takes about a minute to load. Any other model that fits the GPU, or
-nearly does, reuses text already in the chat to write faster, mostly when editing. Answers, context and thinking are not
-changed, and GPU layers, experts or related flags set by hand win. The run log's
-`[redstart] tuning` line says what was added.
+nearly does, reuses text already in the chat to write faster, mostly when editing.
+
+A model with its own draft head (MTP), which guesses the next words, uses that too. When most of its
+guesses turn out wrong, Nest starts the model once without it, compares the speeds, and uses the
+faster way. How often it guesses right depends on the kind of work, so after about a hundred pages
+without it, Nest tries it again.
+
+Answers, context and thinking are not changed, and GPU layers, experts or related flags set by hand
+win. The run log's `[redstart] tuning` line says what was added.
 
 Changes apply the next time the model starts. The rest is under **Advanced settings** (see
 "Launch profiles").

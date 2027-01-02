@@ -8,6 +8,7 @@
 //   - a client cannot add flags through the tuning's own path
 //   - experts go to RAM only with a real cache in front of them
 //   - and only when they can be pinned there with RAM left over
+//   - a draft head that turns out slower is dropped, by speed and not by its share
 //
 // No GPU, no llama-server: node stands in for it. Run:
 //   node scripts/test-launch-tuning.mjs
@@ -24,6 +25,9 @@ process.env.REDSTART_TEST_USERDATA_DIR = dir
 registerElectronStub()
 await import('./electron-stub.mjs')
 const { describeFit, fitLogLine, prepareLaunch, longestWholeContext, measureFit, planPinning, planTuning, tuneLaunch, modelBytes, tuningLogLine } = await import('../daemon/launch-tuning.mjs')
+const { createDraftRecorder, decideDraftHead, draftHeadChoice, draftKey } = await import('../daemon/draft-record.mjs')
+const { configDir } = await import('../daemon/platform-paths.mjs')
+const { createRunDiagnostics, formatDiagnostics } = await import('../daemon/server-diagnostics.mjs')
 const { onDemandTableBytes } = await import('../daemon/gguf-tensors.mjs')
 const { parseTuningFlags } = await import('../daemon/server-help.mjs')
 const { generateLlamaCommand, launchServer, stopServer } = await import('../daemon/ipc/server.mjs')
@@ -351,6 +355,88 @@ await test('the preview shows them too', async () => {
   assert((await generateLlamaCommand({ ...base, modelPath: dense }, deps)).endsWith(' --spec-default'), 'dense')
   assert(/--cpu-moe --moe-cache-mib auto$/.test(await generateLlamaCommand({ ...base, modelPath: moe }, deps)), 'moe')
   assert(!/spec-default/.test(await generateLlamaCommand({ ...base, modelPath: dense, tuning: false }, deps)), 'off')
+})
+
+// ---------------------------------------------------------------------------
+console.log('\n-- a draft head that does not pay --')
+
+const side = (tps, tokens, drafted = 0, share = 0) => ({ tokens, ms: (tokens / tps) * 1000, drafted, kept: drafted * share })
+
+await test('🔍 a low share only asks the question; the measured speeds answer it', () => {
+  const use = (r) => decideDraftHead(r).use
+  assert(use(undefined) && use({}) && use({ head: side(42, 9000, 3999, 0.1) }), 'judged on too little')
+  assert(use({ head: side(59, 9000, 9000, 0.64) }), 'a good share was questioned')
+  const prose = { head: side(42, 9000, 9000, 0.44) }
+  assert(!use(prose) && /only 44%/.test(decideDraftHead(prose).why), 'a poor share was not tried without')
+  // Ornith 9B, measured: the same share loses at 128k and wins at 256k.
+  assert(!use({ ...prose, plain: side(46, 3000) }), '128k: the slower head was kept')
+  assert(use({ head: side(21, 9000, 9000, 0.41), plain: side(14, 3000) }), '256k: the faster head was dropped')
+  assert(!use({ ...prose, plain: side(46, 500) }), 'the trial ended before it had measured anything')
+  assert(use({ ...prose, plain: side(46, 40000) }), 'the head was dropped for good')
+  assert(use({ head: { drafted: 'x', kept: null }, plain: 7 }), 'a damaged record')
+})
+
+await test('the plan follows it, says why, and leaves a model without a head alone', () => {
+  const head = { meta: meta('qwen35', { nextn_predict_layers: 1 }) }
+  const off = plan({ ...head, draftHead: { use: false, why: '42.0 with, 46.0 without' } })
+  assert(off.args.join(' ') === `${RESERVE} --spec-default` && off.draftHead === false && /46\.0 without/.test(off.why), JSON.stringify(off))
+  assert(plan(head).draftHead === true && /draft-mtp/.test(plan(head).args.join(' ')), 'on by default')
+  assert(plan({ draftHead: { use: false, why: 'x' } }).draftHead === null, 'no head')
+  assert((plan({ ...head, config: { additionalArgs: '--spec-type draft-mtp' } }).draftHead ?? null) === null, 'a head the profile asked for was judged')
+})
+
+// b13002's own lines, from a launch bench run.
+const reply = (d, task, tokens, tps, [gen, acc] = []) => {
+  d.observe(`2.05.885.577 I slot launch_slot_: id  1 | task ${task} | processing task, is_child = 0`)
+  return () => {
+    d.observe(`2.19.205.263 I slot print_timing: id  1 | task ${task} | prompt eval time =     348.18 ms /    63 tokens (    5.53 ms per token,   180.94 tokens per second)`)
+    d.observe(`2.19.205.269 I slot print_timing: id  1 | task ${task} |        eval time =   12954.66 ms /   ${tokens} tokens (   32.47 ms per token,    ${tps} tokens per second)`)
+    if (gen) {
+      d.observe('2.19.205.345 I spec common_specu: statistics        ngram-mod: #calls(b,g,a) =    9   1115      8, #gen drafts =      8, #acc drafts =     8, #gen tokens =    512, #acc tokens =   346, #mean acc len = 44.25')
+      d.observe(`2.19.205.355 I spec common_specu: statistics        draft-mtp: #calls(b,g,a) =    9   1107   1107, #gen drafts =   1107, #acc drafts =   810, #gen tokens =   ${gen}, #acc tokens =  ${acc}, #mean acc len = 2.58, #acc rate/pos = (0.732, 0.497, 0.356), dur(b,g,a) = 0.064, 14745.780, 19.662 ms`)
+    }
+    d.observe(`2.19.205.374 I slot      release: id  1 | task ${task} | stop processing: n_tokens = 462, truncated = 0`)
+  }
+}
+
+await test('the log gives the head\'s own share and the speed of replies that ran alone', () => {
+  const d = createRunDiagnostics()
+  reply(d, 1, 400, 40, [1000, 700])()
+  reply(d, 2, 10, 90, [1010, 705])() // a title: too short to time
+  const a = reply(d, 3, 400, 20), b = reply(d, 4, 400, 20) // two at once
+  a(); b()
+  reply(d, 5, 400, 40, [3315, 1754])()
+  const snap = d.snapshot()
+  assert(snap.written.tokens === 800 && snap.written.ms === 20000, JSON.stringify(snap.written))
+  assert(snap.draftHead.drafted === 3315 && snap.draftHead.kept === 1754, JSON.stringify(snap.draftHead))
+  assert(/Draft head \(MTP\): 53% of its guesses were kept/.test(formatDiagnostics(snap, { running: true })), 'not in the diagnostics')
+})
+
+await test('🔍 launches add up, each way apart, and a changed setting starts over', () => {
+  const config = { modelPath: dense, ctxSize: 131072 }
+  const key = draftKey(config, process.execPath)
+  assert(key && key === draftKey({ ...config, tools: {}, port: 1 }, process.execPath) && key !== draftKey({ ...config, ctxSize: 98304 }, process.execPath), 'key')
+  assert(draftKey({ modelPath: path.join(dir, 'gone.gguf') }, process.execPath) === null, 'a missing file got a key')
+  const run = (head, tokens, tps, draft) => {
+    const d = createRunDiagnostics()
+    const rec = createDraftRecorder({ key, head, model: dense, totals: d.snapshot })
+    for (let i = 1; i <= 2; i++) { reply(d, i, tokens, tps, draft && draft.map((x) => x * i))(); rec.close() } // twice: nothing counted twice
+    rec.close()
+  }
+  run(true, 1000, 42, [1500, 600])
+  assert(draftHeadChoice(key).use, 'judged after one short launch')
+  run(true, 1000, 42, [1500, 600])
+  const saved = JSON.parse(fs.readFileSync(path.join(configDir(), 'draft-record.json'), 'utf8')).records[key].head
+  assert(saved.tokens === 4000 && saved.drafted === 6000 && saved.kept === 2400, JSON.stringify(saved))
+  assert(!draftHeadChoice(key).use, 'no trial')
+  run(false, 1500, 46)
+  assert(!draftHeadChoice(key).use && /42\.0 tokens\/s with the draft head, 46\.0 without/.test(draftHeadChoice(key).why), draftHeadChoice(key).why)
+  assert(draftHeadChoice(draftKey({ ...config, ctxSize: 98304 }, process.execPath)).use, 'carried over to another context')
+  run(false, 20000, 46)
+  assert(draftHeadChoice(key).use && /tried again/.test(draftHeadChoice(key).why), 'never tried again')
+  run(true, 1000, 60, [1500, 1100])
+  const again = JSON.parse(fs.readFileSync(path.join(configDir(), 'draft-record.json'), 'utf8')).records[key]
+  assert(again.head.tokens === 2000 && !again.plain && draftHeadChoice(key).use, JSON.stringify(again))
 })
 
 fs.rmSync(dir, { recursive: true, force: true })

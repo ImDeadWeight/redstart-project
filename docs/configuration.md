@@ -50,6 +50,7 @@ directory it wants explicitly.
 | `tasks/` | One folder per background task or server-run chat: `task.json` (its state) and `events.jsonl` (everything it did, in order), so a run survives a restart. |
 | `document-index.sqlite` | The document search index: extracted text and embedding vectors for every account's files, each passage stored under its account. It also holds Redstart's own pages, for `redstart_info`, under the scope `_product`. Markdown is cut at its headings. Rebuildable from *Profile → Files → Rebuild search index*. |
 | `runtimes/` | Downloaded runtimes: `pyodide-<version>/` for `run_python`, checked file by file against pinned hashes, and `sd-<release>-<build>/` for `generate_image` (stable-diffusion.cpp, each release zip checked against a pinned SHA-256 before it is unpacked). |
+| `draft-record.json` | Per model, llama-server and memory settings: how many of the draft head's (MTP) guesses were kept and how fast it wrote with and without it, so launch tuning can drop a head that does not pay. Delete it to measure again. |
 | `gpu-lease.json` | Present only while an image is being made (the chat model is paused). Left behind by a crash, it makes the next start reload the model that was paused. |
 | `image-jobs/` | One folder per image job while it runs; the pictures are moved into the chat's workspace and the folder removed. |
 | `redstart.log`, `policy.jsonl` | The daemon's log, and the policy decision log (approvals, refusals, deletions) the launcher's Activity page reads. |
