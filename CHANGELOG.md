@@ -6,6 +6,14 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ## 2027-01-01
 
+**Each model is launched with the speed flags that suit it** (new `daemon/launch-tuning.mjs`). Every model used to be launched the same way. Nest now reads the model's header and size at each launch and adds what the launch bench measured as faster:
+
+- **An MoE bigger than the GPU**: `--cpu-moe` with `--moe-cache-mib auto`. Dropped again when the cache would come out under 2 GB, since experts in RAM with little in front of them was never measured to beat llama-server's own split.
+- **Any other model that fits**: `--spec-default`, drafting from text already in the context.
+- **Hand-set wins.** A rule stands aside when the profile sets anything in its area, and **Tune speed for this model** under Advanced settings turns both off. Nothing is saved to the profile, so changing its model does not carry flags over.
+- One NVIDIA GPU only, as measured. Context, cache precision, sampling, thinking and memory-mapping are never touched. The model's own draft head (MTP) is left to the profile: it was faster on some models and slower on others.
+- Tests: new `test-launch-tuning` (in CI and `test:security`).
+
 **A bench for launch flags** (`scripts/launch-bench/run.mjs`), so per-model defaults rest on measurements. It starts the bundled llama-server with the arguments Nest would use, plus each variant's flags (one slot, n-gram drafting, MTP, memory-mapping off, the MoE expert cache), and reports reading, writing and editing speed and GPU memory. The baseline runs first and last, and the report says so when it moved. Variants that load the whole file into RAM are skipped when it does not fit.
 
 - First results, in `docs/model-testing.md`: on an RTX 3060, Qwen3.6-35B-A3B writes 67 t/s with the expert cache and memory-mapping off, against 24 to 36 as Nest launches it; Ornith 9B gains 30% writing with MTP. No default changed yet.

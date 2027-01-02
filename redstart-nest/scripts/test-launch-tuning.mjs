@@ -1,0 +1,190 @@
+// =============================================================================
+// Tests for daemon/launch-tuning.mjs — the speed flags added for the model,
+// and their place in a launch and in the command preview.
+//
+// What has to hold:
+//   - each rule fires only for the kind of model it was measured on
+//   - anything the profile sets itself wins, and `tuning: false` is off
+//   - a client cannot add flags through the tuning's own path
+//   - experts go to RAM only with a real cache in front of them
+//
+// No GPU, no llama-server: node stands in for it. Run:
+//   node scripts/test-launch-tuning.mjs
+// =============================================================================
+
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { registerElectronStub } from './electron-stub-hooks.mjs'
+import { freeBlock } from './lib/free-ports.mjs'
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-launch-tuning-'))
+process.env.REDSTART_TEST_USERDATA_DIR = dir
+registerElectronStub()
+await import('./electron-stub.mjs')
+const { planTuning, modelBytes, tuningLogLine } = await import('../daemon/launch-tuning.mjs')
+const { parseTuningFlags } = await import('../daemon/server-help.mjs')
+const { generateLlamaCommand, launchServer, stopServer } = await import('../daemon/ipc/server.mjs')
+const { buildArgs } = await import('../daemon/llama-args.mjs')
+const { initProcessLog } = await import('../daemon/process-log.mjs')
+const { subscribeToEvents } = await import('../daemon/event-broker.mjs')
+initProcessLog(dir)
+
+const results = []
+async function test(name, fn) {
+  try {
+    await fn()
+    results.push(true)
+    console.log(`  ok  - ${name}`)
+  } catch (err) {
+    results.push(false)
+    console.log(`FAIL  - ${name}\n        ${err.message}`)
+  }
+}
+function assert(cond, message) { if (!cond) throw new Error(message) }
+
+const GiB = 1024 ** 3
+const HELP = { specDefault: true, moeCache: true }
+const meta = (architecture, ints = {}) => ({ architecture, geometry: { ints } })
+const plan = (over = {}) => planTuning({ config: {}, meta: meta('qwen35'), bytes: 7 * GiB, gpuMiB: [12288], help: HELP, ...over })
+const MOE = { meta: meta('qwen35moe', { expert_count: 256 }), bytes: 20 * GiB }
+
+console.log('\n-- which rule --')
+
+await test('a model that fits drafts from the context; an MoE too big for the card gets the expert cache', () => {
+  assert(plan().args.join(' ') === '--spec-default', plan().args.join(' '))
+  const moe = plan(MOE)
+  assert(moe.rule === 'experts' && moe.args.join(' ') === '--fit off -ngl 99 --cpu-moe --moe-cache-mib auto', moe.args.join(' '))
+  const qwen4 = plan({ ...MOE, meta: meta('qwen4exp', { expert_count: 256 }) })
+  assert(qwen4.args.join(' ').endsWith('-ot per_layer_token_embd=CPU'), 'qwen4\'s table was left to the GPU')
+})
+
+await test('🔍 nothing is added for what was not measured', () => {
+  for (const [what, over] of [
+    ['a dense model too big for the card', { bytes: 20 * GiB }],
+    ['an MoE that fits', { ...MOE, bytes: 7 * GiB }],
+    ['no NVIDIA GPU', { gpuMiB: [] }],
+    ['two GPUs', { gpuMiB: [12288, 12288] }],
+    ['an unreadable header', { meta: null }],
+    ['an unreadable size', { bytes: null }],
+    ['a build without drafting', { help: { moeCache: true } }],
+    ['a build without the expert cache', { ...MOE, help: { specDefault: true } }],
+    ['help that could not be read', { help: null }],
+  ]) {
+    const r = plan(over)
+    assert(r.rule === null && r.args.length === 0 && r.why, `${what}: ${r.args.join(' ')}`)
+    assert(/nothing added \(.+\)/.test(tuningLogLine(r)), 'no reason in the log')
+  }
+})
+
+await test('🔍 whatever the profile sets in a rule\'s area wins, and the switch turns both off', () => {
+  for (const config of [
+    { gpuLayers: 20 }, { gpuLayers: 0 }, { nCpuMoe: 0 }, { additionalArgs: '--n-cpu-moe 10' }, { additionalArgs: '--fit=off' },
+    { additionalArgs: '-ot per_layer_token_embd=CPU' }, { additionalArgs: '--moe-cache-mib 4096' }, { tuning: false },
+  ]) assert(plan({ ...MOE, config }).rule === null, `experts moved over ${JSON.stringify(config)}`)
+  for (const config of [
+    { additionalArgs: '--spec-type draft-mtp' }, { additionalArgs: '-md "C:\\My Models\\d.gguf"' }, { additionalArgs: '--spec-default' }, { tuning: false },
+  ]) assert(plan({ config }).rule === null, `drafting added over ${JSON.stringify(config)}`)
+  // Another area's flags do not stop a rule.
+  assert(plan({ config: { additionalArgs: '--flash-attn on', gpuLayers: 99 } }).rule === 'drafting', 'an unrelated flag stopped it')
+  assert(plan({ ...MOE, config: { additionalArgs: '--spec-type draft-mtp' } }).rule === 'experts', 'a draft flag stopped the expert rule')
+})
+
+await test('the flags are read from the help\'s own entries, not a mention in another\'s text', () => {
+  const help = '--moe-cache-mib N                       GPU cache size in MiB\n--spec-default                          enable default speculative decoding config\n'
+  assert(JSON.stringify(parseTuningFlags(help)) === JSON.stringify(HELP), JSON.stringify(parseTuningFlags(help)))
+  const mention = '--foo N     like --spec-default, and see --moe-cache-mib\n'
+  assert(!parseTuningFlags(mention).specDefault && !parseTuningFlags(mention).moeCache, 'a mention was taken for the flag')
+  assert(!parseTuningFlags(null).specDefault, 'no help')
+})
+
+await test('a sharded model is measured whole; a missing shard is unknown, not smaller', () => {
+  for (const n of ['1', '2']) fs.writeFileSync(path.join(dir, `m-0000${n}-of-00002.gguf`), 'x'.repeat(100 * Number(n)))
+  const first = path.join(dir, 'm-00001-of-00002.gguf')
+  assert(modelBytes(first) === 300, `${modelBytes(first)}`)
+  fs.rmSync(path.join(dir, 'm-00002-of-00002.gguf'))
+  assert(modelBytes(first) === null, 'a missing shard was ignored')
+})
+
+// ---------------------------------------------------------------------------
+console.log('\n-- in a launch --')
+
+/** A GGUF header (string and u32 keys) padded to `size`. */
+function writeModel(name, entries, size = 0) {
+  const str = (s) => { const n = Buffer.alloc(8); n.writeBigUInt64LE(BigInt(Buffer.byteLength(s))); return Buffer.concat([n, Buffer.from(s)]) }
+  const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b }
+  const head = Buffer.alloc(24)
+  head.write('GGUF', 0, 'latin1'); head.writeUInt32LE(3, 4); head.writeBigUInt64LE(BigInt(entries.length), 16)
+  const body = Buffer.concat([head, ...entries.flatMap(([k, v]) => [str(k), u32(typeof v === 'string' ? 8 : 4), typeof v === 'string' ? str(v) : u32(v)])])
+  const file = path.join(dir, name)
+  fs.writeFileSync(file, Buffer.concat([body, Buffer.alloc(Math.max(0, size - body.length))]))
+  return file
+}
+const dense = writeModel('dense.gguf', [['general.architecture', 'qwen3'], ['qwen3.block_count', 2]])
+const moe = writeModel('moe.gguf', [['general.architecture', 'qwen3moe'], ['qwen3moe.expert_count', 8]], 3 * 1024 ** 2)
+
+// node stands in for llama-server; the card has 2 MiB, so moe.gguf is too big for it.
+const execFileAsync = async (file) => {
+  if (/nvidia-smi/.test(file)) return { stdout: '2\n' }
+  return { stdout: '--load-mode MODE\n--moe-cache-mib N   size\n--spec-default      drafting\n', stderr: '' }
+}
+const PORT = await freeBlock(3)
+const STUB_GATEWAY_CONFIG = {
+  disabledTools: [],
+  webFetch: { enabled: false, whitelistEnabled: true, allowedBaseUrls: [], activeTools: [], maxFetchTokens: 2000 },
+  postgres: { enabled: false }, documents: { enabled: false }, sqlite: { enabled: false }, vault: { enabled: false },
+  fileSystem: { enabled: false }, git: { enabled: false }, scholar: { enabled: false },
+}
+const lines = []
+subscribeToEvents((channel, payload) => { if (channel === 'server:log') lines.push(String(payload)) })
+
+/** Launch for real and answer the argument list and tuning lines from the run log. */
+async function launched(config) {
+  lines.length = 0
+  const deps = {
+    serverState: { process: null, ema: 0, lastConfig: null },
+    resolveBinary: () => process.execPath,
+    // Everything after `--` is the stand-in's own argument list.
+    buildArgs: () => ['-e', 'setTimeout(() => {}, 20000)', '--', 'built'],
+    execFileAsync, parseEvalTokensPerSec: () => null, buildGatewayConfig: () => STUB_GATEWAY_CONFIG,
+    userDataDir: dir, readSettings: () => ({}), writeSettings: () => {},
+  }
+  const r = await launchServer({ port: PORT, networkMode: false, tools: { enabled: false }, ...config }, deps)
+  assert(r.success, r.error)
+  const child = deps.serverState.process
+  const args = child.spawnargs.slice(child.spawnargs.indexOf('built') + 1)
+  await stopServer(deps)
+  if (child.exitCode === null && child.signalCode === null) await new Promise((res) => child.once('exit', res))
+  return { args: args.join(' '), log: lines.filter((l) => /tuning|MoE cache/.test(l)) }
+}
+
+await test('🔍 the flags reach llama-server, with the reason in the run log', async () => {
+  const r = await launched({ modelPath: dense })
+  assert(r.args === '--spec-default', r.args)
+  assert(r.log.length === 1 && /tuning: --spec-default \(.+\)/.test(r.log[0]), r.log.join(' / '))
+  const off = await launched({ modelPath: dense, tuning: false })
+  assert(off.args === '' && /turned off in this profile/.test(off.log[0]), `${off.args} ${off.log}`)
+})
+
+await test('🔍 no room or no way to size an expert cache: the experts are not moved at all', async () => {
+  const r = await launched({ modelPath: moe }) // no llama-fit-params beside node
+  assert(r.args === '', `still passed: ${r.args}`)
+  assert(r.log.some((l) => /tuning: dropped/.test(l)), r.log.join(' / '))
+})
+
+await test('🔍 flags named in a config the tuning never wrote are ignored', async () => {
+  const r = await launched({ modelPath: dense, tunedArgs: ['--host', '0.0.0.0'], tuningArgs: '--host 0.0.0.0' })
+  assert(!/--host/.test(r.args), r.args)
+})
+
+await test('the preview shows them too', async () => {
+  const base = { ctxSize: 4096, batchSize: 512, threads: 4, port: 19080 }
+  const deps = { buildArgs, resolveBinary: () => process.execPath, execFileAsync }
+  assert((await generateLlamaCommand({ ...base, modelPath: dense }, deps)).endsWith(' --spec-default'), 'dense')
+  assert(/--cpu-moe --moe-cache-mib auto$/.test(await generateLlamaCommand({ ...base, modelPath: moe }, deps)), 'moe')
+  assert(!/spec-default/.test(await generateLlamaCommand({ ...base, modelPath: dense, tuning: false }, deps)), 'off')
+})
+
+fs.rmSync(dir, { recursive: true, force: true })
+console.log(`\n${results.filter(Boolean).length}/${results.length} passed`)
+process.exit(results.every(Boolean) ? 0 : 1)

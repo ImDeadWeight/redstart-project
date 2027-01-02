@@ -291,6 +291,7 @@ export function profilePhrase(name, p, { modelsDir } = {}) {
   if (c.mmprojPath) bits.push('with a vision projector')
   if (c.chatTemplateFile || c.chatTemplate) bits.push('with a chat template override')
   if (c.noMmap === true) bits.push('memory mapping off')
+  if (c.tuning === false) bits.push('automatic speed tuning off')
   if (typeof c.additionalArgs === 'string' && c.additionalArgs.trim()) bits.push('extra llama-server arguments set (not shown)')
   if (c.createdBy === 'assistant') bits.push('proposed by the assistant')
   return `- "${name}": ${bits.join(', ')}`
