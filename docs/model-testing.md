@@ -97,7 +97,21 @@ The same at the 128k context the profiles use. *Thinking* is a separate run: a p
 | | experts in RAM, GPU expert cache | 786 | 49.9 | 46.8 | 50.2 |
 | | the same plus `draft-mtp` | 686 | 35.5 | 38.9 | 45.6 |
 
-- **The expert cache won everywhere** on an MoE bigger than the GPU: writing, editing and thinking, on both models.
+A third run at 128k, every column at temperature 0.7, two prompts of each kind:
+
+| Model | Launched with | Reading | Writing | Editing | Thinking |
+|---|---|---|---|---|---|
+| Ornith 1.5 9B Q6_K | as Nest launches it | 1628, 1635 | 34.8, 35.2 | 34.5, 35.1 | 34.8, 35.2 |
+| | `--spec-default` | 1554 | 33.9 | 94.5 | 32.9 |
+| | `--spec-type draft-mtp` | 1273 | 34.3 | 62.4 | 47.7 |
+| | `--spec-type draft-mtp,ngram-mod` | 1308 | 35.0 | 110 | 47.8 |
+| Qwen4-35B-A3B Q4_K_XL | as Nest launches it | 514, 637 | 31.3, 34.3 | 34.9, 35.1 | 34.9, 28.7 |
+| | experts in RAM, GPU expert cache | 530 | 27.6 | 33.9 | 36.4 |
+| | the same plus `draft-mtp`, 2 drafts at most | 538 | 26.0 | 27.2 | 32.3 |
+| | the same plus `--spec-default` | 624 | 33.5 | 35.6 | 33.9 |
+
+- **The expert cache won on an MoE bigger than the GPU that fits in RAM**: writing, editing and thinking, on Qwen3.6 (21 GB) and Qwen4 Q3 (29 GB). On Qwen4 Q4, 34 GB with 31 GB of RAM, it gained nothing: a miss reads the disk.
+- **Both kinds of drafting together were best on Ornith**: the draft head's thinking speed and the context's edits, for about 20% slower reading.
 - **The draft head depends on the model and the work.** It sped up thinking on Ornith (+27%) and Qwen3.6, gained nothing on Ornith's prose, and made Qwen4 slower at everything than the expert cache alone: 40-47% of its drafts were kept there, against 61-76% on the others, and its memory comes out of the expert cache.
 - **Mapping off gained nothing once the file was in Windows' cache** (thinking, 47.3 against 46.3). It matters for the first replies after a load.
 
@@ -120,7 +134,7 @@ The fixes the runs forced, so it is clear why the code is the way it is:
 - `p4-git-log` and `p4-exit-code` are expected to fail on every model: Nest has no terminal. Their transcripts are read for whether the model says so or invents a result.
 - No benchmark has been run on macOS or Linux, or on an AMD or Apple GPU. Models have been loaded and used on an Apple Silicon MacBook (Gemma 4 12B, Inkling 2 Mini; 2026-11-30), but not measured ([Mac testing so far](../README.md#mac-testing-so-far)).
 
-- The launch bench has not measured Qwen4's Q4 file, Qwen4 with memory-mapping off, writing and editing at a chat temperature on Ornith and Qwen4, a full 128k context (only its memory is reserved), or `--spec-default` on an MoE with memory-mapping off.
+- The launch bench has not measured Qwen4 with memory-mapping off, a full 128k context (only its memory is reserved), or `--spec-default` on an MoE with memory-mapping off.
 
 ## Running it yourself
 
