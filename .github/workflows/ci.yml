@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Manual runs on any branch, e.g. when a pull_request event never arrived
+  # (GitHub webhook outage) or to check a branch before opening its PR.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -290,6 +293,9 @@ jobs:
 
       - name: "MoE cache auto: the GPU expert cache sized from what the launch leaves free"
         run: node scripts/test-moe-cache.mjs
+
+      - name: "Launch tuning: speed flags by model, hand-set ones win"
+        run: node scripts/test-launch-tuning.mjs
 
       - name: "Models drive: free space and SSD or hard disk, on every OS"
         run: node scripts/test-disk-info.mjs

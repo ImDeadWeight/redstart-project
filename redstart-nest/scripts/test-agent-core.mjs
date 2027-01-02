@@ -29,7 +29,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runAgentLoop, createTurnAccumulator, DROPPED_RESULT, DROPPED_REASONING_KEEP, droppedReasoning } from '../../shared/agent-core/loop.mjs'
-import { readChatStream, mergeToolCallDeltas, streamErrorMessage } from '../../shared/agent-core/chat-stream.mjs'
+import { readChatStream, mergeToolCallDeltas, streamErrorMessage, TOOL_CALL_PARSE_MESSAGE } from '../../shared/agent-core/chat-stream.mjs'
 import { parseToolCallsFromTurn } from '../../shared/agent-core/tool-call-parser.mjs'
 import { formatMcpToolResult } from '../../shared/agent-core/tool-result.mjs'
 import { buildFinalTimings } from '../../shared/agent-core/timings.mjs'
@@ -1020,6 +1020,12 @@ await test('an error event mid-stream throws its message, and the partial answer
   } catch (e) { err = e }
   eq(err?.message, 'The server stopped this reply: Context size has been exceeded.', 'thrown message')
   eq(acc.content, 'Partial ', 'partial answer kept')
+  const report = 'my whole report '.repeat(900)
+  const parse = { error: { code: 500, message: `Failed to parse tool call arguments as JSON: [json.exception.parse_error.101] invalid string: missing closing quote; last read: '"${report}'` } }
+  eq(streamErrorMessage(parse), `The server stopped this reply: ${TOOL_CALL_PARSE_MESSAGE}`, 'the quoted reply was passed on')
+  let http = null
+  try { await readChatStream(new Response(JSON.stringify(parse), { status: 500 }), createTurnAccumulator(undefined)) } catch (e) { http = e }
+  eq(http?.message, `Completion request failed: HTTP 500: ${TOOL_CALL_PARSE_MESSAGE}`, 'the same before the stream starts')
   eq([streamErrorMessage({ choices: [] }), streamErrorMessage({ error: 'boom' })], [null, 'The server stopped this reply: boom'], 'helper shapes')
 })
 
@@ -1219,6 +1225,33 @@ await test('a capped message keeps its content: no reasoning inline, no tool cal
   const capped = compaction.capOversizedMessage(original, 2000, 400)
   assert(!capped.content.includes('THINKING'), 'the reasoning went out inline')
   assert(!capped.content.includes('run_python'), 'the tool call went out in the content as well')
+})
+
+/** A PNG (or JPEG, with an EXIF-like block first) data URL of this size: the header only. */
+const pngUrl = (w, h) => { const b = Buffer.alloc(33); Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return `data:image/png;base64,${b.toString('base64')}` }
+const jpegUrl = (w, h) => { const sof = Buffer.from([0xff, 0xc0, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 0, 0, 0]); const app = Buffer.alloc(5002); app.writeUInt16BE(0xffe1, 0); app.writeUInt16BE(5000, 2); return `data:image/jpeg;base64,${Buffer.concat([Buffer.from([0xff, 0xd8]), app, sof]).toString('base64')}` }
+
+await test('pictures: sized from a PNG or JPEG header, capped, and a guess when unreadable', async () => {
+  const { imageUrlTokens, attachedImageTokens, UNKNOWN_IMAGE_TOKENS } = await import('../../shared/agent-core/image-tokens.mjs')
+  eq([imageUrlTokens(pngUrl(1024, 768)), imageUrlTokens(jpegUrl(1000, 640)), imageUrlTokens(pngUrl(9000, 9000))], [32 * 24, 32 * 20, 4096], 'sizes')
+  eq([imageUrlTokens('data:image/webp;base64,AAAA'), imageUrlTokens('data:image/png;base64,***'), imageUrlTokens(undefined)], Array(3).fill(UNKNOWN_IMAGE_TOKENS), 'unreadable')
+  eq(attachedImageTokens({ extra: [{ type: 'IMAGE', base64Url: pngUrl(64, 64) }, { type: 'PDF', processedAsImages: true, images: [pngUrl(32, 32), pngUrl(32, 32)] }, { type: 'PDF', content: 'text', images: [pngUrl(640, 640)] }, { type: 'TEXT', content: 'x' }] }), 4 + 2, 'only what is sent as a picture')
+})
+
+await test('pictures count toward the trigger, and the per-message cap neither counts nor drops them', async () => {
+  const photo = (id) => ({ ...msg(id), extra: [{ type: 'IMAGE', name: 'p', base64Url: pngUrl(640, 640) }] }) // 400 tokens
+  const messages = [photo('a'), msg('b', 'assistant'), photo('c'), msg('d', 'assistant'), msg('e')]
+  const io = { messages, usable: 900, stored: null, tokenize: async () => 50, summarize: async () => 'Goal: x' }
+  const sent = await compaction.runCompaction(io)
+  assert(sent.compacted && sent.folded > 0 && sent.total > 800, `not compacted: ${JSON.stringify(sent.total)}`)
+  const blind = await compaction.runCompaction({ ...io, pictureTokens: () => 0 })
+  assert(!blind.compacted && blind.messages === messages, 'a model that is sent no pictures pays for none')
+  // 400 is over this cap (0.4 of 900), by its picture alone.
+  const one = await compaction.runCompaction({ ...io, messages: [photo('a')] })
+  assert(one.messages[0].extra?.length === 1 && one.messages[0].id === 'a', 'the picture was cut')
+  const long = { ...photo('big'), content: 'x'.repeat(3000) }
+  const capped = compaction.capOversizedMessage(long, 1400, 400, 400)
+  assert(capped.id === 'elided-big' && capped.content.length < 3000 && capped.extra?.[0]?.type === 'IMAGE', 'long text is cut, the picture stays')
 })
 
 await test('the tail is never fewer than two messages, however large', async () => {

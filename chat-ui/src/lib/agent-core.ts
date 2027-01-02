@@ -42,7 +42,8 @@ export {
 } from '../../../shared/agent-core/tool-result.mjs';
 export {
 	mergeToolCallDeltas,
-	streamErrorMessage
+	streamErrorMessage,
+	readableServerError
 } from '../../../shared/agent-core/chat-stream.mjs';
 export { attachmentNote } from '../../../shared/agent-core/attachment-note.mjs';
 export { LOOKUP_TOOLS } from '../../../shared/agent-core/lookup.mjs';
@@ -70,6 +71,8 @@ export {
 	approvalRequired,
 	callToolTarget
 } from '../../../shared/agent-core/approval.mjs';
+export { NEXT_MESSAGE_STAND_IN } from '../../../shared/agent-core/loop-note.mjs';
+export { attachedImageTokens } from '../../../shared/agent-core/image-tokens.mjs';
 export {
 	TRIGGER_RATIO,
 	applyStoredSummary,

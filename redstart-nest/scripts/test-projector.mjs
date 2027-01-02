@@ -41,10 +41,10 @@ initPaths({ config: 'unused-by-buildArgs/config', capabilityBase: 'unused-by-bui
 
 const {
   isProjectorFile, pickProjector, projectorDestName, readProjectorIndex,
-  recordProjector, forgetProjectorPairing, resolveProjector, PROJECTOR_INDEX,
+  recordProjector, forgetProjectorPairing, resolveProjector, projectorMismatch, PROJECTOR_INDEX,
 } = await import('../daemon/projector.mjs')
 const { buildArgs } = await import('../daemon/llama-args.mjs')
-const { listLocalModels, deleteLocalModel } = await import('../daemon/ipc/models.mjs')
+const { listLocalModels, deleteLocalModel, pairModelProjector } = await import('../daemon/ipc/models.mjs')
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-projector-'))
 const modelsDir = path.join(base, 'Models')
@@ -172,6 +172,43 @@ await test('🔍 vision: false turns it off even for a paired model', () => {
   const model = path.join(modelsDir, 'vis-Q4_K_M.gguf')
   assert(mmprojOf({ ...baseConfig, modelPath: model, vision: false }) === null, 'vision:false still passed --mmproj')
   assert(mmprojOf({ ...baseConfig, modelPath: model, vision: false, mmprojPath: path.join(modelsDir, 'my-own-mmproj.gguf') }) === null, 'vision:false lost to mmprojPath')
+})
+
+/** A GGUF header: string and u32 keys, in order. */
+function gguf(entries) {
+  const str = (s) => { const n = Buffer.alloc(8); n.writeBigUInt64LE(BigInt(Buffer.byteLength(s))); return Buffer.concat([n, Buffer.from(s)]) }
+  const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b }
+  const head = Buffer.alloc(24)
+  head.write('GGUF', 0, 'latin1'); head.writeUInt32LE(3, 4); head.writeBigUInt64LE(BigInt(entries.length), 16)
+  return Buffer.concat([head, ...entries.flatMap(([k, v]) => [str(k), u32(typeof v === 'string' ? 8 : 4), typeof v === 'string' ? str(v) : u32(v)])])
+}
+const modelHeader = (width) => gguf([['general.architecture', 'qwen3'], ['qwen3.embedding_length', width]])
+const projHeader = (width, type = 'mmproj') => gguf([['general.architecture', 'clip'], ...(type ? [['general.type', type]] : []), ['clip.vision.projection_dim', width]])
+
+await test('🔍 a projector made for another model is refused when pairing, and left out at launch with the reason', async () => {
+  const model = touch('w2560-Q4.gguf', modelHeader(2560))
+  const wrong = touch('r_w2048.mmproj-F16.gguf', projHeader(2048))
+  const right = touch('r_w2560.mmproj-F16.gguf', projHeader(2560))
+  const deps = { resolveModelsDir: () => modelsDir }
+  const refused = await pairModelProjector({ model: 'w2560-Q4.gguf', projector: path.basename(wrong) }, deps)
+  assert(!refused.ok && /different model/.test(refused.error), JSON.stringify(refused))
+  assert(!('w2560-Q4.gguf' in readProjectorIndex(modelsDir)), 'the refused pair was recorded')
+  const accepted = await pairModelProjector({ model: 'w2560-Q4.gguf', projector: path.basename(right) }, deps)
+  assert(accepted.ok, accepted.error)
+  // Recorded before this check existed, or set by hand in a profile.
+  recordProjector(modelsDir, 'w2560-Q4.gguf', path.basename(wrong))
+  for (const config of [{ ...baseConfig, modelPath: model }, { ...baseConfig, modelPath: model, mmprojPath: wrong }]) {
+    const r = resolveProjector(config)
+    assert(r.decision.source === 'none' && /2048.*2560/.test(r.decision.warning), JSON.stringify(r.decision))
+    assert(mmprojOf(config) === null, 'the wrong projector still reached llama-server')
+  }
+})
+
+await test('🔍 a projector whose header does not say is allowed: older converters wrote unrelated widths', () => {
+  const model = touch('llava-Q4.gguf', modelHeader(4096))
+  const old = touch('r_llava.mmproj-F16.gguf', projHeader(768, null))
+  assert(projectorMismatch(model, old) === null, 'an older LLaVA projector was refused')
+  assert(mmprojOf({ ...baseConfig, modelPath: model, mmprojPath: old }) === old, 'not passed')
 })
 
 await test('the preview quotes the projector path like every other path', () => {

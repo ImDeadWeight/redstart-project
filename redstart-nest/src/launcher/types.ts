@@ -380,6 +380,9 @@ export type LlamaConfig = {
   noMmap?: boolean
   kvCache?: 'off' | 'conservative' | 'balanced' | 'aggressive'
   additionalArgs?: string
+  // Speed flags picked for the model at each launch (daemon/launch-tuning.mjs).
+  // Unset or true: on. Anything set by hand above still wins.
+  tuning?: boolean
   // Tokens one model reply may run to (llama-server -n). Unset: 16384. 0: no limit.
   maxReplyTokens?: number
   tools?: ProfileTools

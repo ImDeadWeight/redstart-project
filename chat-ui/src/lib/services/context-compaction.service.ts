@@ -10,6 +10,7 @@ import type { DatabaseMessage } from '$lib/types/database';
 import {
 	TRIGGER_RATIO,
 	applyStoredSummary,
+	attachedImageTokens,
 	compactionBudget,
 	countsFromTotal,
 	messageText,
@@ -122,7 +123,8 @@ export class ContextCompactionService {
 				usable: budget.usable,
 				stored: await this.storedSummary(convId),
 				tokenize: (text) => this.tokenize(text),
-				summarize: (request) => this.summarize(request)
+				summarize: (request) => this.summarize(request),
+				pictureTokens: (m) => this.pictureTokens(m)
 			});
 			if ('nothing' in result) {
 				return result.nothing === 'fits'
@@ -166,7 +168,8 @@ export class ContextCompactionService {
 				usable,
 				stored: await this.storedSummary(convId),
 				tokenize: (text) => this.tokenize(text),
-				summarize: (request) => this.summarize(request)
+				summarize: (request) => this.summarize(request),
+				pictureTokens: (m) => this.pictureTokens(m)
 			});
 			if (result.folded === 0) return { messages: result.messages as DatabaseMessage[], compacted: result.compacted };
 			if (!result.contextSummary) {
@@ -193,7 +196,13 @@ export class ContextCompactionService {
 	 */
 	private static async countTokensPerMessage(messages: DatabaseMessage[]): Promise<number[] | null> {
 		const texts = messages.map((m) => messageText(m));
-		return countsFromTotal(texts, await this.tokenize(texts.join('\n')));
+		const counts = countsFromTotal(texts, await this.tokenize(texts.join('\n')));
+		return counts.map((n, i) => n + this.pictureTokens(messages[i]));
+	}
+
+	/** What a message's pictures take: nothing for a model without vision, which is not sent them. */
+	private static pictureTokens(message: { extra?: unknown[] }): number {
+		return serverStore.props?.modalities?.vision === false ? 0 : attachedImageTokens(message);
 	}
 
 	/** Tokens in `text` by the server's tokenizer, or undefined when it cannot say. */

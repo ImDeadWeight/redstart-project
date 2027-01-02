@@ -31,6 +31,16 @@ export const LOOP_NOTE_PREFIXES = Object.freeze([
 ]);
 
 /**
+ * Stands in for the next message, which is not written yet, when a
+ * conversation is read into the server's cache ahead of it. Many templates
+ * (Qwen's among them) write an answer differently once a user message follows
+ * it, so a prompt that ends at the answer is not how the next turn starts.
+ * Opens as the loop's own notes do, so Nest does not take it for something the
+ * person said and recall memories for it.
+ */
+export const NEXT_MESSAGE_STAND_IN = '[Automatic note, not from the user]';
+
+/**
  * @param {unknown} content a message's content: a string or an OpenAI parts array
  * @returns {boolean}
  */

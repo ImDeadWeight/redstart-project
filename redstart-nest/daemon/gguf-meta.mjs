@@ -66,7 +66,7 @@ const TOKENS_KEY = 'tokenizer.ggml.tokens'
  *
  * @param {Buffer} buf the start of the file
  * @returns {{ version: number, architecture: string | null, name: string | null,
- *   basename: string | null, sizeLabel: string | null, contextLength: number | null,
+ *   basename: string | null, sizeLabel: string | null, type: string | null, contextLength: number | null,
  *   geometry: GgufGeometry } | null}
  *   null when not GGUF
  */
@@ -174,6 +174,7 @@ export function parseGgufGeneral(buf) {
     name: general['general.name'] ?? null,
     basename: general['general.basename'] ?? null,
     sizeLabel: general['general.size_label'] ?? null,
+    type: general['general.type'] ?? null,
     contextLength,
     geometry,
   }

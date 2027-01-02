@@ -54,6 +54,21 @@ export function parseTraceVerbosity(helpText) {
   return /--log-verbosity\b/.test(helpText) && /^\s*-\s*4:\s*trace\b/m.test(helpText)
 }
 
+/** Whether the help text has an entry for this flag, not just a mention of it. */
+function listsFlag(helpText, flag) {
+  return typeof helpText === 'string' && new RegExp(`^\\s*(?:-\\S+,\\s+)*${flag}\\b`, 'm').test(helpText)
+}
+
+/** The flags launch-tuning.mjs may add, when this build has them. */
+export function parseTuningFlags(helpText) {
+  return {
+    specDefault: listsFlag(helpText, '--spec-default'),
+    // Both kinds in --spec-type's own list, which takes several at once.
+    specMix: typeof helpText === 'string' && /^--spec-type (?=\S*\bdraft-mtp\b)(?=\S*\bngram-mod\b)/m.test(helpText),
+    moeCache: listsFlag(helpText, '--moe-cache-mib'),
+  }
+}
+
 /** The verbosity the diagnostics need. A constant: buildArgs emits nothing else. */
 export const DIAGNOSTIC_VERBOSITY = 4
 
@@ -116,7 +131,7 @@ export async function probeServerHelp(binaryPath, { execFileAsync, statSync = fs
     // A non-zero exit still carries the output on the error object.
     text = `${err?.stdout ?? ''}\n${err?.stderr ?? ''}`
   }
-  const help = { cacheTypes: parseCacheTypes(text), mmapOffFlag: parseMmapOffFlag(text), traceVerbosity: parseTraceVerbosity(text) }
+  const help = { cacheTypes: parseCacheTypes(text), mmapOffFlag: parseMmapOffFlag(text), traceVerbosity: parseTraceVerbosity(text), ...parseTuningFlags(text) }
   // Only a definite answer is remembered; a failed probe is retried next launch.
   if (help.cacheTypes || help.mmapOffFlag) probeCache.set(key, help)
   return help

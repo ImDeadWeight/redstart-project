@@ -24,11 +24,14 @@
 
 import { registerElectronStub } from './electron-stub-hooks.mjs'
 import * as dns from 'node:dns/promises'
+import * as http from 'node:http'
+import * as zlib from 'node:zlib'
 
 registerElectronStub()
 
 const webFetch = await import('../daemon/web-fetch-tool.mjs')
-const { isPrivateAddress, callTool } = webFetch
+const { isPrivateAddress, callTool, publicOnlyLookup, fetchPage } = webFetch
+const { nodeFetch } = await import('../daemon/node-fetch-transport.mjs')
 
 // Whitelist OFF — the posture this suite exists to test. With it on, the
 // approved-domain list is the control and these URLs never get near a socket.
@@ -176,6 +179,53 @@ await test('non-http(s) schemes are refused', async () => {
   }
   return 'file/ftp/gopher'
 })
+
+// ---------------------------------------------------------------------------
+// 2b. Rebinding — the address the socket itself uses. Hermetic: a local server
+// and a resolver that answers what a rebound record would.
+// ---------------------------------------------------------------------------
+
+console.log('\n-- the socket refuses a name that turned private after the check --')
+
+{
+  let hits = 0
+  const page = '<html><body><p>secret admin page</p></body></html>'
+  const server = http.createServer((req, res) => {
+    hits++
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Encoding': 'gzip' })
+    res.end(zlib.gzipSync(page))
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const url = `http://rebind.example:${server.address().port}/`
+  const answers = (...addresses) => (_host, _options, cb) => cb(null, addresses.map((address) => ({ address, family: 4 })))
+  // The policy check passed (true): only the socket is left to refuse.
+  const fetchWith = (lookup) => fetchPage(url, 500, async () => true, { fetchImpl: (u, init) => nodeFetch(u, { ...init, lookup }) })
+
+  await test('control: with an unguarded lookup the same name does reach the local server', async () => {
+    const text = await fetchWith(answers('127.0.0.1'))
+    assert(hits === 1 && /secret admin page/.test(text), `hits ${hits}: ${text}`)
+    return 'and a gzip body is unpacked'
+  })
+
+  await test('🔍 a name that now resolves to loopback never gets a connection', async () => {
+    hits = 0
+    for (const addresses of [['127.0.0.1'], ['93.184.216.34', '127.0.0.1'], []]) {
+      let err = null
+      try { await fetchWith(publicOnlyLookup(answers(...addresses))) } catch (e) { err = e }
+      assert(/private address/.test(err?.message ?? ''), `${addresses}: ${err?.message ?? 'no error'}`)
+    }
+    assert(hits === 0, 'a request reached the local server')
+  })
+
+  await test('a public answer is passed on in the shape the socket asked for', async () => {
+    const lookup = publicOnlyLookup(answers('93.184.216.34'))
+    const all = await new Promise((r) => lookup('x', { all: true }, (...a) => r(a)))
+    const one = await new Promise((r) => lookup('x', {}, (...a) => r(a)))
+    assert(JSON.stringify([all, one]) === JSON.stringify([[null, [{ address: '93.184.216.34', family: 4 }]], [null, '93.184.216.34', 4]]), JSON.stringify([all, one]))
+  })
+  server.closeAllConnections()
+  server.close()
+}
 
 // ---------------------------------------------------------------------------
 // 3. Resolution — needs real DNS, self-skips offline

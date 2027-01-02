@@ -250,6 +250,11 @@ export function ModelSection({
                 <input type="checkbox" checked={!!config.noMmap} onChange={e => set('noMmap', e.target.checked)} className="h-4 w-4" />
                 Disable memory-mapping
               </label>
+              <label className="flex items-center gap-2.5 self-center pt-5 text-sm text-zinc-200"
+                title="Adds the flags that measured faster for this kind of model. Anything you set here yourself wins.">
+                <input type="checkbox" checked={config.tuning !== false} onChange={e => set('tuning', e.target.checked ? undefined : false)} className="h-4 w-4" />
+                Tune speed for this model
+              </label>
               <div className="w-full max-w-2xl">
                 <Field label="Extra llama-server flags" hint="Put quotes around a path with spaces.">
                   <input type="text" value={config.additionalArgs ?? ''} placeholder="e.g. --flash-attn on"

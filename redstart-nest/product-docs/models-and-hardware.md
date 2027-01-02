@@ -74,6 +74,13 @@ Two settings sit up front on the Model page:
 - **Memory saving** (KV cache): Off, Light, Balanced (recommended) or Maximum. Saving memory lets a
   longer conversation fit, with little or no loss in quality.
 
+**Tune speed for this model** (Advanced settings, on by default) picks speed options by model, on a
+computer with one NVIDIA GPU. A mixture-of-experts model too big for the GPU, but not for the
+computer's memory, keeps its experts there, with the busy ones cached on the GPU. Any other model that fits the GPU reuses text
+already in the chat to write faster, mostly when editing. Answers, context and thinking are not
+changed, and GPU layers, experts or related flags set by hand win. The run log's
+`[redstart] tuning` line says what was added.
+
 Changes apply the next time the model starts. The rest is under **Advanced settings** (see
 "Launch profiles").
 

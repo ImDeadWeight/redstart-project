@@ -1,0 +1,33 @@
+name: Dependency audit
+
+# Known advisories in every npm and Cargo lockfile (tooling/audit-deps.mjs).
+# Not part of CI: a new advisory in an untouched package would fail every open
+# pull request. It runs when a lockfile changes, and weekly for the rest.
+
+on:
+  pull_request:
+    paths:
+      - '**/package-lock.json'
+      - '**/Cargo.lock'
+      - tooling/audit-deps.mjs
+      - .github/workflows/dependency-audit.yml
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Known advisories (npm + Cargo)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit
+        run: node tooling/audit-deps.mjs --cargo

@@ -9,7 +9,8 @@ vi.mock('$lib/stores/settings.svelte', () => ({
 }));
 
 const { ChatService } = await import('$lib/services/chat.service');
-const { preEncode, NEXT_MESSAGE_STAND_IN } = await import('$lib/services/chat/chat-slots');
+const { preEncode } = await import('$lib/services/chat/chat-slots');
+const { NEXT_MESSAGE_STAND_IN } = await import('$lib/agent-core');
 const { isLoopNote } = await import('../../../shared/agent-core/loop-note.mjs');
 
 /**

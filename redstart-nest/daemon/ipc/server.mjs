@@ -41,6 +41,7 @@ import { resolveProjector } from '../projector.mjs'
 import { resolveKvCache } from '../kv-cache.mjs'
 import { createRunDiagnostics } from '../server-diagnostics.mjs'
 import { applyMoeCache, resolveMoeCache } from '../moe-cache.mjs'
+import { MIN_TUNED_CACHE_MIB, sizedCacheMiB, tuneLaunch, tuningLogLine } from '../launch-tuning.mjs'
 import { probeServerHelp, resolveMmap, resolveVerbosity } from '../server-help.mjs'
 import { getUpstreamPort, setUpstreamPort, beginModelSuspension, endModelSuspension, completionsInFlight } from '../completion-activity.mjs'
 
@@ -70,13 +71,16 @@ function rememberDiscovery(config, { readSettings, writeSettings }) {
 // The KV-cache types and the mmap-off flag too: the preview asks the same
 // binary the launch would run what it accepts (server-help.mjs), so a
 // TurboQuant+ binary previews its own flags and upstream llama.cpp its own.
+// The tuning's flags are shown as asked for: an expert cache reads `auto`, since
+// its size is measured at the launch.
 export async function generateLlamaCommand(config, { buildArgs, resolveBinary, execFileAsync }) {
   let binaryPath = null
   try { binaryPath = resolveBinary?.() ?? null } catch { binaryPath = null }
   const help = await probeServerHelp(binaryPath, { execFileAsync })
   const resolved = resolveKvCache(resolveProjector(chooseChatTemplate(config).config).config, help.cacheTypes).config
   const args = buildArgs(resolveVerbosity(resolveMmap(resolved, help.mmapOffFlag).config, help.traceVerbosity))
-  return `${serverBinaryName()} ${args.join(' ')}`
+  const tuning = await tuneLaunch(config, { help, execFileAsync })
+  return [serverBinaryName(), ...args, ...tuning.args].join(' ')
 }
 
 // An always-on daemon reachable
@@ -172,12 +176,25 @@ function launchSteps(config, help, buildArgs) {
 
 /**
  * `--moe-cache-mib auto` in the extra flags, sized against what the GPU has
- * free right now (moe-cache.mjs). Run before spawnLlama, after the previous
+ * free right now (moe-cache.mjs), after the flags that suit this model are
+ * added (launch-tuning.mjs). Run before spawnLlama, after the previous
  * server is gone, so its memory is free. { args, logLine }.
+ *
+ * The tuning goes on here, on the built arguments, and never into the config:
+ * a config comes from a client, and these would pass buildArgs' checks.
  */
 async function sizeMoeCacheForLaunch(config, deps, binaryPath, help) {
+  const { execFileAsync } = deps
   const { spawnArgs } = launchSteps(config, help, deps.buildArgs)
-  return resolveMoeCache(spawnArgs, { binaryPath, execFileAsync: deps.execFileAsync })
+  const tuning = await tuneLaunch(config, { help, execFileAsync })
+  const sized = await resolveMoeCache([...spawnArgs, ...tuning.args], { binaryPath, execFileAsync })
+  const lines = [tuningLogLine(tuning), sized.logLine]
+  // Experts in RAM without a real cache in front of them is slower than
+  // leaving the split to llama-server, so then neither.
+  if (tuning.rule === 'experts' && (sizedCacheMiB(sized.args) ?? 0) < MIN_TUNED_CACHE_MIB) {
+    return { args: spawnArgs, logLine: [...lines, '[redstart] tuning: dropped, the GPU has too little room for an expert cache'].join('\n') }
+  }
+  return { args: sized.args, logLine: lines.filter(Boolean).join('\n') }
 }
 
 function spawnLlama(config, deps, binaryPath, help = null, moeCache = null) {
@@ -222,9 +239,9 @@ function spawnLlama(config, deps, binaryPath, help = null, moeCache = null) {
     appendLine(mmap.logLine)
     publish('server:log', mmap.logLine)
   }
-  if (moeCache?.logLine) {
-    appendLine(moeCache.logLine)
-    publish('server:log', moeCache.logLine)
+  for (const line of moeCache?.logLine?.split('\n') ?? []) {
+    appendLine(line)
+    publish('server:log', line)
   }
   appendLine(`[redstart] args: ${spawnArgs.join(' ')}`)
   // What the model file says it is, against the bundled llama.cpp's list

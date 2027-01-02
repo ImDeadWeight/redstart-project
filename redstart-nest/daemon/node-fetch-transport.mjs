@@ -1,5 +1,6 @@
 // =============================================================================
-// A fetch-shaped GET over node:http/node:https — for bulk downloads only.
+// A fetch-shaped GET over node:http/node:https — for bulk downloads, and for
+// web_fetch when it must choose which addresses it connects to.
 // =============================================================================
 // Exists because Node 26's built-in fetch (undici 8.12) delivers a response
 // body at a fixed ~220 chunks/s on Windows: 16 KB chunks, one per ~4.5 ms
@@ -15,6 +16,12 @@
 // fetchFollowingRedirects() — and with it every per-hop host check — runs
 // unmodified on top of this. Small API calls keep using global fetch; the cap
 // only matters once a body is gigabytes.
+//
+// `lookup` is node:http's own option: it resolves the host for the socket, so
+// the address it returns IS the address connected to. web_fetch passes one that
+// refuses private addresses, which global fetch has no way to do. A request
+// with its own lookup gets its own connection (agent: false): the shared pool
+// is keyed by host name, and would hand it a socket another lookup opened.
 //
 // Deliberately minimal: GET only, no redirect following (node:https never
 // follows, which is exactly redirect:'manual'), no body to send. http: is
@@ -32,7 +39,7 @@ import { Readable } from 'node:stream'
 // Statuses a Response may not carry a body for — the constructor throws.
 const NULL_BODY_STATUSES = new Set([204, 205, 304])
 
-export function nodeFetch(url, { headers = {}, signal } = {}) {
+export function nodeFetch(url, { headers = {}, signal, lookup } = {}) {
   return new Promise((resolve, reject) => {
     let target
     try { target = new URL(url) } catch (err) { reject(err); return }
@@ -52,7 +59,7 @@ export function nodeFetch(url, { headers = {}, signal } = {}) {
     }
     signal?.addEventListener('abort', onAbort, { once: true })
 
-    const req = mod.request(target, { method: 'GET', headers }, (incoming) => {
+    const req = mod.request(target, { method: 'GET', headers, ...(lookup ? { lookup, agent: false } : {}) }, (incoming) => {
       res = incoming
       res.once('close', () => signal?.removeEventListener('abort', onAbort))
 

@@ -18,6 +18,7 @@
 // =============================================================================
 
 import * as crypto from 'node:crypto'
+import { attachedImageTokens, imageUrlTokens } from '../../shared/agent-core/image-tokens.mjs'
 import { linkedImagePaths, linkedImageParts } from './linked-images.mjs'
 import { readChatStream } from '../../shared/agent-core/chat-stream.mjs'
 import { wireSafeToolCalls, CUT_OFF_ARGS_HINT } from '../../shared/agent-core/tool-calls.mjs'
@@ -38,7 +39,8 @@ import { accountForTask, surfacePermitted } from './auth.mjs'
 import { approvalRule, classifyTool, isApprovalEnforced } from './tools-definitions.mjs'
 import { covers as grantCovers } from './approval-grants.mjs'
 import * as ledger from './approval-ledger.mjs'
-import { beginCompletion } from './completion-activity.mjs'
+import { NEXT_MESSAGE_STAND_IN } from '../../shared/agent-core/loop-note.mjs'
+import { beginCompletion, onCompletionBegin } from './completion-activity.mjs'
 import { logEvent } from './logger.mjs'
 import { CLIENT_CALL_TIMEOUT_MS, clientUnavailable } from './client-tools.mjs'
 import { detectClientApp, hiddenToolText, placementFor } from './tool-placement.mjs'
@@ -392,13 +394,16 @@ export function createPass({ task, l, conv, generation, seams }) {
  * added one this turn. Every message the loop adds is also written by the
  * callbacks, so storage holds the same history the loop does, with the ids a
  * stored summary is keyed to.
+ *
+ * With `summarizing: false` no summary is written: null when one is due.
  */
-async function payloadFor(pass, msgs, ready, t, overheadTokens, runFacts = null) {
+async function payloadFor(pass, msgs, ready, t, overheadTokens, runFacts = null, { summarizing = true } = {}) {
   const tail = msgs.length > pass.messages.length ? msgs[msgs.length - 1] : null
   const current = conversations.getConversation(t.storeAccountId, t.conversationId)
   if (!current) throw new TaskEnded('cancelled', 'The conversation was deleted.')
   const stored = currentBranch(current).filter((m) => m.type !== 'root')
-  const compacted = await compact(pass, stored, current, ready, t, overheadTokens, runFacts)
+  const compacted = await compact(pass, stored, current, ready, t, overheadTokens, runFacts, resultImages(msgs), summarizing)
+  if (!compacted) return null
   const wire = withResultImages(branchToWire(compacted, pass.wireOpts), msgs)
   return toWire(tail ? [...wire, tail] : wire)
 }
@@ -418,12 +423,7 @@ async function payloadFor(pass, msgs, ready, t, overheadTokens, runFacts = null)
  * @param {any[]} loopMessages the loop's messages for this pass
  */
 export function withResultImages(wire, loopMessages) {
-  const byCall = new Map()
-  for (const m of loopMessages) {
-    if (m?.role !== 'tool' || !m.tool_call_id || !Array.isArray(m.content)) continue
-    const images = m.content.filter((p) => p?.type === 'image_url')
-    if (images.length > 0) byCall.set(m.tool_call_id, images)
-  }
+  const byCall = resultImages(loopMessages)
   if (byCall.size === 0) return wire
   return wire.map((m) => {
     const images = m.role === 'tool' ? byCall.get(m.tool_call_id) : undefined
@@ -431,6 +431,17 @@ export function withResultImages(wire, loopMessages) {
     const text = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : Array.isArray(m.content) ? m.content : []
     return { ...m, content: [...text, ...images] }
   })
+}
+
+/** Tool call id → the image parts its result carries in the loop's messages. */
+function resultImages(loopMessages) {
+  const byCall = new Map()
+  for (const m of loopMessages) {
+    if (m?.role !== 'tool' || !m.tool_call_id || !Array.isArray(m.content)) continue
+    const images = m.content.filter((p) => p?.type === 'image_url')
+    if (images.length > 0) byCall.set(m.tool_call_id, images)
+  }
+  return byCall
 }
 
 /**
@@ -468,7 +479,7 @@ async function overheadFor(pass, head, facts, ready) {
 }
 
 /** chat-ui's maybeCompact, with the daemon's I/O (compaction.mjs runCompaction). Never blocks a send. */
-async function compact(pass, stored, current, ready, t, overheadTokens = 0, runFacts = null) {
+async function compact(pass, stored, current, ready, t, overheadTokens = 0, runFacts = null, byCall = new Map(), summarizing = true) {
   if (pass.generation.contextCompaction === false) return stored
   const budget = compactionBudget(ready.config?.ctxSize, pass.generation.max_tokens, overheadTokens)
   if (!budget) return stored
@@ -478,11 +489,16 @@ async function compact(pass, stored, current, ready, t, overheadTokens = 0, runF
       usable: budget.usable,
       stored: current.contextSummary,
       tokenize: (text) => pass.seams.tokenize(ready.port, text),
-      summarize: (request) => summarize(pass, request, ready, t),
+      summarize: async (request) => (summarizing ? summarize(pass, request, ready, t) : null),
+      // What payloadFor sends: the attachments when the model has vision, and
+      // this pass's tool-result images.
+      pictureTokens: (m) => (pass.wireOpts.vision ? attachedImageTokens(m) : 0)
+        + (byCall.get(m.toolCallId) ?? []).reduce((n, p) => n + imageUrlTokens(p.image_url?.url), 0),
       format: pass.generation.structuredSummary === false ? 'plain' : 'sections',
       // The run state's record (C3): the summary is told, not left to find.
       facts: runFacts,
     })
+    if (result.folded > 0 && !summarizing) return null
     if (result.compacted) pass.trimmed = true
     if (result.folded === 0) return result.messages
     if (result.contextSummary) {
@@ -520,9 +536,86 @@ async function summarize(pass, { prompt, maxTokens }, ready, t) {
   }
 }
 
+/** Everything in a turn's request but its messages, and the facts prepareCompletion needs. */
+function requestParts(pass, ready, t) {
+  const { conv, generation, turnCtx } = pass
+  const head = {
+    stream: true,
+    tools: turnCtx.mcpTools.length > 0 ? toLlmTools(turnCtx.mcpTools) : undefined,
+    reasoning_format: 'auto',
+    chat_template_kwargs: { enable_thinking: generation.enableThinking ?? conv.thinkingEnabled === true },
+    ...Object.fromEntries(GENERATION_KEYS.filter((k) => generation[k] !== undefined).map((k) => [k, generation[k]])),
+    ...(conv.promptMode ? { redstart_mode: conv.promptMode } : {}),
+    ...(conv.projectId ? { redstart_project: conv.projectId } : {}),
+    // The app the task started from, so the gateway's placement reads
+    // the same app loadTools did (client-tool placement Phase 3).
+    ...(t.clientApp ? { redstart_client: t.clientApp } : {}),
+    // As chat-ui sends it. The gateway ignores it since master plan
+    // 3.3 (it keyed per-turn selection), and consumes it.
+    ...(t.conversationId ? { redstart_conversation_id: t.conversationId } : {}),
+    // A task's tools are Nest's own list whoever started it, so
+    // retrieval applies as on chat-ui, with or without a surface
+    // (master plan Phase 1).
+    redstart_retrieval: true,
+  }
+  const facts = {
+    account: turnCtx.account,
+    surface: t.surface,
+    effectiveConfig: ready.config,
+    accountId: t.storeAccountId,
+    timeZone: t.timeZone,
+  }
+  return { head, facts }
+}
+
+/** Longest a pre-fill may hold the memory review back. */
+const PREFILL_TIMEOUT_MS = 2 * 60 * 1000
+
+/**
+ * chat-ui's "Pre-fill KV cache after response" for a run on the server: once
+ * the reply is written, read the conversation into llama-server's cache as the
+ * next message will send it, generating nothing (chat-slots.ts preEncode is
+ * the browser's). The stand-in is there because Qwen's template, among others,
+ * writes an answer differently once a user message follows it.
+ *
+ * Gives way: it does not start while someone waits on a reply, does not count
+ * as a completion itself, and stops when one begins. Skipped when the next
+ * message will have to summarize first, since that changes the prompt. Writes
+ * nothing to the task, which has ended.
+ *
+ * @returns {Promise<'filled' | 'skipped' | 'failed'>}
+ */
+export async function prefillNextTurn(pass) {
+  const { seams, turnCtx } = pass
+  const port = seams.upstreamPort()
+  if (!port || !turnCtx.config || seams.completionsInFlight() > 0) return 'skipped'
+  const gaveWay = new AbortController()
+  const unsubscribe = onCompletionBegin(() => gaveWay.abort())
+  const signal = AbortSignal.any([gaveWay.signal, AbortSignal.timeout(PREFILL_TIMEOUT_MS)])
+  try {
+    const ready = { config: turnCtx.config, port }
+    const t = store.getTask(pass.task.id)
+    const { head, facts } = requestParts(pass, ready, t)
+    const overhead = pass.generation.contextCompaction === false ? 0 : await overheadFor(pass, head, facts, ready)
+    // pass.messages: no tail note and no tool-result images, as the next pass starts.
+    const messages = await payloadFor(pass, pass.messages, ready, t, overhead, null, { summarizing: false })
+    if (messages?.at(-1)?.role !== 'assistant') return 'skipped'
+    const { parsed } = await seams.prepareCompletion({ ...head, messages: [...messages, { role: 'user', content: NEXT_MESSAGE_STAND_IN }] }, facts)
+    const { max_tokens: _cap, ...body } = parsed
+    if (signal.aborted) return 'skipped'
+    const res = await seams.fetchCompletion(port, { ...body, stream: false, n_predict: 0 }, signal)
+    await res.text()
+    return res.ok ? 'filled' : 'failed'
+  } catch {
+    return gaveWay.signal.aborted ? 'skipped' : 'failed'
+  } finally {
+    unsubscribe()
+  }
+}
+
 /** The model port: prepareCompletion, then llama-server, one task at a time and after any chat. */
 export function modelPort(pass) {
-  const { task, seams, generation, conv, turnCtx } = pass
+  const { task, seams, turnCtx } = pass
   return {
     streamTurn: async ({ acc, messages: msgs, signal: sig, runFacts }) => {
       const ready = await pass.refresh()
@@ -533,32 +626,7 @@ export function modelPort(pass) {
         if (sig?.aborted) throw abortError()
         pass.setRunning()
         const t = store.getTask(task.id)
-        const head = {
-          stream: true,
-          tools: turnCtx.mcpTools.length > 0 ? toLlmTools(turnCtx.mcpTools) : undefined,
-          reasoning_format: 'auto',
-          chat_template_kwargs: { enable_thinking: generation.enableThinking ?? conv.thinkingEnabled === true },
-          ...Object.fromEntries(GENERATION_KEYS.filter((k) => generation[k] !== undefined).map((k) => [k, generation[k]])),
-          ...(conv.promptMode ? { redstart_mode: conv.promptMode } : {}),
-          ...(conv.projectId ? { redstart_project: conv.projectId } : {}),
-          // The app the task started from, so the gateway's placement reads
-          // the same app loadTools did (client-tool placement Phase 3).
-          ...(t.clientApp ? { redstart_client: t.clientApp } : {}),
-          // As chat-ui sends it. The gateway ignores it since master plan
-          // 3.3 (it keyed per-turn selection), and consumes it.
-          ...(t.conversationId ? { redstart_conversation_id: t.conversationId } : {}),
-          // A task's tools are Nest's own list whoever started it, so
-          // retrieval applies as on chat-ui, with or without a surface
-          // (master plan Phase 1).
-          redstart_retrieval: true,
-        }
-        const facts = {
-          account: turnCtx.account,
-          surface: t.surface,
-          effectiveConfig: ready.config,
-          accountId: t.storeAccountId,
-          timeZone: t.timeZone,
-        }
+        const { head, facts } = requestParts(pass, ready, t)
         // The overhead first: compaction's budget is what is left of the
         // context once the prompt and the tools are in (overheadFor).
         const overhead = pass.generation.contextCompaction === false ? 0 : await overheadFor(pass, head, facts, ready)

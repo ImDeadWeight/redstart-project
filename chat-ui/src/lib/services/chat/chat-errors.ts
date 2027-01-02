@@ -7,6 +7,7 @@
  */
 
 import type { ApiErrorResponse } from '$lib/types/api';
+import { readableServerError } from '$lib/agent-core';
 
 export async function parseErrorResponse(
 	response: Response
@@ -15,7 +16,7 @@ export async function parseErrorResponse(
 		const errorText = await response.text();
 		const errorData: ApiErrorResponse = JSON.parse(errorText);
 
-		const message = errorData.error?.message || 'Unknown server error';
+		const message = readableServerError(errorData.error?.message || 'Unknown server error');
 		const error = new Error(message) as Error & {
 			contextInfo?: { n_prompt_tokens: number; n_ctx: number };
 		};

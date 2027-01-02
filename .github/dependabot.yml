@@ -1,0 +1,26 @@
+# Version updates once a month, grouped, minor and patch only: a major needs a
+# person. Security updates are separate: GitHub opens those as advisories
+# appear, if "Dependabot security updates" is on in the repository settings.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories: [/redstart-nest, /chat-ui, /redstart-twig/desktop, /redstart-twig/android, /infra/name-service]
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 5
+    groups:
+      npm: { patterns: ['*'] }
+    ignore:
+      - { dependency-name: '*', update-types: ['version-update:semver-major'] }
+  - package-ecosystem: cargo
+    directories: [/redstart-nest/shell, /redstart-twig/desktop/shell, /redstart-twig/android/shell]
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 3
+    groups:
+      cargo: { patterns: ['*'] }
+    ignore:
+      - { dependency-name: '*', update-types: ['version-update:semver-major'] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      actions: { patterns: ['*'] }

@@ -6,6 +6,15 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ## 2027-01-01
 
+**Each model is launched with the speed flags that suit it** (new `daemon/launch-tuning.mjs`). Every model used to be launched the same way. Nest now reads the model's header and size at each launch and adds what the launch bench measured as faster:
+
+- **An MoE bigger than the GPU that fits in RAM**: `--cpu-moe` with `--moe-cache-mib auto`. Bigger than RAM it gained nothing (Qwen4 Q4, 34 GB with 31), because a miss reads the disk. Dropped again when the cache would come out under 2 GB, since experts in RAM with little in front of them was never measured to beat llama-server's own split.
+- **Any other model that fits**: `--spec-default`, drafting from text already in the context; with its own draft head (MTP), both at once (`--spec-type draft-mtp,ngram-mod`).
+- **Hand-set wins.** A rule stands aside when the profile sets anything in its area, and **Tune speed for this model** under Advanced settings turns both off. Nothing is saved to the profile, so changing its model does not carry flags over.
+- One NVIDIA GPU only, as measured. Context, cache precision, sampling, thinking and memory-mapping are never touched. An MoE's draft head is left to the profile: on Qwen3.6 it was a clear gain only with memory-mapping off, and it slowed Qwen4.
+- **Qwen3.6 gains little from this alone.** Memory-mapped, the expert cache came out about even (+7% writing, -4% editing, +4% thinking). Turning memory-mapping off in the profile and adding `--spec-type draft-mtp` gave 17 to 26%, for about 22 GB of RAM.
+- Tests: new `test-launch-tuning` (in CI and `test:security`).
+
 **A bench for launch flags** (`scripts/launch-bench/run.mjs`), so per-model defaults rest on measurements. It starts the bundled llama-server with the arguments Nest would use, plus each variant's flags (one slot, n-gram drafting, MTP, memory-mapping off, the MoE expert cache), and reports reading, writing and editing speed and GPU memory. The baseline runs first and last, and the report says so when it moved. Variants that load the whole file into RAM are skipped when it does not fit.
 
 - First results, in `docs/model-testing.md`: on an RTX 3060, Qwen3.6-35B-A3B writes 67 t/s with the expert cache and memory-mapping off, against 24 to 36 as Nest launches it; Ornith 9B gains 30% writing with MTP. No default changed yet.
@@ -18,6 +27,16 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 - **Extra flags can hold a path with spaces, in quotes** (new `daemon/extra-args.mjs`, used by the launch and the draft-model check). A quote only opens at the start of an argument or after `--flag=`, and an unclosed one is literal, so unquoted JSON and apostrophes in paths split as before. `--host` is stripped after the split, so a quoted one is caught too.
 - **"Pre-fill KV cache after response" sends the prompt the next turn will.** It left out the tools, which come first in the prompt, so nothing it read was reused; it also replaced a multi-step reply with its last text, and ended at the answer, which Qwen's template writes differently once a message follows. On b13002 with the Qwen3.5 template (toy model), the next turn re-read 122 tokens with or without the old pre-fill, and 9 with this one. The body now comes from `ChatService.buildRequestBody`, which `sendMessage` uses too. Still only for replies the browser runs with tools: a chat run on the server (the default) is not pre-filled, and the setting now says so.
 - Tests: `test-llama-args`, `test-model-compat`, `test-hardware-scan`, and new `tests/unit/pre-encode.test.ts`.
+
+**Six open gaps closed.**
+
+- **A vision projector made for another model is refused** (`daemon/projector.mjs` `projectorMismatch`). Pairing checked only that the name said "mmproj", and llama-server will not load a model at all beside a projector of another width: Qwen3-4B had been paired with Qwen3.6's and could not start with vision on. Pairing now compares the two headers; a launch turns vision off and says why. Only headers with `general.type = mmproj` are judged, because older converters left unrelated widths there.
+- **"Failed to parse tool call" says what to do** (`readableServerError` in `shared/agent-core/chat-stream.mjs`). llama-server quotes the whole reply in that error, so the dialog showed the person's own document back at them.
+- **`web_fetch` is closed to DNS rebinding in whitelist-off mode.** The check and the connection each looked the name up. The socket's own lookup now refuses private addresses (`publicOnlyLookup`), over `node-fetch-transport.mjs`, since global fetch cannot be given one.
+- **Pictures count toward the context** (new `shared/agent-core/image-tokens.mjs`). `/tokenize` sees text only, so a chat with several pictures overflowed without being compacted. Each is estimated from its size by the Qwen models' rule; models with a fixed, smaller count compact a little early. Cutting a long message no longer drops its pictures.
+- **Pre-fill after response covers chats run on the server**, the default (`prefillNextTurn` in `daemon/task-ports.mjs`). It sends the turn's own request plus the reply, generates nothing, and stops when any completion begins. It runs before the memory review. On Ornith 9B with "Exclude reasoning from context" on, the next turn re-read 19 tokens instead of 260; with it off, 19 instead of 21, since llama-server already had the reply cached.
+- **Dependencies are audited automatically**: `tooling/audit-deps.mjs`, the `Dependency audit` workflow (on lockfile changes, and weekly) and Dependabot. Lockfiles updated; `linkedom` now gets `htmlparser2` 12, clear of `domutils`' CPU-exhaustion advisories. CI can also be started by hand.
+- Tests: `test-projector`, `test-agent-core`, `test-web-fetch-ssrf`, `test-task-runtime`, and new `tests/unit/chat-errors.test.ts`.
 
 ## 2026-12-15
 

@@ -314,6 +314,55 @@ await test('a task answers: the user message and the reply are written, the task
   assert(types.includes('message') && types.includes('turn'), `events: ${types}`)
 })
 
+await test('pre-fill: after a chat reply the next turn\'s prompt is read into the cache, generating nothing (2027-01-01)', async () => {
+  const quiet = { reviewConversation: async () => ({ status: 'off' }) }
+  const w = fakeWorld([say('All done.'), say('')], quiet)
+  const conv = newConversation()
+  const t = start(conv, 'hello', { origin: 'chat', generation: { preEncode: true, max_tokens: 50, temperature: 0.3 } })
+  await waitFor(() => ended(t.id), 'end')
+  await runner._settleReviews()
+  eq(w.bodies.length, 2, 'requests')
+  const [turn, fill] = w.bodies
+  eq([fill.n_predict, fill.stream, 'max_tokens' in fill], [0, false, false], 'generates nothing')
+  eq([fill.tools, fill.temperature, fill.chat_template_kwargs], [turn.tools, turn.temperature, turn.chat_template_kwargs], 'the same head as the turn')
+  eq(fill.messages.slice(0, turn.messages.length), turn.messages, 'extends the turn\'s own prompt')
+  eq(fill.messages.slice(turn.messages.length).map((m) => [m.role, m.content]), [['assistant', 'All done.'], ['user', '[Automatic note, not from the user]']], 'then the reply and a stand-in')
+  eq(branchOf(conv).length, 3, 'nothing stored')
+  eq(statusOf(t.id), 'done', 'still done')
+
+  // Not asked for, a background job, or someone waiting on a reply: none.
+  for (const [extra, seams] of [
+    [{ origin: 'chat' }, {}],
+    [{ generation: { preEncode: true } }, {}],
+  ]) {
+    const v = fakeWorld([say('Hi.')], { ...quiet, ...seams })
+    const u = start(newConversation(), 'hello', extra)
+    await waitFor(() => ended(u.id), 'end')
+    await runner._settleReviews()
+    eq(v.bodies.length, 1, `pre-filled for ${JSON.stringify(extra)}`)
+  }
+})
+
+await test('pre-fill gives way the moment a completion begins, and its failure leaves the task done', async () => {
+  const { beginCompletion } = await import('../daemon/completion-activity.mjs')
+  let aborted = false
+  let reviewed = 0
+  const w = fakeWorld([say('Hi.')], {
+    reviewConversation: async () => { reviewed++; return { status: 'off' } },
+    fetchCompletion: async (_port, body, signal) => {
+      w.bodies.push(body)
+      if (body.n_predict !== 0) return sse(say('Hi.'))
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => { aborted = true; reject(signal.reason) }))
+    },
+  })
+  const t = start(newConversation(), 'hello', { origin: 'chat', generation: { preEncode: true } })
+  await waitFor(() => w.bodies.length === 2, 'the pre-fill')
+  eq(statusOf(t.id), 'done', 'the task ended without waiting for it')
+  beginCompletion()()
+  await runner._settleReviews()
+  eq([aborted, reviewed, statusOf(t.id)], [true, 1, 'done'], 'stopped, then reviewed')
+})
+
 await test('a read tool runs without asking; results chain under the call; the conversation id travels', async () => {
   const w = fakeWorld([call('c1', 'read_file', { path: 'a.md' }), say('It says hi.')])
   const conv = newConversation()

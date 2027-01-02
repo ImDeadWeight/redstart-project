@@ -28,7 +28,7 @@ import { readGgufGeneral } from '../gguf-meta.mjs'
 import { classifyArchitecture } from '../model-compat.mjs'
 import { downloadArtifact, downloadFile, diskSpaceFor, discardPartials, projectorTarget, PART_SUFFIX } from '../model-download.mjs'
 import { EMBED_MODEL } from '../embed-model.mjs'
-import { isProjectorFile, readProjectorIndex, forgetProjectorPairing, recordProjector } from '../projector.mjs'
+import { isProjectorFile, readProjectorIndex, forgetProjectorPairing, projectorMismatch, recordProjector } from '../projector.mjs'
 import { findVisionFor, recordSource, forgetSource, readSources } from '../vision-finder.mjs'
 import { checkHubFit } from '../hub-fit.mjs'
 import { cachedHardwareScan } from './hardware.mjs'
@@ -417,6 +417,8 @@ export async function pairModelProjector(req, { resolveModelsDir }) {
     return { ok: false, error: 'Choose a vision projector file (its name contains "mmproj").' }
   }
   if (!fs.existsSync(path.join(dir, projector))) return { ok: false, error: 'That projector is not in the models folder.' }
+  const mismatch = projectorMismatch(path.join(dir, local.name), path.join(dir, projector))
+  if (mismatch) return { ok: false, error: `${mismatch}.` }
   recordProjector(dir, local.name, projector)
   return { ok: true }
 }

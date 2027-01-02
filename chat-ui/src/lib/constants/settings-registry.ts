@@ -601,7 +601,7 @@ const SETTINGS_REGISTRY: Record<string, SettingsSectionEntry> = {
 			{
 				key: SETTINGS_KEYS.PRE_ENCODE_CONVERSATION,
 				label: 'Pre-fill KV cache after response',
-				help: 'After each response, re-submit the conversation to pre-fill the server KV cache. Makes the next turn faster since the prompt is already encoded while you read the response. Applies to replies that run in this browser with tools, not to chats run on the server.',
+				help: 'After each response, re-submit the conversation to pre-fill the server KV cache. Helps when the next message is sent without the earlier thinking ("Exclude reasoning from context"); otherwise the server usually has the reply cached already. Applies to replies with tools and to chats run on the server.',
 				defaultValue: false,
 				type: SettingsFieldType.CHECKBOX,
 				section: SETTINGS_SECTION_SLUGS.DEVELOPER
