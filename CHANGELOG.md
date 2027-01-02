@@ -4,6 +4,15 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2027-01-01 (third pass)
+
+**Launch tuning measures whether a model fits, where it went by the file's size.** A 2.4 GB Qwen3-4B was called an easy fit at 128k and needs 12.5 GB there. Nest now asks `llama-fit-params`, which ships beside llama-server, at each launch (0.5 to 1.5 s) and counts the vision projector and the GPU memory free at that moment. Without an answer it goes by size as before.
+
+- **The run log says what the model needs, what is free, and the longest context that would fit whole.** For Qwen3-4B that is 98,304: it writes 93 t/s there, 48 at 128k. Nest does not change the context itself.
+- **A model a little too big at its context is its own category**, with the same flags as one that fits. Measured up to 1.18 times the free memory, applied up to 1.2. Ornith 9B at 256k thinks 2.1x faster with them.
+- A mixture-of-experts model whose file fits but whose context does not now gets the expert cache. That case has not been measured.
+- The command preview goes by the card's size, since a loaded model may be holding it.
+
 ## 2027-01-01 (second pass)
 
 **Launch tuning: more of the model on the GPU, and experts pinned in RAM.** Both came from asking why the first rules helped some models and not others: what counts is where the weights sit and how much moves for each token.

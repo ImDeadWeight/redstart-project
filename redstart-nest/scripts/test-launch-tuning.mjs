@@ -23,7 +23,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-launch-tuning-'))
 process.env.REDSTART_TEST_USERDATA_DIR = dir
 registerElectronStub()
 await import('./electron-stub.mjs')
-const { planPinning, planTuning, modelBytes, tuningLogLine } = await import('../daemon/launch-tuning.mjs')
+const { fitLogLine, longestWholeContext, measureFit, planPinning, planTuning, tuneLaunch, modelBytes, tuningLogLine } = await import('../daemon/launch-tuning.mjs')
 const { parseTuningFlags } = await import('../daemon/server-help.mjs')
 const { generateLlamaCommand, launchServer, stopServer } = await import('../daemon/ipc/server.mjs')
 const { buildArgs } = await import('../daemon/llama-args.mjs')
@@ -85,6 +85,39 @@ await test('🔍 nothing is added for what was not measured', () => {
     assert(r.rule === null && r.args.length === 0 && r.why, `${what}: ${r.args.join(' ')}`)
     assert(/nothing added \(.+\)/.test(tuningLogLine(r)), 'no reason in the log')
   }
+})
+
+await test('🔍 the measured need decides what fits, not the size of the file', () => {
+  const at = (needMiB, roomMiB = 11000) => ({ needMiB, roomMiB, whole: needMiB + 768 <= roomMiB })
+  assert(plan({ fit: at(9000) }).rule === 'fits', 'fits')
+  // A 2.4 GB file whose context takes it past the card.
+  const spilled = plan({ bytes: 2.4 * GiB, fit: at(12500) })
+  assert(spilled.rule === 'spills' && spilled.args.join(' ') === `${RESERVE} --spec-default`, JSON.stringify(spilled))
+  assert(plan({ bytes: 2.4 * GiB, fit: at(20000) }).rule === null, 'tuned far past what was measured')
+  assert(plan({ bytes: 11.5 * GiB, fit: at(10000, 16000) }).rule === 'fits', 'the file\'s size overruled the measurement')
+  // An MoE: a small file that does not fit at this context gets the cache, one that does is left alone.
+  assert(plan({ ...MOE, bytes: 9 * GiB, fit: at(12500) }).rule === 'experts', 'moe past the card')
+  assert(plan({ ...MOE, bytes: 9 * GiB, fit: at(9000) }).rule === null, 'moe that fits')
+})
+
+await test('the need counts the projector and the reserve, on one GPU only', () => {
+  const device = { name: 'CUDA0', totalMiB: 12287, freeMiB: 11253, modelMiB: 6212, contextMiB: 2379, computeMiB: 608 }
+  const breakdown = { devices: [device], host: { modelMiB: 795, contextMiB: 0, computeMiB: 64 } }
+  const fit = measureFit({ breakdown, projectorBytes: 1100 * 1024 ** 2, roomMiB: 11253 })
+  assert(fit.needMiB === 10299 && fit.whole, JSON.stringify(fit))
+  assert(!measureFit({ breakdown, projectorBytes: 1300 * 1024 ** 2, roomMiB: 11253 }).whole, 'the reserve was not kept')
+  assert(measureFit({ breakdown: { ...breakdown, devices: [device, device] }, roomMiB: 11253 }) === null, 'two GPUs')
+  assert(measureFit({ breakdown: null, roomMiB: 11253 }) === null && measureFit({ breakdown, roomMiB: NaN }) === null, 'nothing to go by')
+})
+
+await test('the longest context that fits whole, and its line in the log', () => {
+  const fit = { needMiB: 12800, roomMiB: 11253, whole: false }, half = { needMiB: 7900, roomMiB: 11253, whole: true }
+  const whole = longestWholeContext({ fit, ctx: 131072, half, halfCtx: 65536 })
+  assert(whole === 98304, String(whole))
+  assert(/does not fit, and all of it would fit up to a context of about 98,304/.test(fitLogLine({ ...fit, wholeCtx: whole })), fitLogLine({ ...fit, wholeCtx: whole }))
+  assert(longestWholeContext({ fit: { ...fit, needMiB: 30000 }, ctx: 131072, half: { ...half, needMiB: 28000 }, halfCtx: 65536 }) === null, 'the weights alone do not fit')
+  assert(longestWholeContext({ fit, ctx: 131072, half: fit, halfCtx: 65536 }) === null, 'no slope')
+  assert(fitLogLine(null) === null, 'a line with nothing measured')
 })
 
 await test('🔍 whatever the profile sets in a rule\'s area wins, and the switch turns both off', () => {
@@ -209,6 +242,31 @@ await test('🔍 no room or no way to size an expert cache: the experts are not 
 await test('🔍 flags named in a config the tuning never wrote are ignored', async () => {
   const r = await launched({ modelPath: dense, tunedArgs: ['--host', '0.0.0.0'], tuningArgs: '--host 0.0.0.0' })
   assert(!/--host/.test(r.args), r.args)
+})
+
+await test('🔍 a launch goes by what is free now, a preview by the card, and a planner that fails by the file', async () => {
+  const bin = path.join(dir, 'llama-server')
+  fs.writeFileSync(bin, '')
+  fs.writeFileSync(path.join(dir, process.platform === 'win32' ? 'llama-fit-params.exe' : 'llama-fit-params'), '')
+  const smi = (total, free) => async (file, args) => ({ stdout: `${/memory\.total/.test(args[0]) ? total : free}\n` })
+  const asked = []
+  const run = async (_planner, args) => {
+    asked.push(args.join(' '))
+    const ctx = Number(args[args.lastIndexOf('-c') + 1])
+    return { devices: [{ name: 'CUDA0', totalMiB: 12000, freeMiB: 11000, modelMiB: 2400, contextMiB: ctx / 16, computeMiB: 600 }], host: { modelMiB: 300, contextMiB: 0, computeMiB: 50 } }
+  }
+  const tune = (config, over = {}) => tuneLaunch({ modelPath: dense, ...config }, { help: HELP, execFileAsync: smi(12000, 11000), args: ['-m', dense, '-c', String(config.ctxSize)], binaryPath: bin, run, ...over })
+  assert((await tune({ ctxSize: 65536 })).rule === 'fits' && asked.length === 1, `${asked}`)
+  const long = await tune({ ctxSize: 131072 })
+  assert(long.rule === 'spills' && long.fit.wholeCtx === 114688, JSON.stringify(long))
+  // Something else holds most of the card: that counts at a launch, not in a preview.
+  const busy = { execFileAsync: smi(12000, 3000) }
+  assert((await tune({ ctxSize: 65536 }, busy)).rule === null, 'a full card was called free')
+  assert((await tune({ ctxSize: 65536 }, { ...busy, idle: false })).rule === 'fits', 'the preview counted the loaded model')
+  asked.length = 0
+  assert((await tune({ ctxSize: 65536, gpuLayers: 10 })).fit === null && !asked.length, 'measured a model the profile placed')
+  const failed = await tune({ ctxSize: 131072 }, { run: async () => { throw new Error('no') } })
+  assert(failed.fit === null && failed.rule === 'fits', 'a failed planner stopped the tuning')
 })
 
 await test('the preview shows them too', async () => {

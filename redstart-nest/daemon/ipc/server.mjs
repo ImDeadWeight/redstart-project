@@ -42,7 +42,7 @@ import { resolveProjector } from '../projector.mjs'
 import { resolveKvCache } from '../kv-cache.mjs'
 import { createRunDiagnostics } from '../server-diagnostics.mjs'
 import { applyMoeCache, resolveMoeCache } from '../moe-cache.mjs'
-import { MIN_TUNED_CACHE_MIB, planPinning, sizedCacheMiB, tuneLaunch, tuningLogLine } from '../launch-tuning.mjs'
+import { MIN_TUNED_CACHE_MIB, planPinning, fitLogLine, sizedCacheMiB, tuneLaunch, tuningLogLine } from '../launch-tuning.mjs'
 import { probeServerHelp, resolveMmap, resolveVerbosity } from '../server-help.mjs'
 import { getUpstreamPort, setUpstreamPort, beginModelSuspension, endModelSuspension, completionsInFlight } from '../completion-activity.mjs'
 
@@ -79,8 +79,9 @@ export async function generateLlamaCommand(config, { buildArgs, resolveBinary, e
   try { binaryPath = resolveBinary?.() ?? null } catch { binaryPath = null }
   const help = await probeServerHelp(binaryPath, { execFileAsync })
   const resolved = resolveKvCache(resolveProjector(chooseChatTemplate(config).config).config, help.cacheTypes).config
-  const args = buildArgs(resolveVerbosity(resolveMmap(resolved, help.mmapOffFlag).config, help.traceVerbosity))
-  const tuning = await tuneLaunch(config, { help, execFileAsync })
+  const mapped = resolveVerbosity(resolveMmap(resolved, help.mmapOffFlag).config, help.traceVerbosity)
+  const args = buildArgs(mapped)
+  const tuning = await tuneLaunch(config, { help, execFileAsync, args: buildArgs(mapped, true), binaryPath, idle: false })
   return [serverBinaryName(), ...args, ...tuning.args].join(' ')
 }
 
@@ -187,9 +188,9 @@ function launchSteps(config, help, buildArgs) {
 async function sizeMoeCacheForLaunch(config, deps, binaryPath, help) {
   const { execFileAsync } = deps
   const { spawnArgs } = launchSteps(config, help, deps.buildArgs)
-  const tuning = await tuneLaunch(config, { help, execFileAsync })
+  const tuning = await tuneLaunch(config, { help, execFileAsync, args: spawnArgs, binaryPath })
   const sized = await resolveMoeCache([...spawnArgs, ...tuning.args], { binaryPath, execFileAsync })
-  const lines = [tuningLogLine(tuning), sized.logLine]
+  const lines = [fitLogLine(tuning.fit), tuningLogLine(tuning), sized.logLine].filter(Boolean)
   // Experts in RAM without a real cache in front of them is slower than
   // leaving the split to llama-server, so then neither.
   if (tuning.rule === 'experts' && (sizedCacheMiB(sized.args) ?? 0) < MIN_TUNED_CACHE_MIB) {
