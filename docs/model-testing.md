@@ -145,6 +145,21 @@ Two checks on why, same settings, three prompts of each kind, Nest closed:
 
 - **Layers left off the GPU were Ornith's main cost at 128k.** llama-server keeps 1 GB of the card free and was 195 MiB short, so it moved 2 layers of 34 to the CPU. The draft head needs memory as well, which left 27. That is most of why every 128k row above is slower than 32k, and why drafting looked weaker and slowed reading. `--fit-target 768` left 839 to 913 MiB free at the peak of these runs, and 552 after reading a 1600x1600 picture.
 - **Having the CPU compute half of the cache misses did not replace turning memory-mapping off.**
+Models whose file fits the GPU and whose context does not, two prompts of each kind:
+
+| Model and context | Launched with | Layers on the GPU | Reading | Writing | Editing | Thinking |
+|---|---|---|---|---|---|---|
+| Qwen3-4B, 128k (needs 12.5 GB) | untuned, first and last run | 28 of 37 | 2527, 2512 | 47.6, 47.8 | 46.7, 46.7 | |
+| | `--fit-target 768` | 28 of 37 | 2518 | 47.9 | 46.6 | |
+| | `--fit-target 768 --spec-default` (tuned) | 28 of 37 | 2503 | 47.8 | 272 | |
+| Qwen3-4B, 96k (98,304, Nest's suggestion) | untuned, first and last run | 36 of 37 | 3049, 3026 | 84.0, 82.6 | 82.3, 80.9 | |
+| | tuned | 37 of 37 | 3172 | 93.1 | 529 | |
+| Ornith 1.5 9B, 256k (needs 12.8 GB), thinking on | untuned, first and last run | 21 of 34 | 1157, 1129 | 13.4, 13.2 | 13.8, 13.5 | 13.7, 13.4 |
+| | `--fit-target 768 --spec-default` | 22 of 34 | 1193 | 14.0 | 26.3 | 15.6 |
+| | `--fit-target 768 --spec-type draft-mtp,ngram-mod` (tuned) | 18 of 34 | 1016 | 21.6 | 50.9 | 28.7 |
+
+- **The context can decide the speed before any flag does.** Its memory is reserved when the model loads, so a long one costs speed in a short chat too. A file's size does not show it: Qwen3-4B is 2.4 GB and needs more than Ornith at 128k.
+- **The draft head pays more once a model spills**: 2.1x thinking on Ornith at 256k, with four fewer layers on the GPU than without it.
 - **On Qwen3.6 the expert cache needs memory-mapping off to pay.** The GPU copies from pinned memory at the link's full speed, and llama.cpp cannot pin a mapped file (its `docs/moe-cache.md`). Mapped, which is how Nest launched it then, it changed little (+7% writing, -4% editing, +4% thinking). With mapping off it gained 23%, 5% and 10%, and with `draft-mtp` as well 17%, 26% and 25%. Mapping off alone gained nothing here.
 - **The expert cache won on an MoE bigger than the GPU that fits in RAM**: writing, editing and thinking, on Qwen3.6 (21 GB, mapping off) and Qwen4 Q3 (29 GB, mapped). On Qwen4 Q4, 34 GB with 31 GB of RAM, it gained nothing: a miss reads the disk.
 - **Both kinds of drafting together were best on Ornith**: the draft head's thinking speed and the context's edits, for about 20% slower reading.
@@ -171,7 +186,8 @@ The fixes the runs forced, so it is clear why the code is the way it is:
 - No benchmark has been run on macOS or Linux, or on an AMD or Apple GPU. Models have been loaded and used on an Apple Silicon MacBook (Gemma 4 12B, Inkling 2 Mini; 2026-11-30), but not measured ([Mac testing so far](../README.md#mac-testing-so-far)).
 
 - Launch tuning turns memory-mapping off only when 4 GB of RAM would stay free, and then lowers llama-server's limit for saved chats (`--cache-ram`, 8 GB by default). A long chat whose saved state is over that limit is read again in full when another request took its place. How often that happens has not been measured.
-- `--fit-target` below 768, a dense model too big for the GPU, and an MoE that fits it have not been measured.
+- `--fit-target` below 768, a dense model needing over 1.2 times the GPU memory that is free, and an MoE that fits the GPU have not been measured. Tuning adds nothing for the last two.
+- "Fits" is without the draft head, whose memory llama.cpp's planner does not report. Ornith at 128k fits by itself and has 29 of 34 layers on the GPU with its head.
 - The launch bench has not measured Qwen4 with memory-mapping off, a full 128k context (only its memory is reserved), or `--spec-default` on an MoE with memory-mapping off.
 
 ## Running it yourself
