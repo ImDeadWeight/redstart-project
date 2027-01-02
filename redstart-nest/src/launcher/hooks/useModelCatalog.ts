@@ -9,7 +9,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { api, getAPI } from '../api/redstart'
 import type {
-  CatalogModel, ModelDetail, ModelDescription, ModelArtifact, LocalModelFile, DownloadProgress, SearchSort,
+  CatalogModel, ModelDetail, ModelDescription, ModelArtifact, LocalModelFile, DownloadProgress, SearchSort, ModelPick,
 } from '../types'
 
 export function useModelCatalog() {
@@ -33,6 +33,10 @@ export function useModelCatalog() {
   // an error: a description is context, and its absence is not a failure the
   // user has to act on.
   const [description, setDescription] = useState<ModelDescription | null>(null)
+
+  // null: still being worked out, or it could not be (then the browser shows none).
+  const [picks, setPicks] = useState<ModelPick[] | null>(null)
+  const [picking, setPicking] = useState(false)
 
   const [modelsDir, setModelsDir] = useState('')
   const [localFiles, setLocalFiles] = useState<LocalModelFile[]>([])
@@ -104,14 +108,16 @@ export function useModelCatalog() {
     setDetail(null); setDetailError(null); setDescription(null)
   }, [])
 
-  const download = useCallback(async (artifact: ModelArtifact) => {
-    if (!detail) return
+  // `from`: a recommended pick, which needs no model open beside the list.
+  const download = useCallback(async (artifact: ModelArtifact, from?: { repoId: string; revision: string }) => {
+    const repo = from ?? detail
+    if (!repo) return
     setDownloading(true)
     setDownloadError(null)
-    setDownloadLabel(`${detail.repoId.split('/').pop()} · ${artifact.quantLabel}`)
-    setProgress({ repoId: detail.repoId, artifactId: artifact.id, state: 'downloading', receivedBytes: 0, totalBytes: artifact.totalBytes ?? 0 })
+    setDownloadLabel(`${repo.repoId.split('/').pop()} · ${artifact.quantLabel}`)
+    setProgress({ repoId: repo.repoId, artifactId: artifact.id, state: 'downloading', receivedBytes: 0, totalBytes: artifact.totalBytes ?? 0 })
     const res = await api().models.download({
-      repoId: detail.repoId, revision: detail.revision, artifact,
+      repoId: repo.repoId, revision: repo.revision, artifact,
     })
     setDownloading(false)
     if (!res.ok && !res.cancelled) setDownloadError(res.error || 'Download failed')
@@ -165,6 +171,8 @@ export function useModelCatalog() {
     if (!a) return
     setCatalogEnabled(true)
     a.models.publishers().then(setPublishers)
+    setPicking(true)
+    a.models.recommend().then(r => setPicks(r.ok ? r.picks ?? [] : null), () => setPicks(null)).finally(() => setPicking(false))
     await runSearch({ publisher: 'unsloth', query: '' })
   }, [runSearch])
 
@@ -173,7 +181,7 @@ export function useModelCatalog() {
   const localNames = new Set(localFiles.filter(f => !f.partial).map(f => f.name.toLowerCase()))
 
   return {
-    catalogEnabled, connectCatalog, openTab,
+    catalogEnabled, connectCatalog, openTab, picks, picking,
     publishers, publisher, setPublisher,
     query, setQuery, sort, setSort,
     models, searching, searchError, runSearch,

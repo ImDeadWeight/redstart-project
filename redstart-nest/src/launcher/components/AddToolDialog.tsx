@@ -419,7 +419,7 @@ export function AddToolDialog({ open, onClose, onInstalled, plugins }: Props) {
     )
 
     return (
-      <Modal open title="Add a plugin" onClose={close} size="2xl" flush
+      <Modal open title="Add a plugin" onClose={close} size="full" flush
         subtitle={<div className="flex flex-wrap items-center gap-x-4 gap-y-1.5"><span>Step 1 of 5 · Choose one</span><RuntimeFacts runtimes={runtimes} /></div>}>
         <HubLayout
           sidebar={<RegistrySidebar explorer={explorer} view={view}

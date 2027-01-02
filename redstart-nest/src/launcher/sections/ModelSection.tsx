@@ -289,9 +289,10 @@ export function ModelSection({
         </div>
       </Card>
 
-      <Modal open={hfOpen} title="Find models on Hugging Face" onClose={() => setHfOpen(false)} size="2xl" flush
+      <Modal open={hfOpen} title="Find models on Hugging Face" onClose={() => setHfOpen(false)} size="full" flush
         subtitle={<HardwareFacts hardware={hardware} diskFreeBytes={disk.freeBytes} />}>
-        <HuggingFaceBrowser catalog={catalog} hardware={hardware} onDone={() => setHfOpen(false)} />
+        <HuggingFaceBrowser catalog={catalog} hardware={hardware} onDone={() => setHfOpen(false)}
+          inUse={modelPath} onUse={p => { setHfOpen(false); choose(p) }} />
       </Modal>
 
       <Modal open={!!confirmDelete} title="Delete this model file?" onClose={() => setConfirmDelete(null)} size="sm"

@@ -78,16 +78,17 @@ export function HubLayout({ sidebar, results, detail, detailOpen, onBack, footer
   detailLabel?: string
 }) {
   return (
-    <div className="flex h-[min(44rem,calc(100vh-9rem))] min-h-0 flex-col">
+    // As tall as the window allows; the panes share the width, and the detail grows with it.
+    <div className="flex h-[calc(100vh-9rem)] min-h-0 flex-col">
       <div className="flex min-h-0 flex-1">
-        <nav aria-label="Where to look" className="hidden w-56 shrink-0 flex-col gap-1 overflow-y-auto border-r border-zinc-800 bg-zinc-950/40 px-2.5 py-3.5 md:flex">
+        <nav aria-label="Where to look" className="hidden w-56 shrink-0 flex-col gap-1 overflow-y-auto border-r border-zinc-800 bg-zinc-950/40 px-2.5 py-3.5 md:flex 2xl:w-64">
           {sidebar}
         </nav>
         <section aria-label="Results" className={`min-w-0 flex-1 flex-col ${detailOpen ? 'hidden lg:flex' : 'flex'}`}>
           {results}
         </section>
         {detail !== null && (
-          <aside aria-label={detailLabel} className={`min-h-0 w-full shrink-0 flex-col border-zinc-800 bg-zinc-950/40 lg:w-[25rem] lg:border-l ${detailOpen ? 'flex' : 'hidden lg:flex'}`}>
+          <aside aria-label={detailLabel} className={`min-h-0 w-full min-w-0 flex-col border-zinc-800 bg-zinc-950/40 lg:w-[clamp(25rem,38%,56rem)] lg:shrink-0 lg:border-l ${detailOpen ? 'flex' : 'hidden lg:flex'}`}>
             {detailOpen && (
               <button type="button" onClick={onBack} className="flex items-center gap-1.5 border-b border-zinc-800 px-4 py-2.5 text-left text-sm text-orange-400 hover:text-orange-300 lg:hidden">
                 <span aria-hidden="true">‹</span> Back to results
@@ -196,7 +197,7 @@ export function HubSearchBar<S extends string = SearchSort>({ scopes, query, onQ
 
 // --- Results table --------------------------------------------------------------
 
-export const RESULT_COLS = 'grid grid-cols-[minmax(0,1fr)_9.5rem_4.5rem_5rem] gap-3'
+export const RESULT_COLS = 'grid grid-cols-[minmax(0,1fr)_9.5rem_4.5rem_5rem] gap-3 2xl:grid-cols-[minmax(0,1fr)_15rem_6rem_6rem]'
 
 export function ResultHeader({ second }: { second: string }) {
   return (

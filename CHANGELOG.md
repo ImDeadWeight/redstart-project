@@ -4,6 +4,16 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2027-01-01 (seventh pass)
+
+**"Recommended for this PC" in the Hugging Face browser.** A newcomer faced 50 models in 20 sizes each. The first thing shown is now one model and size, with **Download** and then **Use this**, which chooses it and sets it up.
+
+- **The most capable that is comfortable, not the quickest.** The list is Qwen3.6 35B, Qwen4 35B, Ornith 1.5 9B, Qwen3 4B, in that order. Comfortable is: on the GPU with at least 16K of context, or experts in RAM where they can be pinned with room for everything else. Without a GPU only the 4B counts.
+- It reads each size's headers as **Check fit** does, a few MB after **Connect** and nothing before. Gated, flagged, incomplete and unsupported files are never offered, nor one too big for the drive.
+- New `daemon/recommended-models.mjs`, admin call `models:recommend`, and `test-recommended-models` (in CI and `test:security`).
+
+**The Hugging Face, image model and plugin browsers fill the window.** They stopped at 1152 by 704 px on any screen. The list and the detail pane now share the extra width. On a window under 1024 px the opened model was wider than its pane, which cut off its Download buttons; that is fixed.
+
 ## 2027-01-01 (sixth pass)
 
 **Choosing a model sets it up for this computer.** A fresh Nest kept 4K of context and 4 threads whatever the model or the PC, and one web page fills 4K. It now sets the longest context that fits, up to 64K (16K when the processor runs all or part of the model), and the processor's physical cores, and says so under the model's name. Start waits for it, about a second.

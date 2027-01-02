@@ -207,6 +207,7 @@ The fixes the runs forced, so it is clear why the code is the way it is:
 - With too little free RAM to pin them, Nest leaves the experts to llama-server. On Qwen4 Q3 the mapped cache did gain 18 to 33%, so that gain is given up there; on Qwen3.6 and Qwen4 Q4 it was about even or worse.
 - Nest's check of the draft head compares writing only. Replies that ran beside another are left out, but the kind of work and the conversation's length may differ between the launches compared. Only Ornith has been measured; no other dense model with a head has.
 - The set-up of a model just chosen (`daemon/auto-setup.mjs`) has been run on one NVIDIA PC. On AMD, Apple and CPU-only computers it uses the same calculation, untested there. Its 64K and 16K limits are a judgement, not a measurement.
+- "Recommended for this PC" (`daemon/recommended-models.mjs`) is a list kept by hand. Qwen4 is second on it by judgement: it has been through the launch bench, never the agent benchmark. Its limits for sharing experts with RAM (an 8 GB GPU, 12 GB of RAM beside them) come from one PC, and "comfortable" is worked out from the fit, not from a measured speed.
 - "Fits" is without the draft head, whose memory llama.cpp's planner does not report. Ornith at 128k fits by itself and has 29 of 34 layers on the GPU with its head.
 - The launch bench has not measured a full 128k context (only its memory is reserved), or `--spec-default` on an MoE with memory-mapping off.
 
