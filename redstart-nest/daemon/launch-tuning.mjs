@@ -8,18 +8,21 @@
 // faster for that kind of model. Two rules, each from the launch bench on an
 // RTX 3060 (docs/model-testing.md, "Launch flags"):
 //
-//   experts   a mixture-of-experts model bigger than the GPU: experts in RAM
+//   experts   a mixture-of-experts model bigger than the GPU that fits in RAM: experts in RAM
 //             with a GPU cache for the busy ones, sized by moe-cache.mjs.
 //             Faster than llama-server's own --fit at writing, editing and
-//             thinking on both models tried.
+//             thinking on Qwen3.6 (21 GB) and Qwen4 Q3 (29 GB). Not on Qwen4 Q4
+//             (34 GB, with 31 of RAM): there a miss in the cache reads the disk.
 //   drafting  any other model that fits the GPU: --spec-default, which drafts
 //             from text already in the context. Nothing lost writing or
-//             thinking, 2-5x when the answer repeats the prompt (an edit).
+//             thinking, 2-5x when the answer repeats the prompt (an edit). A model
+//             with its own draft head uses both: on Ornith 9B that kept the
+//             edits (3.2x) and added 37% thinking, for 20% slower reading.
 //
 // What it does NOT touch, because they change answers or cost something a
 // person should choose: context size, cache precision, sampling, thinking,
-// memory-mapping (RAM and a slower load), the model's own draft head (faster on
-// some models, slower on others).
+// memory-mapping (RAM and a slower load), the draft head of an MoE (faster on
+// Qwen3.6, slower on Qwen4).
 //
 // HAND-SET WINS. A rule stands aside when the profile already sets anything in
 // its area, in a field or in the extra flags, and `tuning: false` turns it all
@@ -31,6 +34,7 @@
 // =============================================================================
 
 import * as fs from 'fs'
+import * as os from 'os'
 import { readGgufGeneral } from './gguf-meta.mjs'
 import { splitExtraArgs } from './extra-args.mjs'
 import { MOE_CACHE_FLAG, AUTO } from './moe-cache.mjs'
@@ -65,11 +69,12 @@ export function modelBytes(file, { statSync = fs.statSync } = {}) {
  *
  * @param {{
  *   config: object, meta: ReturnType<typeof readGgufGeneral>, bytes: number | null,
- *   gpuMiB: number[], help: { specDefault?: boolean, moeCache?: boolean } | null,
- * }} input gpuMiB: each NVIDIA card's total memory
+ *   gpuMiB: number[], ramBytes: number,
+ *   help: { specDefault?: boolean, specMix?: boolean, moeCache?: boolean } | null,
+ * }} input gpuMiB: each NVIDIA card's total memory; ramBytes: the computer's
  * @returns {{ rule: 'experts' | 'drafting' | null, args: string[], why: string }}
  */
-export function planTuning({ config, meta, bytes, gpuMiB, help }) {
+export function planTuning({ config, meta, bytes, gpuMiB, ramBytes, help }) {
   const none = (why) => ({ rule: null, args: [], why })
   if (config?.tuning === false) return none('turned off in this profile')
   if (!meta?.architecture || !bytes) return none('the model file could not be read')
@@ -81,6 +86,7 @@ export function planTuning({ config, meta, bytes, gpuMiB, help }) {
 
   if (isMoe) {
     if (fits) return none('a mixture-of-experts model that fits the GPU')
+    if (bytes > ramBytes) return none('bigger than this computer\'s memory, where an expert cache did not help')
     if (!help?.moeCache) return none('this llama-server has no expert cache')
     const placed = (v) => v !== undefined && v !== null
     if (placed(config.gpuLayers) || placed(config.nCpuMoe) || set.some((f) => PLACEMENT_FLAGS.has(f))) return none('the profile places the model itself')
@@ -95,6 +101,9 @@ export function planTuning({ config, meta, bytes, gpuMiB, help }) {
   if (!fits) return none('bigger than the GPU, where nothing has been measured to help')
   if (!help?.specDefault) return none('this llama-server cannot draft from the context')
   if (set.some(isDraftFlag)) return none('the profile sets its own drafting')
+  if ((meta.geometry?.ints?.nextn_predict_layers ?? 0) > 0 && help.specMix) {
+    return { rule: 'drafting', args: ['--spec-type', 'draft-mtp,ngram-mod'], why: 'drafts with the model\'s own draft head and from text already in the chat' }
+  }
   return { rule: 'drafting', args: ['--spec-default'], why: 'drafts from text already in the chat, which speeds up edits' }
 }
 
@@ -110,13 +119,14 @@ async function nvidiaTotalMiB(execFileAsync) {
 /** planTuning with its facts gathered. Never throws. */
 export async function tuneLaunch(config, { help, execFileAsync }) {
   if (config?.tuning === false || !(help?.specDefault || help?.moeCache)) {
-    return planTuning({ config, meta: null, bytes: null, gpuMiB: [], help })
+    return planTuning({ config, meta: null, bytes: null, gpuMiB: [], ramBytes: 0, help })
   }
   return planTuning({
     config,
     meta: config?.modelPath ? readGgufGeneral(config.modelPath) : null,
     bytes: config?.modelPath ? modelBytes(config.modelPath) : null,
     gpuMiB: await nvidiaTotalMiB(execFileAsync),
+    ramBytes: os.totalmem(),
     help,
   })
 }

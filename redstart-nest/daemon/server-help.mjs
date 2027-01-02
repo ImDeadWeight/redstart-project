@@ -61,7 +61,12 @@ function listsFlag(helpText, flag) {
 
 /** The flags launch-tuning.mjs may add, when this build has them. */
 export function parseTuningFlags(helpText) {
-  return { specDefault: listsFlag(helpText, '--spec-default'), moeCache: listsFlag(helpText, '--moe-cache-mib') }
+  return {
+    specDefault: listsFlag(helpText, '--spec-default'),
+    // Both kinds in --spec-type's own list, which takes several at once.
+    specMix: typeof helpText === 'string' && /^--spec-type (?=\S*\bdraft-mtp\b)(?=\S*\bngram-mod\b)/m.test(helpText),
+    moeCache: listsFlag(helpText, '--moe-cache-mib'),
+  }
 }
 
 /** The verbosity the diagnostics need. A constant: buildArgs emits nothing else. */

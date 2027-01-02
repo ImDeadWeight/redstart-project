@@ -44,9 +44,9 @@ async function test(name, fn) {
 function assert(cond, message) { if (!cond) throw new Error(message) }
 
 const GiB = 1024 ** 3
-const HELP = { specDefault: true, moeCache: true }
+const HELP = { specDefault: true, specMix: true, moeCache: true }
 const meta = (architecture, ints = {}) => ({ architecture, geometry: { ints } })
-const plan = (over = {}) => planTuning({ config: {}, meta: meta('qwen35'), bytes: 7 * GiB, gpuMiB: [12288], help: HELP, ...over })
+const plan = (over = {}) => planTuning({ config: {}, meta: meta('qwen35'), bytes: 7 * GiB, gpuMiB: [12288], ramBytes: 31 * GiB, help: HELP, ...over })
 const MOE = { meta: meta('qwen35moe', { expert_count: 256 }), bytes: 20 * GiB }
 
 console.log('\n-- which rule --')
@@ -59,9 +59,17 @@ await test('a model that fits drafts from the context; an MoE too big for the ca
   assert(qwen4.args.join(' ').endsWith('-ot per_layer_token_embd=CPU'), 'qwen4\'s table was left to the GPU')
 })
 
+await test('a model with its own draft head uses it as well, when the build can mix them', () => {
+  const head = { meta: meta('qwen35', { nextn_predict_layers: 1 }) }
+  assert(plan(head).args.join(' ') === '--spec-type draft-mtp,ngram-mod', plan(head).args.join(' '))
+  assert(plan({ ...head, help: { specDefault: true } }).args.join(' ') === '--spec-default', 'an older build')
+  assert(!/mtp/.test(plan({ ...MOE, meta: meta('qwen35moe', { expert_count: 256, nextn_predict_layers: 1 }) }).args.join(' ')), 'an MoE got its draft head')
+})
+
 await test('🔍 nothing is added for what was not measured', () => {
   for (const [what, over] of [
     ['a dense model too big for the card', { bytes: 20 * GiB }],
+    ['an MoE bigger than the RAM', { ...MOE, bytes: 34 * GiB }],
     ['an MoE that fits', { ...MOE, bytes: 7 * GiB }],
     ['no NVIDIA GPU', { gpuMiB: [] }],
     ['two GPUs', { gpuMiB: [12288, 12288] }],
@@ -91,9 +99,10 @@ await test('🔍 whatever the profile sets in a rule\'s area wins, and the switc
 })
 
 await test('the flags are read from the help\'s own entries, not a mention in another\'s text', () => {
-  const help = '--moe-cache-mib N                       GPU cache size in MiB\n--spec-default                          enable default speculative decoding config\n'
+  const help = '--moe-cache-mib N                       GPU cache size in MiB\n--spec-default                          enable default speculative decoding config\n--spec-type none,draft-simple,draft-mtp,ngram-simple,ngram-mod\n'
   assert(JSON.stringify(parseTuningFlags(help)) === JSON.stringify(HELP), JSON.stringify(parseTuningFlags(help)))
-  const mention = '--foo N     like --spec-default, and see --moe-cache-mib\n'
+  const mention = '--foo N     like --spec-default, and see --moe-cache-mib\n--spec-type none,draft-mtp-old,ngram-simple   see ngram-mod\n'
+  assert(!parseTuningFlags(mention).specMix, 'a mention was taken for the draft types')
   assert(!parseTuningFlags(mention).specDefault && !parseTuningFlags(mention).moeCache, 'a mention was taken for the flag')
   assert(!parseTuningFlags(null).specDefault, 'no help')
 })
