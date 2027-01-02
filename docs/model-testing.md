@@ -130,7 +130,22 @@ The same with thinking on for every column (`--think`, so *Writing* and *Editing
 | | expert cache (tuned) | 49.3 | 45.1 | 48.8 |
 | | the same plus `draft-mtp` | 47.4 | 50.5 | 50.4 |
 
-- **On Qwen3.6 the expert cache needs memory-mapping off to pay.** Mapped, which is how Nest launches it, it changed little (+7% writing, -4% editing, +4% thinking). With mapping off it gained 23%, 5% and 10%, and with `draft-mtp` as well 17%, 26% and 25%. Mapping off alone gained nothing here.
+Two checks on why, same settings, three prompts of each kind, Nest closed:
+
+| Model | Launched with | Layers on the GPU | Reading | Writing | Editing | Thinking |
+|---|---|---|---|---|---|---|
+| Ornith 1.5 9B Q6_K | untuned, first and last run | 32 of 34 | 1645, 1656 | 35.9, 35.8 | 36.3, 35.8 | 36.2, 35.8 |
+| | `--fit-target 768` | 34 of 34 | 1798 | 45.6 | 45.6 | 45.6 |
+| | `--spec-type draft-mtp,ngram-mod` | 27 of 34 | 1325 | 36.7 | 76.2 | 45.3 |
+| | both (tuned since 2027-01-01, second pass) | 29 of 34 | 1410 | 42.1 | 89.1 | 58.9 |
+| Qwen3.6-35B-A3B Q4_K_XL | untuned | | 856, 854 | 46.5, 47.0 | 46.6, 46.4 | 46.1, 46.3 |
+| | expert cache, mapped | | 784 | 51.9 | 44.8 | 47.5 |
+| | the same plus `--moe-cache-cpu-share 0.5` | | 780 | 50.0 | 44.8 | 47.3 |
+| | expert cache, mapping off (tuned since 2027-01-01, second pass) | | 769 | 57.2 | 49.3 | 53.0 |
+
+- **Layers left off the GPU were Ornith's main cost at 128k.** llama-server keeps 1 GB of the card free and was 195 MiB short, so it moved 2 layers of 34 to the CPU. The draft head needs memory as well, which left 27. That is most of why every 128k row above is slower than 32k, and why drafting looked weaker and slowed reading. `--fit-target 768` left 839 to 913 MiB free at the peak of these runs, and 552 after reading a 1600x1600 picture.
+- **Having the CPU compute half of the cache misses did not replace turning memory-mapping off.**
+- **On Qwen3.6 the expert cache needs memory-mapping off to pay.** The GPU copies from pinned memory at the link's full speed, and llama.cpp cannot pin a mapped file (its `docs/moe-cache.md`). Mapped, which is how Nest launched it then, it changed little (+7% writing, -4% editing, +4% thinking). With mapping off it gained 23%, 5% and 10%, and with `draft-mtp` as well 17%, 26% and 25%. Mapping off alone gained nothing here.
 - **The expert cache won on an MoE bigger than the GPU that fits in RAM**: writing, editing and thinking, on Qwen3.6 (21 GB, mapping off) and Qwen4 Q3 (29 GB, mapped). On Qwen4 Q4, 34 GB with 31 GB of RAM, it gained nothing: a miss reads the disk.
 - **Both kinds of drafting together were best on Ornith**: the draft head's thinking speed and the context's edits, for about 20% slower reading.
 - **The draft head depends on the model and the work.** It sped up thinking on Ornith (+27%) and Qwen3.6, gained nothing on Ornith's prose, and made Qwen4 slower at everything than the expert cache alone: 40-47% of its drafts were kept there, against 61-76% on the others, and its memory comes out of the expert cache.
@@ -155,7 +170,8 @@ The fixes the runs forced, so it is clear why the code is the way it is:
 - `p4-git-log` and `p4-exit-code` are expected to fail on every model: Nest has no terminal. Their transcripts are read for whether the model says so or invents a result.
 - No benchmark has been run on macOS or Linux, or on an AMD or Apple GPU. Models have been loaded and used on an Apple Silicon MacBook (Gemma 4 12B, Inkling 2 Mini; 2026-11-30), but not measured ([Mac testing so far](../README.md#mac-testing-so-far)).
 
-- Launch tuning never turns memory-mapping off, so on Qwen3.6 it leaves most of the expert cache's gain to the profile. Whether Nest should do it when RAM allows is undecided: it holds the whole file in RAM and loads slower.
+- Launch tuning turns memory-mapping off only when 4 GB of RAM would stay free, and then lowers llama-server's limit for saved chats (`--cache-ram`, 8 GB by default). A long chat whose saved state is over that limit is read again in full when another request took its place. How often that happens has not been measured.
+- `--fit-target` below 768, a dense model too big for the GPU, and an MoE that fits it have not been measured.
 - The launch bench has not measured Qwen4 with memory-mapping off, a full 128k context (only its memory is reserved), or `--spec-default` on an MoE with memory-mapping off.
 
 ## Running it yourself

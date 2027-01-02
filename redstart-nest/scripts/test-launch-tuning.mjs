@@ -7,6 +7,7 @@
 //   - anything the profile sets itself wins, and `tuning: false` is off
 //   - a client cannot add flags through the tuning's own path
 //   - experts go to RAM only with a real cache in front of them
+//   - they are pinned there only when RAM is left over
 //
 // No GPU, no llama-server: node stands in for it. Run:
 //   node scripts/test-launch-tuning.mjs
@@ -22,7 +23,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-launch-tuning-'))
 process.env.REDSTART_TEST_USERDATA_DIR = dir
 registerElectronStub()
 await import('./electron-stub.mjs')
-const { planTuning, modelBytes, tuningLogLine } = await import('../daemon/launch-tuning.mjs')
+const { planPinning, planTuning, modelBytes, tuningLogLine } = await import('../daemon/launch-tuning.mjs')
 const { parseTuningFlags } = await import('../daemon/server-help.mjs')
 const { generateLlamaCommand, launchServer, stopServer } = await import('../daemon/ipc/server.mjs')
 const { buildArgs } = await import('../daemon/llama-args.mjs')
@@ -44,15 +45,16 @@ async function test(name, fn) {
 function assert(cond, message) { if (!cond) throw new Error(message) }
 
 const GiB = 1024 ** 3
-const HELP = { specDefault: true, specMix: true, moeCache: true }
+const HELP = { specDefault: true, specMix: true, moeCache: true, fitTarget: true, cacheRam: true }
+const RESERVE = '--fit-target 768'
 const meta = (architecture, ints = {}) => ({ architecture, geometry: { ints } })
 const plan = (over = {}) => planTuning({ config: {}, meta: meta('qwen35'), bytes: 7 * GiB, gpuMiB: [12288], ramBytes: 31 * GiB, help: HELP, ...over })
 const MOE = { meta: meta('qwen35moe', { expert_count: 256 }), bytes: 20 * GiB }
 
 console.log('\n-- which rule --')
 
-await test('a model that fits drafts from the context; an MoE too big for the card gets the expert cache', () => {
-  assert(plan().args.join(' ') === '--spec-default', plan().args.join(' '))
+await test('a model that fits keeps a smaller reserve and drafts from the context; an MoE too big for the card gets the expert cache', () => {
+  assert(plan().args.join(' ') === `${RESERVE} --spec-default`, plan().args.join(' '))
   const moe = plan(MOE)
   assert(moe.rule === 'experts' && moe.args.join(' ') === '--fit off -ngl 99 --cpu-moe --moe-cache-mib auto', moe.args.join(' '))
   const qwen4 = plan({ ...MOE, meta: meta('qwen4exp', { expert_count: 256 }) })
@@ -61,7 +63,7 @@ await test('a model that fits drafts from the context; an MoE too big for the ca
 
 await test('a model with its own draft head uses it as well, when the build can mix them', () => {
   const head = { meta: meta('qwen35', { nextn_predict_layers: 1 }) }
-  assert(plan(head).args.join(' ') === '--spec-type draft-mtp,ngram-mod', plan(head).args.join(' '))
+  assert(plan(head).args.join(' ') === `${RESERVE} --spec-type draft-mtp,ngram-mod`, plan(head).args.join(' '))
   assert(plan({ ...head, help: { specDefault: true } }).args.join(' ') === '--spec-default', 'an older build')
   assert(!/mtp/.test(plan({ ...MOE, meta: meta('qwen35moe', { expert_count: 256, nextn_predict_layers: 1 }) }).args.join(' ')), 'an MoE got its draft head')
 })
@@ -75,7 +77,7 @@ await test('🔍 nothing is added for what was not measured', () => {
     ['two GPUs', { gpuMiB: [12288, 12288] }],
     ['an unreadable header', { meta: null }],
     ['an unreadable size', { bytes: null }],
-    ['a build without drafting', { help: { moeCache: true } }],
+    ['a build without drafting or a reserve', { help: { moeCache: true } }],
     ['a build without the expert cache', { ...MOE, help: { specDefault: true } }],
     ['help that could not be read', { help: null }],
   ]) {
@@ -92,14 +94,37 @@ await test('🔍 whatever the profile sets in a rule\'s area wins, and the switc
   ]) assert(plan({ ...MOE, config }).rule === null, `experts moved over ${JSON.stringify(config)}`)
   for (const config of [
     { additionalArgs: '--spec-type draft-mtp' }, { additionalArgs: '-md "C:\\My Models\\d.gguf"' }, { additionalArgs: '--spec-default' }, { tuning: false },
-  ]) assert(plan({ config }).rule === null, `drafting added over ${JSON.stringify(config)}`)
-  // Another area's flags do not stop a rule.
-  assert(plan({ config: { additionalArgs: '--flash-attn on', gpuLayers: 99 } }).rule === 'drafting', 'an unrelated flag stopped it')
+  ]) assert(!/spec/.test(plan({ config }).args.join(' ')), `drafting added over ${JSON.stringify(config)}`)
+  // Another area's flags do not stop a rule: each part of it stands on its own.
+  const only = (config) => plan({ config }).args.join(' ')
+  assert(only({ additionalArgs: '--spec-type draft-mtp' }) === RESERVE, 'a draft flag stopped the reserve')
+  for (const config of [{ gpuLayers: 99 }, { additionalArgs: '--fit off' }, { additionalArgs: '-fitt 2048' }, { additionalArgs: '--fit-target=2048' }]) {
+    assert(only(config) === '--spec-default', `${JSON.stringify(config)}: ${only(config)}`)
+  }
+  assert(only({ additionalArgs: '--flash-attn on' }) === `${RESERVE} --spec-default`, 'an unrelated flag stopped it')
+  assert(plan({ config: { gpuLayers: 99, additionalArgs: '--spec-default' } }).rule === null, 'nothing left to add, but a rule was named')
   assert(plan({ ...MOE, config: { additionalArgs: '--spec-type draft-mtp' } }).rule === 'experts', 'a draft flag stopped the expert rule')
 })
 
+await test('🔍 experts are pinned only when RAM is left over, and the profile\'s own choice stands', () => {
+  const G = 1024
+  const pin = (over = {}) => planPinning({ config: {}, help: { mmapOffFlag: 'load-mode', cacheRam: true }, hostMiB: 19 * G, freeMiB: 64 * G, ...over })
+  assert(pin().args.join(' ') === '--load-mode none', pin().args.join(' '))
+  // Little to spare: the earlier-prompt cache may not grow into what is left.
+  assert(pin({ freeMiB: 24 * G }).args.join(' ') === `--load-mode none --cache-ram ${2 * G}`, pin({ freeMiB: 24 * G }).args.join(' '))
+  assert(pin({ freeMiB: 23 * G }).args.length > 0, 'exactly the spare was refused')
+  const tight = pin({ freeMiB: 23 * G - 1 })
+  assert(!tight.args.length && /left on .*23\.0 GB/.test(tight.logLine), tight.logLine)
+  assert(pin({ help: { mmapOffFlag: 'no-mmap' }, freeMiB: 24 * G }).args.join(' ') === '--no-mmap', 'an older build')
+  assert(pin({ config: { additionalArgs: '--cache-ram 512' }, freeMiB: 24 * G }).args.join(' ') === '--load-mode none', 'moved over the profile\'s prompt cache')
+  for (const over of [
+    { config: { tuning: false } }, { config: { noMmap: true } }, { config: { additionalArgs: '-lm mmap' } }, { config: { additionalArgs: '--load-mode=mlock' } },
+    { help: null }, { help: { mmapOffFlag: null } }, { hostMiB: undefined }, { hostMiB: 0 }, { freeMiB: NaN },
+  ]) assert(pin(over).args.length === 0, JSON.stringify(over))
+})
+
 await test('the flags are read from the help\'s own entries, not a mention in another\'s text', () => {
-  const help = '--moe-cache-mib N                       GPU cache size in MiB\n--spec-default                          enable default speculative decoding config\n--spec-type none,draft-simple,draft-mtp,ngram-simple,ngram-mod\n'
+  const help = '--moe-cache-mib N                       GPU cache size in MiB\n--spec-default                          enable default speculative decoding config\n--spec-type none,draft-simple,draft-mtp,ngram-simple,ngram-mod\n-fitt, --fit-target MiB0,MiB1,MiB2,...\n-cram, --cache-ram N                    set the maximum cache size\n'
   assert(JSON.stringify(parseTuningFlags(help)) === JSON.stringify(HELP), JSON.stringify(parseTuningFlags(help)))
   const mention = '--foo N     like --spec-default, and see --moe-cache-mib\n--spec-type none,draft-mtp-old,ngram-simple   see ngram-mod\n'
   assert(!parseTuningFlags(mention).specMix, 'a mention was taken for the draft types')

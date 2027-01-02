@@ -237,7 +237,7 @@ export async function nvidiaFreeMiB(execFileAsync) {
  *
  * @param {string[]} args the launch's arguments (buildArgs raw)
  * @param {{ binaryPath: string, execFileAsync?: Function, run?: typeof runPlanner, statSync?: typeof fs.statSync }} d
- * @returns {Promise<{ args: string[], logLine: string | null }>}
+ * @returns {Promise<{ args: string[], logLine: string | null, hostMiB?: number }>} hostMiB: the weights this launch keeps in RAM
  */
 export async function resolveMoeCache(args, { binaryPath, execFileAsync, run = runPlanner, statSync = fs.statSync }) {
   if (!wantsAutoMoeCache(args)) return { args, logLine: null }
@@ -258,5 +258,5 @@ export async function resolveMoeCache(args, { binaryPath, execFileAsync, run = r
   const smiFreeMiB = await nvidiaFreeMiB(execFileAsync)
   const sized = sizeMoeCache({ breakdown, extras, projectorBytes, smiFreeMiB })
   if (sized.mib === null) return off(sized.reason)
-  return { args: applyMoeCache(args, sized.mib), logLine: `[redstart] MoE cache: auto → ${sized.mib} MiB (${sized.detail})` }
+  return { args: applyMoeCache(args, sized.mib), logLine: `[redstart] MoE cache: auto → ${sized.mib} MiB (${sized.detail})`, hostMiB: breakdown.host?.modelMiB }
 }

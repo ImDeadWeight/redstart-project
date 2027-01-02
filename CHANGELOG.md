@@ -4,6 +4,15 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2027-01-01 (second pass)
+
+**Launch tuning: more of the model on the GPU, and experts pinned in RAM.** Both came from asking why the first rules helped some models and not others: what counts is where the weights sit and how much moves for each token.
+
+- **A model that fits the GPU keeps 768 MB of it free, not 1 GB** (`--fit-target 768`). Ornith 9B at 128k was 195 MiB short of llama-server's default, so 2 of its 34 layers ran on the CPU. With them back it writes 27% faster. With drafting as well, thinking is 62% faster than untuned (59 against 36 t/s).
+- **Memory-mapping goes off for a model using the expert cache, when at least 4 GB of RAM would stay free.** The GPU then copies experts from pinned memory at full speed. Qwen3.6 writes 23% and thinks 15% faster than untuned, against 11% and 3% while mapped. It holds about 19 GB of RAM and loads in about a minute. Without the room it stays mapped, and the run log says what was missing. This also covers a profile that asks for `--moe-cache-mib auto` itself.
+- **Saved chats get less RAM beside a pinned model**: `--cache-ram` is lowered from 8 GB to what is left less 3 GB, so the two together do not use up the computer's memory.
+- A profile's own `--fit`, `--fit-target`, GPU layers, `--load-mode` or `--cache-ram` wins, and **Tune speed for this model** turns all of it off.
+
 ## 2027-01-01
 
 **Each model is launched with the speed flags that suit it** (new `daemon/launch-tuning.mjs`). Every model used to be launched the same way. Nest now reads the model's header and size at each launch and adds what the launch bench measured as faster:
