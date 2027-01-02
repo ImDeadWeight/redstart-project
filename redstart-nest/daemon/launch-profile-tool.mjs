@@ -225,6 +225,49 @@ export function checkArgs(args) {
 }
 
 /**
+ * What a model file needs on this computer, and the context that fits: the one
+ * calculation behind a proposed profile and the launcher's own set-up of a
+ * model (auto-setup.mjs). Call r.measure first, or the file's header is used.
+ *
+ * @param {{ filePath: string, parts: string[], weightsBytes: number, meta: any }} file from resolveModelFile
+ * @param {{ hw: object, kvCache: string, targetCtx: number }} p kvCache: a preset
+ * @param {Readers} r
+ * @returns {{ fit: import('./fit-calc.mjs').FitResult, projector: string | null }}
+ */
+export function fitModel(file, { hw, kvCache: preset, targetCtx }, r) {
+  // A paired projector loads with the profile (vision on), so it is costed.
+  const projector = (r.projectorFor ?? pairedProjector)(file.filePath)
+  let projectorBytes = 0
+  if (projector) {
+    try { projectorBytes = projectorCostBytes((r.statFile ?? fs.statSync)(projector).size) } catch {}
+  }
+  const geometry = modelGeometry(file.meta.geometry)
+  const kvCache = preset === 'off' ? undefined : preset
+  // llama.cpp's planner first; when it has nothing (no planner beside a
+  // custom binary, a failure or a timeout), the file's own tensor list, which
+  // gives the planner's weight split (an n-gram table read from disk, experts
+  // that can sit in RAM); the size-only arithmetic only when neither is there.
+  let measured = r.measured?.(file.filePath, preset, file.meta) ?? null
+  if (!measured && geometry) {
+    const ints = file.meta.geometry?.ints ?? {}
+    const split = (r.tensorSplit ?? readLocalSplit)(file.parts, { blockCount: ints.block_count ?? null, nextn: ints.nextn_predict_layers ?? null })
+    if (split) measured = tensorMeasured({ split, geometry, kvCache })
+  }
+  const fit = fitContext({
+    weightsBytes: file.weightsBytes,
+    geometry,
+    hw,
+    kvCache,
+    targetCtx,
+    trainedCtx: file.meta.contextLength ?? null,
+    // The saved profile leaves memory-mapping on, so mmap is the default.
+    measured,
+    projectorBytes,
+  })
+  return { fit, projector }
+}
+
+/**
  * The profile these arguments become on this machine, or why there is none.
  * Deterministic: the card's summary and the save both come from here.
  *
@@ -245,35 +288,7 @@ export function computeProposal(args, r) {
   const hw = r.lastHardware()
   if (!hw) return { ok: false, error: 'This machine\'s hardware has not been scanned yet, so nothing can be computed. Try again in a moment.' }
   const asked = c.contextTarget ?? USE_CASES[c.useCase].ctx
-  // A paired projector loads with the profile (vision on), so it is costed.
-  const projector = (r.projectorFor ?? pairedProjector)(file.filePath)
-  let projectorBytes = 0
-  if (projector) {
-    try { projectorBytes = projectorCostBytes((r.statFile ?? fs.statSync)(projector).size) } catch {}
-  }
-  const geometry = modelGeometry(file.meta.geometry)
-  const kvCache = c.kvCache === 'off' ? undefined : c.kvCache
-  // llama.cpp's planner first; when it has nothing (no planner beside a
-  // custom binary, a failure or a timeout), the file's own tensor list, which
-  // gives the planner's weight split (an n-gram table read from disk, experts
-  // that can sit in RAM); the size-only arithmetic only when neither is there.
-  let measured = r.measured?.(file.filePath, c.kvCache, file.meta) ?? null
-  if (!measured && geometry) {
-    const ints = file.meta.geometry?.ints ?? {}
-    const split = (r.tensorSplit ?? readLocalSplit)(file.parts, { blockCount: ints.block_count ?? null, nextn: ints.nextn_predict_layers ?? null })
-    if (split) measured = tensorMeasured({ split, geometry, kvCache })
-  }
-  const fit = fitContext({
-    weightsBytes: file.weightsBytes,
-    geometry,
-    hw,
-    kvCache,
-    targetCtx: asked,
-    trainedCtx: file.meta.contextLength ?? null,
-    // The saved profile leaves memory-mapping on, so mmap is the default.
-    measured,
-    projectorBytes,
-  })
+  const { fit, projector } = fitModel(file, { hw, kvCache: c.kvCache, targetCtx: asked }, r)
   if (fit.verdict === 'wont-fit' || fit.ctx === null) {
     return { ok: false, error: `${c.model} will not fit on this machine.`, fit, model: c.model }
   }

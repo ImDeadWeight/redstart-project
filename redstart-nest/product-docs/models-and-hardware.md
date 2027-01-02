@@ -17,11 +17,21 @@ memory and lose a little quality.
 
 ## Your models
 
-**Model → Your models** lists the GGUF files in the models folder. **Use** picks one; **Change**
+**Model → Your models** lists the GGUF files in the models folder. **Use this** picks one; **Change**
 moves the models folder; **Use a file from another folder…** picks a GGUF anywhere else. Other files
 in the folder (incomplete downloads, extra parts of a split model, vision projectors, speed-up
 helpers, and the search model used by document and tool search) are listed separately and are not
 models on their own.
+
+Choosing a model also sets it up for this computer, and a line under its name says how:
+
+- **Memory for each conversation:** the longest that fits, up to 64K tokens. When the processor has
+  to run all or part of the model, up to 16K, because a longer one would make it slower.
+- **Threads:** the processor's physical cores.
+
+Nest does this only while those settings are still its own. If you changed one, or a saved profile is
+in use, it leaves them alone and shows what it suggests, with a **Use these** button. Longer than 64K
+is there to choose under **How it runs**.
 
 ## Finding a model
 

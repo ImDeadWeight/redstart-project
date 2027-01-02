@@ -35,6 +35,7 @@ import { toolsHandlers } from '../ipc/tools.mjs'
 import { mcpHandlers } from '../ipc/mcp.mjs'
 import { capabilitiesHandlers } from '../ipc/capabilities.mjs'
 import { serverHandlers } from '../ipc/server.mjs'
+import { autoSetupHandlers } from '../auto-setup.mjs'
 import { modelsHandlers } from '../ipc/models.mjs'
 import { pluginsHandlers } from '../ipc/plugins.mjs'
 import { browseRouteHandlers } from './browse-routes.mjs'
@@ -59,6 +60,7 @@ export function buildAdminApi(deps) {
     ...mcpHandlers(deps),
     ...capabilitiesHandlers(deps),
     ...serverHandlers(deps),
+    ...autoSetupHandlers(),
     ...modelsHandlers(deps),
     // No window dependency any more — plugins.mjs publishes install progress
     // to the shared event broker instead of pushing to a window handle it

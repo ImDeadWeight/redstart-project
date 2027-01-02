@@ -4,6 +4,16 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2027-01-01 (sixth pass)
+
+**Choosing a model sets it up for this computer.** A fresh Nest kept 4K of context and 4 threads whatever the model or the PC, and one web page fills 4K. It now sets the longest context that fits, up to 64K (16K when the processor runs all or part of the model), and the processor's physical cores, and says so under the model's name. Start waits for it, about a second.
+
+- **Only values nobody set.** With a saved profile in use, or a value changed by hand, nothing is touched: the suggestion is shown with a **Use these** button. The settings remember what Nest chose (`autoSetup`), so the next model is set up again and a hand-set value stays.
+- New `daemon/auto-setup.mjs` and admin call `llama:suggest-setup`; `src/launcher/autoSetup.ts` decides between applying and offering. The sizes come from `fitModel`, split out of the assistant's `propose_launch_profile`, so both give the same answer. It is not limited to NVIDIA.
+- A model too big for the computer is said to be, before Start.
+- **Assistant**, one of the two starting profiles, still has a 4K context. Using it counts as using a profile, so the longer one is offered, not set.
+- Tests: new `test-auto-setup` (in CI and `test:security`).
+
 ## 2027-01-01 (fifth pass)
 
 **Launch tuning drops a model's draft head (MTP) when it does not pay** (new `daemon/draft-record.mjs`). Whether it does cannot be read from the file: it depends on how many guesses the model keeps and on what the head's memory pushes off the GPU. Nest now counts both from llama-server's log.

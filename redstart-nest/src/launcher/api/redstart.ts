@@ -11,7 +11,7 @@ import type {
   TlsStatus, TlsPatch,
   HardwareSpecs, WebFetchTool, CapabilityConfig, ToolGroup, ToolContextEstimate, RetrievalStatus,
   ExternalMcpServer, LlamaConfig, ClientApp, ControlPlaneState, StartupState, UpdateState, UpdateStatus,
-  CatalogModel, ModelDetail, ModelDescription, ModelArtifact, LocalModelFile, DownloadProgress, ImageGenerationStatus, ImageCatalogModel, ImageRepoDetail, ImageProgress, ImageTransferProgress, SearchSort, VisionLookup, FitCheck, LaunchFit } from '../types'
+  CatalogModel, ModelDetail, ModelDescription, ModelArtifact, LocalModelFile, DownloadProgress, ImageGenerationStatus, ImageCatalogModel, ImageRepoDetail, ImageProgress, ImageTransferProgress, SearchSort, VisionLookup, FitCheck, LaunchFit, SetupSuggestion } from '../types'
 
 // browse:roots / browse:list shapes (daemon/admin/browse-routes.mjs).
 export type BrowseRoot = {
@@ -40,6 +40,7 @@ export type RedstartAPI = {
   llama: {
     generateCommand: (config: LlamaConfig) => Promise<string>
     fit: (config: LlamaConfig) => Promise<LaunchFit>
+    suggestSetup: (ask: { modelPath: string; kvCache?: string }) => Promise<SetupSuggestion>
     launch: (config: LlamaConfig) => Promise<{ success: boolean; error?: string; pid?: number }>
   }
   server: {

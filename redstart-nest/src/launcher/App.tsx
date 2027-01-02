@@ -162,8 +162,8 @@ export default function App() {
             <CopyButton text={chatAddress} tip="Copy the chat address" />
           </div>
           {serverState === 'stopped' && (
-            <button type="button" onClick={server.launchServer} disabled={!config.modelPath}
-              data-tip={config.modelPath ? 'Load the model so people can chat' : 'Choose a model first'} data-tip-end=""
+            <button type="button" onClick={server.launchServer} disabled={!config.modelPath || hw.settingUp}
+              data-tip={hw.settingUp ? 'Working out the best settings for this model' : config.modelPath ? 'Load the model so people can chat' : 'Choose a model first'} data-tip-end=""
               className={`${btnCls.primary} px-5`}>Start</button>
           )}
           {isStarting && <button type="button" disabled className={`${btnCls.secondary} px-4`}>Starting…</button>}
@@ -243,6 +243,7 @@ export default function App() {
               <ModelSection
                 config={config}
                 setConfig={setConfig}
+                inProfile={!!profilesHook.selectedProfile}
                 networkMode={networkMode}
                 hw={hw}
                 catalog={modelCatalog}
