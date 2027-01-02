@@ -10,15 +10,16 @@
 // this computer, not by its name. Three fits are handled, each from the launch
 // bench on an RTX 3060 (docs/model-testing.md, "Launch flags"):
 //
-//   experts   a mixture-of-experts model bigger than the GPU that fits in RAM: experts in RAM
-//             with a GPU cache for the busy ones, sized by moe-cache.mjs.
-//             Faster than llama-server's own --fit on Qwen4 Q3 (29 GB), by 19-34%.
-//             On Qwen3.6 (21 GB) about even while memory-mapped, and 5-23% faster
-//             with the profile's memory-mapping off. Not on Qwen4 Q4
-//             (34 GB, with 31 of RAM): there a miss in the cache reads the disk.
-//             Memory-mapping goes off too when RAM allows (planPinning): CUDA
-//             copies from pinned memory at the link's full speed, and mapped
-//             files cannot be pinned (llama.cpp's docs/moe-cache.md).
+//   experts   a mixture-of-experts model bigger than the GPU: experts in RAM with a
+//             GPU cache for the busy ones, sized by moe-cache.mjs, and
+//             memory-mapping off (planPinning). CUDA copies from pinned memory
+//             at the link's full speed, and mapped files cannot be pinned
+//             (llama.cpp's docs/moe-cache.md). Against llama-server's own --fit,
+//             writing gained 23% on Qwen3.6, 37% on Qwen4 Q3, 39% on Qwen4 Q4.
+//             Only when that RAM is free: mapped, the same cache gained nothing
+//             on Qwen4 Q4 and little on Qwen3.6, so then it is left alone.
+//             An engram (n-gram) table needs no RAM: llama.cpp reads its rows
+//             from the file in every load mode.
 //   fits      any other model that fits the GPU. First a smaller reserve:
 //             llama-server keeps 1 GB of the card free and moves layers to the
 //             CPU to get it. Ornith at 128k missed by 195 MiB, lost 2 layers of
@@ -47,7 +48,8 @@ import * as fs from 'fs'
 import * as os from 'os'
 import { readGgufGeneral } from './gguf-meta.mjs'
 import { splitExtraArgs } from './extra-args.mjs'
-import { MOE_CACHE_FLAG, AUTO, launchExtras, nvidiaFreeMiB, plannerArgsFromLaunch } from './moe-cache.mjs'
+import { MOE_CACHE_FLAG, AUTO, launchExtras, nvidiaFreeMiB, plannerArgsFromLaunch, resolveMoeCache } from './moe-cache.mjs'
+import { modelParts, onDemandTableBytes } from './gguf-tensors.mjs'
 import { projectorCostBytes } from './fit-calc.mjs'
 import { plannerFor, runPlanner } from './fit-probe.mjs'
 import { MMAP_OFF_ARGS } from './server-help.mjs'
@@ -88,11 +90,7 @@ const isDraftFlag = (f) => /^--(spec|draft|model-draft)/.test(f) || f === '-md'
 /** Bytes of a model on disk, all its shards together, or null. */
 export function modelBytes(file, { statSync = fs.statSync } = {}) {
   try {
-    const m = /^(.*-)\d{5}-of-(\d{5})(\.gguf)$/i.exec(file)
-    if (!m) return statSync(file).size
-    let total = 0
-    for (let i = 1; i <= Number(m[2]); i++) total += statSync(`${m[1]}${String(i).padStart(5, '0')}-of-${m[2]}${m[3]}`).size
-    return total
+    return modelParts(file).reduce((n, p) => n + statSync(p).size, 0)
   } catch { return null }
 }
 
@@ -133,12 +131,12 @@ export function longestWholeContext({ fit, ctx, half, halfCtx }) {
  *
  * @param {{
  *   config: object, meta: ReturnType<typeof readGgufGeneral>, bytes: number | null,
- *   gpuMiB: number[], ramBytes: number, fit?: ReturnType<typeof measureFit>,
+ *   gpuMiB: number[], fit?: ReturnType<typeof measureFit>,
  *   help: { specDefault?: boolean, specMix?: boolean, moeCache?: boolean, fitTarget?: boolean } | null,
- * }} input gpuMiB: each NVIDIA card's total memory; ramBytes: the computer's
+ * }} input gpuMiB: each NVIDIA card's total memory
  * @returns {{ rule: 'experts' | 'fits' | 'spills' | null, args: string[], why: string }}
  */
-export function planTuning({ config, meta, bytes, gpuMiB, ramBytes, help, fit = null }) {
+export function planTuning({ config, meta, bytes, gpuMiB, help, fit = null }) {
   const none = (why) => ({ rule: null, args: [], why })
   if (config?.tuning === false) return none('turned off in this profile')
   if (!meta?.architecture || !bytes) return none('the model file could not be read')
@@ -152,14 +150,11 @@ export function planTuning({ config, meta, bytes, gpuMiB, ramBytes, help, fit = 
 
   if (isMoe) {
     if (fits) return none('a mixture-of-experts model that fits the GPU')
-    if (bytes > ramBytes) return none('bigger than this computer\'s memory, where an expert cache did not help')
     if (!help?.moeCache) return none('this llama-server has no expert cache')
     if (placed) return none('the profile places the model itself')
-    // Qwen4's n-gram table is 11 GB of lookups: RAM, never the GPU.
-    const table = meta.architecture.startsWith('qwen4') ? ['-ot', 'per_layer_token_embd=CPU'] : []
     return {
       rule: 'experts',
-      args: ['--fit', 'off', '-ngl', '99', '--cpu-moe', MOE_CACHE_FLAG, AUTO, ...table],
+      args: ['--fit', 'off', '-ngl', '99', '--cpu-moe', MOE_CACHE_FLAG, AUTO],
       why: 'a mixture-of-experts model bigger than the GPU: experts in RAM, the busy ones cached on the GPU',
     }
   }
@@ -191,21 +186,23 @@ export function planTuning({ config, meta, bytes, gpuMiB, ramBytes, help, fit = 
  *
  * @param {{ config: object, help: { mmapOffFlag?: string | null, cacheRam?: boolean } | null, hostMiB?: number | null, freeMiB: number }} input
  *   hostMiB: the weights the launch keeps in RAM; freeMiB: RAM free now
- * @returns {{ args: string[], logLine: string | null }}
+ * @returns {{ args: string[], logLine: string | null, ram: { needMiB: number, freeMiB: number, enough: boolean } | null }}
+ *   ram: the free RAM this takes with its spare; null when it was not for this to decide
  */
 export function planPinning({ config, help, hostMiB, freeMiB }) {
-  const mapped = (why) => ({ args: [], logLine: why && `[redstart] tuning: memory-mapping left on (${why})` })
+  const mapped = (why, ram = null) => ({ args: [], logLine: why && `[redstart] tuning: memory-mapping left on (${why})`, ram })
   const set = flagNames(config)
   if (config?.tuning === false || config?.noMmap || set.some((f) => LOAD_FLAGS.has(f))) return mapped(null)
   if (!help?.mmapOffFlag || !Object.hasOwn(MMAP_OFF_ARGS, help.mmapOffFlag) || !(hostMiB > 0)) return mapped(null)
   const gb = (mib) => (mib / 1024).toFixed(1)
   const spare = Math.floor(freeMiB - hostMiB)
   if (!Number.isFinite(spare)) return mapped(null)
-  if (spare < PINNED_SPARE_MIB) return mapped(`off is faster, but needs ${gb(hostMiB + PINNED_SPARE_MIB)} GB of free RAM and ${gb(freeMiB)} is free`)
+  const ram = { needMiB: Math.ceil(hostMiB + PINNED_SPARE_MIB), freeMiB: Math.floor(freeMiB), enough: spare >= PINNED_SPARE_MIB }
+  if (!ram.enough) return mapped(`off is faster, but needs ${gb(hostMiB + PINNED_SPARE_MIB)} GB of free RAM and ${gb(freeMiB)} is free`, ram)
   const args = [...MMAP_OFF_ARGS[help.mmapOffFlag]]
   const promptCache = spare - PROMPT_CACHE_CLEAR_MIB
   if (help.cacheRam && promptCache < PROMPT_CACHE_MIB && !set.some((f) => f === '-cram' || f === '--cache-ram')) args.push('--cache-ram', String(promptCache))
-  return { args, logLine: `[redstart] tuning: ${args.join(' ')} (${gb(hostMiB)} GB of experts held in RAM for faster copies to the GPU, ${gb(spare)} GB left)` }
+  return { args, logLine: `[redstart] tuning: ${args.join(' ')} (${gb(hostMiB)} GB of experts held in RAM for faster copies to the GPU, ${gb(spare)} GB left)`, ram }
 }
 
 /** Each NVIDIA card's total memory in MiB; empty when there is none. */
@@ -248,7 +245,7 @@ async function askFit({ config, args, binaryPath, execFileAsync, idle, run }) {
 /** planTuning with its facts gathered, and whether this is the one-NVIDIA-GPU computer the rules were measured on. Never throws. */
 export async function tuneLaunch(config, { help, execFileAsync, args = [], binaryPath = null, idle = true, run = runPlanner }) {
   if (config?.tuning === false || !(help?.specDefault || help?.moeCache || help?.fitTarget)) {
-    return planTuning({ config, meta: null, bytes: null, gpuMiB: [], ramBytes: 0, help })
+    return planTuning({ config, meta: null, bytes: null, gpuMiB: [], help })
   }
   const gpuMiB = await nvidiaTotalMiB(execFileAsync)
   // A profile that places the model itself would be measured as it placed it.
@@ -258,7 +255,6 @@ export async function tuneLaunch(config, { help, execFileAsync, args = [], binar
     meta: config?.modelPath ? readGgufGeneral(config.modelPath) : null,
     bytes: config?.modelPath ? modelBytes(config.modelPath) : null,
     gpuMiB,
-    ramBytes: os.totalmem(),
     help,
     fit,
   })
@@ -283,4 +279,60 @@ export function sizedCacheMiB(args) {
   const i = args.indexOf(MOE_CACHE_FLAG)
   const n = i === -1 ? NaN : Number(args[i + 1])
   return Number.isFinite(n) ? n : null
+}
+
+/**
+ * Everything the tuning adds to one launch, with the run log's lines. Run when
+ * the previous server is gone, so its memory is free. Never throws.
+ *
+ * @returns {Promise<{ args: string[], lines: string[], tuning: Awaited<ReturnType<typeof tuneLaunch>>,
+ *   experts: boolean, ram: ReturnType<typeof planPinning>['ram'] }>}
+ *   experts: whether the expert cache was kept
+ */
+export async function prepareLaunch(config, { args, help, execFileAsync, binaryPath, freeRamBytes = os.freemem, run }) {
+  const tuning = await tuneLaunch(config, { help, execFileAsync, args, binaryPath, run })
+  const sized = await resolveMoeCache([...args, ...tuning.args], { binaryPath, execFileAsync, run })
+  const lines = [fitLogLine(tuning.fit), tuningLogLine(tuning), sized.logLine].filter(Boolean)
+  const roomy = (sizedCacheMiB(sized.args) ?? 0) >= MIN_TUNED_CACHE_MIB
+  // Experts in RAM without a real cache in front of them is slower than
+  // leaving the split to llama-server, so then neither.
+  if (tuning.rule === 'experts' && !roomy) {
+    return { args, lines: [...lines, '[redstart] tuning: dropped, the GPU has too little room for an expert cache'], tuning, experts: false, ram: null }
+  }
+  // A cache the profile asked for itself (`auto`) gains the same from pinned
+  // experts, so this goes by the cache, not by who asked for it.
+  const hostMiB = tuning.oneGpu && roomy && sized.hostMiB ? sized.hostMiB - onDemandTableBytes(config.modelPath) / MiB : null
+  const pinning = planPinning({ config, help, hostMiB, freeMiB: freeRamBytes() / MiB })
+  if (tuning.rule === 'experts' && pinning.ram && !pinning.ram.enough) {
+    const gb = (mib) => (mib / 1024).toFixed(1)
+    return { args, lines: [...lines, `[redstart] tuning: dropped, left to llama-server: the expert cache needs ${gb(pinning.ram.needMiB)} GB of free RAM and ${gb(pinning.ram.freeMiB)} GB is free`], tuning, experts: false, ram: pinning.ram }
+  }
+  return { args: [...sized.args, ...pinning.args], lines: [...lines, pinning.logLine].filter(Boolean), tuning, experts: tuning.rule === 'experts', ram: pinning.ram }
+}
+
+/**
+ * How a profile's model fits this computer, for the launcher.
+ *
+ * `running`: a model is loaded and holds memory of its own, so this goes by
+ * the card's size and leaves the RAM open.
+ *
+ * @returns {Promise<{ kind: 'fits' | 'spills' | 'experts' | 'experts-short' | 'big' | 'placed' | null, tuned: boolean, running: boolean,
+ *   gpuNeedMiB?: number, gpuFreeMiB?: number, wholeCtx?: number | null, ramNeedMiB?: number, ramFreeMiB?: number }>}
+ *   gpuNeedMiB counts the reserve; kind null: not known, and nothing to show
+ */
+export async function describeFit(config, { running, ...deps }) {
+  const tuned = config?.tuning !== false
+  const unknown = { kind: null, tuned, running }
+  if (!config?.modelPath) return unknown
+  if (placesModel(config)) return { ...unknown, kind: 'placed' }
+  // What fits is worth knowing with the tuning off as well.
+  const asked = { ...config, tuning: undefined }
+  const got = running ? { tuning: await tuneLaunch(asked, { ...deps, idle: false }), experts: true, ram: null } : await prepareLaunch(asked, deps)
+  const { fit, rule } = got.tuning
+  if (!fit) return unknown
+  const view = { ...unknown, gpuNeedMiB: fit.needMiB + RESERVE_MIB, gpuFreeMiB: fit.roomMiB, wholeCtx: fit.wholeCtx ?? null }
+  if (got.ram) Object.assign(view, { ramNeedMiB: got.ram.needMiB, ramFreeMiB: got.ram.freeMiB })
+  if (fit.whole) return { ...view, kind: 'fits' }
+  if (rule === 'experts') return { ...view, kind: got.experts ? 'experts' : got.ram ? 'experts-short' : 'big' }
+  return { ...view, kind: fit.needMiB <= fit.roomMiB * SPILL_SHARE ? 'spills' : 'big' }
 }

@@ -562,3 +562,18 @@ export type ImageRepoDetail = {
 
 export type ImageProgress = { phase: string; step?: number; steps?: number; image?: number; count?: number }
 export type ImageTransferProgress = { state: string; receivedBytes?: number; totalBytes?: number; file?: string; error?: string | null }
+
+/** How a profile's model fits this computer (daemon/launch-tuning.mjs describeFit). */
+export type LaunchFit = {
+  /** null: not known, and nothing is shown. */
+  kind: 'fits' | 'spills' | 'experts' | 'experts-short' | 'big' | 'placed' | null
+  tuned: boolean
+  /** A model is loaded, so the card's size was used instead of what is free. */
+  running: boolean
+  gpuNeedMiB?: number
+  gpuFreeMiB?: number
+  /** The longest context that keeps the whole model on the GPU. */
+  wholeCtx?: number | null
+  ramNeedMiB?: number
+  ramFreeMiB?: number
+}

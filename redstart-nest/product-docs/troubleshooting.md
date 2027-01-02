@@ -44,8 +44,11 @@ Look at the **Terminal** page for the error.
   now: how many layers are on the GPU, how full GPU memory is, the context cache's types, whether
   flash attention is on, recent writing speeds against how long each conversation was, and any
   warning llama.cpp printed. It names what to change: the context, Memory saving, or a smaller file.
-- Part of the model may be on the CPU because it does not fit in GPU memory. A smaller file, a
-  shorter context, or Memory saving helps.
+- Part of the model may be on the CPU because it does not fit in GPU memory. **Model → How it runs**
+  says whether it fits, on a computer with one NVIDIA GPU. A smaller file, a shorter context, or
+  Memory saving helps.
+- If it says "Would run faster with more free memory", close other programs (a browser with many
+  tabs, a game launcher) and start the model again. Nest decides this each time the model starts.
 - On Windows with an NVIDIA card, a GPU that is nearly full can quietly borrow system RAM ("shared
   GPU memory"), which is much slower. A shorter context leaves room. If the profile's extra flags
   set an expert cache (`--moe-cache-mib`), `--moe-cache-mib auto` sizes it at each launch to the

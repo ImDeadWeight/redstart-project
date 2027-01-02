@@ -7,7 +7,7 @@
 //   - anything the profile sets itself wins, and `tuning: false` is off
 //   - a client cannot add flags through the tuning's own path
 //   - experts go to RAM only with a real cache in front of them
-//   - they are pinned there only when RAM is left over
+//   - and only when they can be pinned there with RAM left over
 //
 // No GPU, no llama-server: node stands in for it. Run:
 //   node scripts/test-launch-tuning.mjs
@@ -23,7 +23,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redstart-launch-tuning-'))
 process.env.REDSTART_TEST_USERDATA_DIR = dir
 registerElectronStub()
 await import('./electron-stub.mjs')
-const { fitLogLine, longestWholeContext, measureFit, planPinning, planTuning, tuneLaunch, modelBytes, tuningLogLine } = await import('../daemon/launch-tuning.mjs')
+const { describeFit, fitLogLine, prepareLaunch, longestWholeContext, measureFit, planPinning, planTuning, tuneLaunch, modelBytes, tuningLogLine } = await import('../daemon/launch-tuning.mjs')
+const { onDemandTableBytes } = await import('../daemon/gguf-tensors.mjs')
 const { parseTuningFlags } = await import('../daemon/server-help.mjs')
 const { generateLlamaCommand, launchServer, stopServer } = await import('../daemon/ipc/server.mjs')
 const { buildArgs } = await import('../daemon/llama-args.mjs')
@@ -48,7 +49,7 @@ const GiB = 1024 ** 3
 const HELP = { specDefault: true, specMix: true, moeCache: true, fitTarget: true, cacheRam: true }
 const RESERVE = '--fit-target 768'
 const meta = (architecture, ints = {}) => ({ architecture, geometry: { ints } })
-const plan = (over = {}) => planTuning({ config: {}, meta: meta('qwen35'), bytes: 7 * GiB, gpuMiB: [12288], ramBytes: 31 * GiB, help: HELP, ...over })
+const plan = (over = {}) => planTuning({ config: {}, meta: meta('qwen35'), bytes: 7 * GiB, gpuMiB: [12288], help: HELP, ...over })
 const MOE = { meta: meta('qwen35moe', { expert_count: 256 }), bytes: 20 * GiB }
 
 console.log('\n-- which rule --')
@@ -57,8 +58,6 @@ await test('a model that fits keeps a smaller reserve and drafts from the contex
   assert(plan().args.join(' ') === `${RESERVE} --spec-default`, plan().args.join(' '))
   const moe = plan(MOE)
   assert(moe.rule === 'experts' && moe.args.join(' ') === '--fit off -ngl 99 --cpu-moe --moe-cache-mib auto', moe.args.join(' '))
-  const qwen4 = plan({ ...MOE, meta: meta('qwen4exp', { expert_count: 256 }) })
-  assert(qwen4.args.join(' ').endsWith('-ot per_layer_token_embd=CPU'), 'qwen4\'s table was left to the GPU')
 })
 
 await test('a model with its own draft head uses it as well, when the build can mix them', () => {
@@ -71,7 +70,6 @@ await test('a model with its own draft head uses it as well, when the build can 
 await test('🔍 nothing is added for what was not measured', () => {
   for (const [what, over] of [
     ['a dense model too big for the card', { bytes: 20 * GiB }],
-    ['an MoE bigger than the RAM', { ...MOE, bytes: 34 * GiB }],
     ['an MoE that fits', { ...MOE, bytes: 7 * GiB }],
     ['no NVIDIA GPU', { gpuMiB: [] }],
     ['two GPUs', { gpuMiB: [12288, 12288] }],
@@ -267,6 +265,84 @@ await test('🔍 a launch goes by what is free now, a preview by the card, and a
   assert((await tune({ ctxSize: 65536, gpuLayers: 10 })).fit === null && !asked.length, 'measured a model the profile placed')
   const failed = await tune({ ctxSize: 131072 }, { run: async () => { throw new Error('no') } })
   assert(failed.fit === null && failed.rule === 'fits', 'a failed planner stopped the tuning')
+})
+
+// A planner for an MoE: 2 GB dense, the experts in RAM when asked to be.
+const moeHost = { mib: 20000 }
+const moeRun = async (_planner, args) => {
+  const ctx = Number(args[args.lastIndexOf('-c') + 1]), inRam = args.includes('--cpu-moe')
+  return {
+    devices: [{ name: 'CUDA0', totalMiB: 12000, freeMiB: 11000, modelMiB: inRam ? 2000 : 2000 + moeHost.mib, contextMiB: ctx / 64, computeMiB: 500 }],
+    host: { modelMiB: inRam ? moeHost.mib : 300, contextMiB: 0, computeMiB: 50 },
+  }
+}
+const moeDeps = (freeGiB, over = {}) => ({
+  args: ['-m', moe, '-c', '65536'], help: { ...HELP, mmapOffFlag: 'load-mode' }, binaryPath: path.join(dir, 'llama-server'), run: moeRun,
+  execFileAsync: async (file, args) => ({ stdout: `${/memory\.total/.test(args[0]) ? 12000 : 11000}\n` }), freeRamBytes: () => freeGiB * GiB, ...over,
+})
+
+await test('🔍 the expert cache goes on only when its experts can be pinned with RAM to spare', async () => {
+  const config = { modelPath: moe, ctxSize: 65536 }
+  const roomy = await prepareLaunch(config, moeDeps(40))
+  assert(roomy.experts && / --cpu-moe --moe-cache-mib \d+ --load-mode none$/.test(roomy.args.join(' ')), roomy.args.join(' '))
+  // 20000 MiB of experts and 4 GB to spare is 23.5 GB.
+  const short = await prepareLaunch(config, moeDeps(23))
+  assert(!short.experts && short.args.join(' ') === `-m ${moe} -c 65536`, short.args.join(' '))
+  assert(/left to llama-server: .*23\.5 GB of free RAM and 23\.0 GB is free/.test(short.lines.at(-1)), short.lines.at(-1))
+  assert((await prepareLaunch(config, moeDeps(23.6))).experts, 'enough was refused')
+  // The profile's own choice about memory-mapping is not second-guessed.
+  for (const own of [{ noMmap: true }, { additionalArgs: '--load-mode mmap' }]) {
+    const r = await prepareLaunch({ ...config, ...own }, moeDeps(5))
+    assert(r.experts && !/--load-mode none|--cache-ram/.test(r.args.join(' ')), `${JSON.stringify(own)}: ${r.args.join(' ')}`)
+  }
+  // A cache the profile asked for stays when RAM is short; only the pinning does not happen.
+  const own = await prepareLaunch({ ...config, additionalArgs: '--cpu-moe --moe-cache-mib auto' }, moeDeps(10, { args: ['-m', moe, '-c', '65536', '--cpu-moe', '--moe-cache-mib', 'auto'] }))
+  assert(/--moe-cache-mib \d+$/.test(own.args.join(' ')) && /left on/.test(own.lines.at(-1)), own.args.join(' '))
+})
+
+await test('🔍 an engram table read from the file is not counted as RAM', async () => {
+  // A header naming a 5 GB table and 1 MB of experts; the file is sparse.
+  const str = (s) => { const n = Buffer.alloc(8); n.writeBigUInt64LE(BigInt(s.length)); return Buffer.concat([n, Buffer.from(s)]) }
+  const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32LE(v); return b }
+  const u64 = (v) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return b }
+  const make = (name, tableBytes) => {
+    const tensor = (n, at) => [str(n), u32(1), u64(32), u32(0), u64(at)]
+    const head = Buffer.concat([Buffer.from('GGUF'), u32(3), u64(2), u64(2),
+      str('general.architecture'), u32(8), str('qwen4exp'), str('qwen4exp.expert_count'), u32(4), u32(8),
+      ...tensor('blk.0.ffn_up_exps.weight', 0), ...tensor('per_layer_token_embd.weight', 1024 ** 2)])
+    const start = Math.ceil(head.length / 32) * 32, file = path.join(dir, name)
+    fs.writeFileSync(file, head)
+    fs.truncateSync(file, start + 1024 ** 2 + tableBytes)
+    return file
+  }
+  const big = make('engram.gguf', 5 * GiB)
+  assert(onDemandTableBytes(big) === 5 * GiB, `${onDemandTableBytes(big)}`)
+  assert(onDemandTableBytes(make('small.gguf', 1024 ** 2)) === 0, 'llama.cpp loads a small table whole')
+  assert(onDemandTableBytes(moe) === 0 && onDemandTableBytes(path.join(dir, 'gone.gguf')) === 0, 'no table, no file')
+  // 20000 MiB in RAM less the 5 GB table, and 4 GB to spare: 18.5 GB.
+  const r = await prepareLaunch({ modelPath: big, ctxSize: 65536 }, moeDeps(19))
+  assert(r.experts && r.ram.needMiB === 20000 - 5120 + 4096, JSON.stringify(r.ram))
+})
+
+await test('the launcher is told how the model fits, and never with a figure that is not known', async () => {
+  const config = { modelPath: moe, ctxSize: 65536 }
+  const ask = (c, deps, running = false) => describeFit(c, { running, ...deps })
+  const cached = await ask(config, moeDeps(40))
+  assert(cached.kind === 'experts' && cached.ramNeedMiB === 24096 && cached.tuned, JSON.stringify(cached))
+  const short = await ask(config, moeDeps(20))
+  assert(short.kind === 'experts-short' && short.ramFreeMiB === 20480, JSON.stringify(short))
+  const loaded = await ask(config, moeDeps(3), true)
+  assert(loaded.kind === 'experts' && loaded.running && loaded.ramNeedMiB === undefined, JSON.stringify(loaded))
+  const denseRun = (weights) => async (_p, args) => ({ devices: [{ name: 'CUDA0', totalMiB: 12000, freeMiB: 11000, modelMiB: weights, contextMiB: Number(args[args.lastIndexOf('-c') + 1]) / 16, computeMiB: 600 }], host: { modelMiB: 300, contextMiB: 0, computeMiB: 50 } })
+  const at = (ctx, weights = 2400, over = {}) => ask({ modelPath: dense, ctxSize: ctx, ...over }, moeDeps(20, { args: ['-m', dense, '-c', String(ctx)], run: denseRun(weights) }))
+  assert((await at(65536)).kind === 'fits', 'fits')
+  const spills = await at(131072)
+  assert(spills.kind === 'spills' && spills.wholeCtx === 114688 && spills.gpuNeedMiB === 2400 + 8192 + 600 + 768, JSON.stringify(spills))
+  assert((await at(65536, 20000)).kind === 'big', 'big')
+  const off = await at(65536, 2400, { tuning: false })
+  assert(off.kind === 'fits' && !off.tuned, 'the fit was hidden with the tuning off')
+  assert((await at(65536, 2400, { gpuLayers: 9 })).kind === 'placed', 'placed')
+  assert((await ask({}, moeDeps(20))).kind === null && (await ask(config, moeDeps(20, { binaryPath: null }))).kind === null, 'a guess was shown')
 })
 
 await test('the preview shows them too', async () => {

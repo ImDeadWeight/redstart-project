@@ -4,6 +4,17 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2027-01-01 (fourth pass)
+
+**The launcher says how a model fits this computer**, beside the context setting on the Model page: fits the GPU, a little too big at this length, shared between GPU and memory, or would run faster with more free memory (and how much). Where a shorter context would fit whole, one button sets it; nothing changes by itself. It was only in the run log before. New `llama:fit` admin call and `FitNote.tsx`; it uses the same rules as the launch. Nothing shows without exactly one NVIDIA GPU.
+
+**The expert cache is used when its experts can be pinned in RAM with 4 GB to spare, and not otherwise.** This replaces two rules: "fits in RAM", and staying memory-mapped when there was no room to pin.
+
+- **Qwen4's 10.7 GB n-gram table no longer counts as RAM.** llama.cpp reads its rows from disk as needed. Counting it had ruled Qwen4 Q4 out as bigger than RAM and kept Q3 memory-mapped.
+- **The first entry below gave the wrong reason for Qwen4 Q4 gaining nothing.** It was memory-mapping, not the file's size: pinned, it writes 39% and thinks 25% faster than untuned.
+- Without the room, llama-server places the model itself and the run log says how much free RAM it would take. A profile that sets its own expert cache or load mode keeps it.
+- The launch bench's RAM check leaves the table out too. Results in `docs/model-testing.md`.
+
 ## 2027-01-01 (third pass)
 
 **Launch tuning measures whether a model fits, where it went by the file's size.** A 2.4 GB Qwen3-4B was called an easy fit at 128k and needs 12.5 GB there. Nest now asks `llama-fit-params`, which ships beside llama-server, at each launch (0.5 to 1.5 s) and counts the vision projector and the GPU memory free at that moment. Without an answer it goes by size as before.
