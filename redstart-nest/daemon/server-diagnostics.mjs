@@ -40,7 +40,10 @@
 //   srv          init: initializing, n_slots = 4, n_ctx_slot = 65536, kv_unified = 'true'
 //   slot print_timing: id  0 | task 12 | prompt eval time = ... /  1200 tokens (... 950.00 tokens per second)
 //   slot print_timing: id  0 | task 12 |        eval time = ... /   300 tokens (... 17.00 tokens per second)
+//   slot launch_slot_: id  0 | task 12 | processing task, is_child = 0
 //   slot      release: id  0 | task 12 | stop processing: n_tokens = 1500, truncated = 0
+// and, with a draft head (-lv 4), its totals so far, apart from the drafting from context:
+//   spec common_specu: statistics        draft-mtp: #calls(b,g,a) = ..., #gen tokens = 3315, #acc tokens = 1754, ...
 // and the warnings:
 //   ggml_cuda_flash_attn_ext_vec: no FlashAttention vector kernel compiled for K/V types q8_0-q4_0, converting K and V to f16 instead (slow). ...
 //   ggml_backend_cuda_buffer_type_alloc_buffer: allocating 512.00 MiB on device 0: cudaMalloc failed: out of memory
@@ -56,6 +59,8 @@ import { parseEvalTokensPerSec } from './eval-speed.mjs'
 export const MAX_REQUESTS = 20
 /** A reply shorter than this says little about speed (start-up costs dominate). */
 export const MIN_SPEED_TOKENS = 16
+/** Replies this long or longer count towards `written`, the speed draft-record.mjs compares launches by. */
+export const MIN_WRITTEN_REPLY = 64
 /** GPU memory in use past this share of what was free at load is "nearly full". */
 export const NEAR_FULL_SHARE = 0.95
 /** Speed at the longest context under this share of the speed at the shortest is a slowdown worth saying. */
@@ -102,6 +107,8 @@ const RE = {
   task: /\btask (\d+)\b/,
   promptTiming: /prompt eval time\s*=\s*[\d.]+ ms \/\s*(\d+) tokens.*?([\d.]+) tokens per second/,
   evalCount: /(?<!prompt )eval time\s*=\s*[\d.]+ ms \/\s*(\d+) (?:tokens|runs)/,
+  started: /launch_slot_: id\s+\d+ \| task (\d+) \| processing task/,
+  draftHead: /statistics\s+draft-mtp:.*?#gen tokens\s*=\s*(\d+), #acc tokens\s*=\s*(\d+)/,
   stop: /stop processing: n_tokens = (\d+), truncated = (\d)/,
 }
 
@@ -131,7 +138,14 @@ export function createRunDiagnostics({ now = Date.now } = {}) {
     slotCapped: null,
     events: Object.fromEntries(EVENTS.map((e) => [e, 0])),
     requests: [],
+    // Every reply of this launch that ran alone: two at once each look slow.
+    written: { tokens: 0, ms: 0 },
+    // The model's own draft head (MTP): tokens it guessed, and how many were kept.
+    draftHead: null,
   }
+  // Tasks in a slot now, and those that shared the GPU with another.
+  const active = new Set()
+  const shared = new Set()
   /** @type {Map<string, object>} task id → its reply */
   const byTask = new Map()
   // A draft context was just created: its compute line comes next.
@@ -171,9 +185,22 @@ export function createRunDiagnostics({ now = Date.now } = {}) {
         r.genTps = tps
         const c = RE.evalCount.exec(line)
         if (c) r.genTokens = +c[1]
+        if (r.genTokens >= MIN_WRITTEN_REPLY && tps > 0 && !shared.has(RE.task.exec(line)?.[1])) {
+          s.written.tokens += r.genTokens
+          s.written.ms += (r.genTokens / tps) * 1000
+        }
         return
       }
+      if ((m = RE.started.exec(line))) {
+        active.add(m[1])
+        if (active.size > 1) for (const id of active) shared.add(id)
+        return
+      }
+      if ((m = RE.draftHead.exec(line))) { s.draftHead = { drafted: +m[1], kept: +m[2] }; return }
       if ((m = RE.stop.exec(line))) {
+        const id = RE.task.exec(line)?.[1]
+        active.delete(id)
+        shared.delete(id)
         const r = replyFor(line, false)
         if (r) {
           r.contextTokens = +m[1]
@@ -424,6 +451,7 @@ export function formatDiagnostics(snap, { running, detail = false, now = Date.no
     out.push('- Writing speed: no replies long enough to measure yet')
   }
   if (sp.promptMedian !== null) out.push(`- Reading speed (the prompt and conversation so far): ${n0(sp.promptMedian)} tokens/s typical`)
+  if (snap.draftHead?.drafted > 0) out.push(`- Draft head (MTP): ${Math.round((snap.draftHead.kept / snap.draftHead.drafted) * 100)}% of its guesses were kept`)
   const L = snap.layers
   // A CPU-only build still prints "offloaded N/N layers to GPU"; the devices say whether there is one.
   if (!(snap.devices ?? []).length) out.push(L || snap.kv ? '- GPU: none in use; the CPU runs the model' : '- GPU: not reported (this llama-server prints its load details only at a higher log level)')

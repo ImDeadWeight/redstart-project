@@ -41,6 +41,7 @@ import { resolveProjector } from '../projector.mjs'
 import { resolveKvCache } from '../kv-cache.mjs'
 import { createRunDiagnostics } from '../server-diagnostics.mjs'
 import { applyMoeCache, resolveMoeCache } from '../moe-cache.mjs'
+import { createDraftRecorder } from '../draft-record.mjs'
 import { describeFit, prepareLaunch, tuneLaunch } from '../launch-tuning.mjs'
 import { probeServerHelp, resolveMmap, resolveVerbosity } from '../server-help.mjs'
 import { getUpstreamPort, setUpstreamPort, beginModelSuspension, endModelSuspension, completionsInFlight } from '../completion-activity.mjs'
@@ -179,17 +180,20 @@ function launchSteps(config, help, buildArgs) {
  * `--moe-cache-mib auto` in the extra flags, sized against what the GPU has
  * free right now (moe-cache.mjs), after the flags that suit this model are
  * added (launch-tuning.mjs). Run before spawnLlama, after the previous
- * server is gone, so its memory is free. { args, logLine }.
+ * server is gone, so its memory is free. { args, logLine, draft }; draft says
+ * whether the tuning turned the model's draft head on, for draft-record.mjs.
  *
  * The tuning goes on here, on the built arguments, and never into the config:
  * a config comes from a client, and these would pass buildArgs' checks.
  */
 async function sizeMoeCacheForLaunch(config, deps, binaryPath, help) {
   const { spawnArgs } = launchSteps(config, help, deps.buildArgs)
-  const { args, lines } = await prepareLaunch(config, {
+  const { args, lines, tuning } = await prepareLaunch(config, {
     args: spawnArgs, help, binaryPath, execFileAsync: deps.execFileAsync, freeRamBytes: deps.freeRamBytes,
   })
-  return { args, logLine: lines.join('\n') }
+  // Only when the tuning chose: a head the profile asks for is not Nest's to judge.
+  const draft = tuning.draftKey && typeof tuning.draftHead === 'boolean' ? { key: tuning.draftKey, head: tuning.draftHead } : null
+  return { args, logLine: lines.join('\n'), draft }
 }
 
 /** How this config's model fits the computer, for the launcher (launch-tuning.mjs describeFit). */
@@ -217,6 +221,9 @@ function spawnLlama(config, deps, binaryPath, help = null, moeCache = null) {
   // (server-diagnostics.mjs). Replaced at each launch, kept after an exit.
   const diagnostics = createRunDiagnostics()
   serverState.diagnostics = diagnostics
+  const draftRecorder = moeCache?.draft
+    ? createDraftRecorder({ ...moeCache.draft, model: config.modelPath, totals: diagnostics.snapshot })
+    : null
   // cwd = binary dir so Windows DLL search finds companion DLLs.
   // detached (POSIX only) puts the child in its own process group, so
   // killByPid's negative-pid signal in process-supervision.mjs reaches
@@ -270,6 +277,7 @@ function spawnLlama(config, deps, binaryPath, help = null, moeCache = null) {
       diagnostics.observe(line)
       const tps = parseEvalTokensPerSec(line)
       if (tps !== null) {
+        draftRecorder?.update()
         serverState.ema = serverState.ema === 0 ? tps : EMA_ALPHA * tps + (1 - EMA_ALPHA) * serverState.ema
         publish('server:tpm', Math.round(serverState.ema * 60))
       }
@@ -293,6 +301,7 @@ function spawnLlama(config, deps, binaryPath, help = null, moeCache = null) {
   })
 
   child.on('exit', (code, signal) => {
+    draftRecorder?.close()
     if (serverState.suspending) {
       // Killed on purpose to free the GPU (suspendModel). Not a stop.
       serverState.process = null

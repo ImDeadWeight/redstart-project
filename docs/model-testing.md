@@ -179,6 +179,8 @@ Qwen4-35B-A3B with memory-mapping off, 128k, thinking on, two prompts of each ki
 - **The expert cache won on an MoE bigger than the GPU that fits in RAM**: writing, editing and thinking, on Qwen3.6 (21 GB, mapping off) and Qwen4 Q3 (29 GB, mapped). On Qwen4 Q4 it gained nothing while mapped, and 25 to 39% with mapping off (the Qwen4 table above).
 - **Both kinds of drafting together were best on Ornith**: the draft head's thinking speed and the context's edits, for about 20% slower reading.
 - **The draft head depends on the model and the work.** It sped up thinking on Ornith (+27%) and Qwen3.6, gained nothing on Ornith's prose, and made Qwen4 slower at everything than the expert cache alone: 40-47% of its drafts were kept there, against 61-76% on the others, and its memory comes out of the expert cache.
+- **The share of guesses kept does not say by itself whether the draft head pays.** Ornith's head at 128k kept 44% on one prose run and wrote 42 t/s, against 46 without it and the same `--fit-target 768`. At 256k, 41% kept wrote 21 against 14: many layers are on the CPU already, so the head's memory costs little. Every Ornith reply with over half kept was faster than without the head, at both.
+- **Nest drops a head that does not pay** (`daemon/draft-record.mjs`). Checked with four launches of Ornith at 128k through Nest's own launch code, writing short stories (temperature 0.9, no thinking): 25% kept and 31.8 t/s with the head; the second launch left it out and wrote 44.9, and the next two stayed without it.
 - **Mapping off gained nothing once the file was in Windows' cache** (thinking, 47.3 against 46.3). It matters for the first replies after a load.
 
 ## What the testing changed
@@ -203,6 +205,7 @@ The fixes the runs forced, so it is clear why the code is the way it is:
 - Launch tuning uses the expert cache only when its experts can be pinned with 4 GB of RAM to spare, and then lowers llama-server's limit for saved chats (`--cache-ram`, 8 GB by default). A long chat whose saved state is over that limit is read again in full when another request took its place. How often that happens has not been measured.
 - `--fit-target` below 768, a dense model needing over 1.2 times the GPU memory that is free, and an MoE that fits the GPU have not been measured. Tuning adds nothing for the last two.
 - With too little free RAM to pin them, Nest leaves the experts to llama-server. On Qwen4 Q3 the mapped cache did gain 18 to 33%, so that gain is given up there; on Qwen3.6 and Qwen4 Q4 it was about even or worse.
+- Nest's check of the draft head compares writing only. Replies that ran beside another are left out, but the kind of work and the conversation's length may differ between the launches compared. Only Ornith has been measured; no other dense model with a head has.
 - "Fits" is without the draft head, whose memory llama.cpp's planner does not report. Ornith at 128k fits by itself and has 29 of 34 layers on the GPU with its head.
 - The launch bench has not measured a full 128k context (only its memory is reserved), or `--spec-default` on an MoE with memory-mapping off.
 

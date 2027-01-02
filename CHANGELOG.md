@@ -4,6 +4,16 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 
 ---
 
+## 2027-01-01 (fifth pass)
+
+**Launch tuning drops a model's draft head (MTP) when it does not pay** (new `daemon/draft-record.mjs`). Whether it does cannot be read from the file: it depends on how many guesses the model keeps and on what the head's memory pushes off the GPU. Nest now counts both from llama-server's log.
+
+- **Fewer than half the guesses kept, over about ten replies of a page, makes the next launch go without the head.** From then on the faster of the two measured speeds decides. Not the share alone: about the same share loses on Ornith at 128k and wins by half at 256k.
+- Checked on Ornith at 128k writing stories: 25% kept, 31.8 t/s with the head, 44.9 without, and it settled on without.
+- **The head is tried again after 40,000 tokens without it**, because the share follows the kind of work.
+- A head the profile sets itself is never touched. Another model file, llama-server, context or memory setting starts over. Kept in `draft-record.json`; a running model is never restarted for it.
+- `redstart_info`'s diagnostics say what share of the guesses was kept.
+
 ## 2027-01-01 (fourth pass)
 
 **The launcher says how a model fits this computer**, beside the context setting on the Model page: fits the GPU, a little too big at this length, shared between GPU and memory, or would run faster with more free memory (and how much). Where a shorter context would fit whole, one button sets it; nothing changes by itself. It was only in the run log before. New `llama:fit` admin call and `FitNote.tsx`; it uses the same rules as the launch. Nothing shows without exactly one NVIDIA GPU.
