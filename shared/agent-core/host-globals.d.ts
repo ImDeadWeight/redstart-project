@@ -10,6 +10,9 @@
 
 declare function setTimeout(handler: () => void, timeout?: number): unknown;
 
+/** image-tokens.mjs reads a picture's size from its data URL. */
+declare function atob(data: string): string;
+
 declare const performance: { now(): number };
 
 interface AbortSignal {
