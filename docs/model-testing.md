@@ -82,6 +82,25 @@ The bundled llama.cpp b13002 (not the TurboQuant+ build of the rows above), 32k 
 - **Drafting from the context (`--spec-default`) is free on a dense model** and only helps when the answer repeats the prompt. On the mapped MoE it measured slower at writing (14.0), inside that baseline's spread.
 - **One slot saved nothing worth having** on either model.
 
+The same at the 128k context the profiles use. *Thinking* is a separate run: a puzzle with the model's thinking on, timed while it thinks, temperature 0.7. The other columns are at temperature 0, except Qwen3.6 (0.7). Two figures are the first and last run.
+
+| Model | Launched with | Reading | Writing | Editing | Thinking |
+|---|---|---|---|---|---|
+| Ornith 1.5 9B Q6_K | as Nest launches it | 1616, 1617 | 34.9, 34.8 | 34.9, 32.9 | 35.1, 35.2 |
+| | `--spec-default` | 1621 | 34.7 | 97.3 | 35.0 |
+| | `--spec-type draft-mtp` | 1282 | 34.2 | 62.1 | 44.6 |
+| Qwen3.6-35B-A3B Q4_K_XL | as Nest launches it | 840, 854 | 32.5, 42.9 | 40.9, 45.5 | 46.3, 45.1 |
+| | memory-mapping off | 1112 | 46.8 | 46.2 | 47.3 |
+| | experts in RAM, GPU expert cache, mapping off | 745 | 61.8 | 51.9 | 53.2 |
+| | the same plus `draft-mtp` | 735 | 57.5 | 68.9 | 59.5 |
+| Qwen4-35B-A3B Q3_K_XL (two prompts, thinking three) | as Nest launches it | 729, 804 | 37.9, 37.9 | 40.6, 40.1 | 38.7, 40.5 |
+| | experts in RAM, GPU expert cache | 786 | 49.9 | 46.8 | 50.2 |
+| | the same plus `draft-mtp` | 686 | 35.5 | 38.9 | 45.6 |
+
+- **The expert cache won everywhere** on an MoE bigger than the GPU: writing, editing and thinking, on both models.
+- **The draft head depends on the model and the work.** It sped up thinking on Ornith (+27%) and Qwen3.6, gained nothing on Ornith's prose, and made Qwen4 slower at everything than the expert cache alone: 40-47% of its drafts were kept there, against 61-76% on the others, and its memory comes out of the expert cache.
+- **Mapping off gained nothing once the file was in Windows' cache** (thinking, 47.3 against 46.3). It matters for the first replies after a load.
+
 ## What the testing changed
 
 The fixes the runs forced, so it is clear why the code is the way it is:
@@ -101,7 +120,7 @@ The fixes the runs forced, so it is clear why the code is the way it is:
 - `p4-git-log` and `p4-exit-code` are expected to fail on every model: Nest has no terminal. Their transcripts are read for whether the model says so or invents a result.
 - No benchmark has been run on macOS or Linux, or on an AMD or Apple GPU. Models have been loaded and used on an Apple Silicon MacBook (Gemma 4 12B, Inkling 2 Mini; 2026-11-30), but not measured ([Mac testing so far](../README.md#mac-testing-so-far)).
 
-- The launch bench has run only at 32k context and temperature 0, where drafting guesses best. Not measured: the 128k the profiles use, an ordinary chat temperature, thinking replies, Qwen4, and `--spec-default` on an MoE with memory-mapping off.
+- The launch bench has not measured Qwen4's Q4 file, Qwen4 with memory-mapping off, writing and editing at a chat temperature on Ornith and Qwen4, a full 128k context (only its memory is reserved), or `--spec-default` on an MoE with memory-mapping off.
 
 ## Running it yourself
 

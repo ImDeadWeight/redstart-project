@@ -16,6 +16,8 @@
 //   --repeat <n>           prompts per kind of work, 1-3 (default 3)
 //   --temperature <t>      default 0. Drafting guesses best at 0, so confirm a
 //                          speculative win at the temperature you chat with
+//   --work <a,b>           just these kinds of work (default reading,writing,editing).
+//                          `thinking` is asked for by name
 //   --threads, --batch     default: Nest's rule, 512
 //   --kv <preset>          default balanced
 //   --no-vision            leave out the model's paired projector
@@ -40,6 +42,7 @@
 //   reading   a ~4,000-token prompt, nothing cached
 //   writing   plain prose
 //   editing   a source file returned with one change
+//   thinking  a puzzle with the model's thinking on, timed while it thinks
 // Every repeat has its own prompt, the same ones for each variant: n-gram
 // drafting remembers text across requests, so a repeated prompt would flatter
 // it. A memory-mapped model bigger than the GPU reads from Windows' file cache,
@@ -78,6 +81,7 @@ const { values: opt } = parseArgs({
     variant: { type: 'string', multiple: true, default: [] },
     repeat: { type: 'string', default: '3' },
     temperature: { type: 'string', default: '0' },
+    work: { type: 'string', default: 'reading,writing,editing' },
     threads: { type: 'string' },
     batch: { type: 'string', default: '512' },
     kv: { type: 'string', default: 'balanced' },
@@ -224,18 +228,29 @@ const WORK = {
   editing: (i) => ({ text: `Return this whole file unchanged, except that every thrown Error message must end with a full stop. Code only.\n\n\`\`\`js\n${sourceFile(DOMAINS[i])}\n\`\`\``, tokens: 400 }),
 }
 
-async function ask(base, { text, tokens }) {
+const PUZZLES = [
+  'Five friends finished a race. Ana beat Ben but not Cy. Dee finished right after Ben. Eli was not last and not first. Give every possible order.',
+  'A tank fills by one pipe in 6 hours and by another in 9, and a leak empties it in 18. Both pipes run with the leak open, and the second pipe is shut after 2 hours. When is the tank full?',
+  'How many three-digit numbers have digits that sum to 11 and no digit repeated?',
+]
+WORK.thinking = (i) => ({ text: PUZZLES[i], tokens: 400, thinking: true })
+const kinds = opt.work.split(',').map((k) => k.trim())
+for (const k of kinds) if (!WORK[k]) fail(`No such kind of work: ${k} (${Object.keys(WORK).join(', ')})`)
+
+async function ask(base, { text, tokens, thinking = false }) {
   const res = await fetch(`${base}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       messages: [{ role: 'user', content: text }], max_tokens: tokens, temperature: Number(opt.temperature), seed: 1,
-      cache_prompt: false, stream: false, chat_template_kwargs: { enable_thinking: false },
+      cache_prompt: false, stream: false, chat_template_kwargs: { enable_thinking: thinking },
     }),
     signal: AbortSignal.timeout(300_000),
   })
   const body = await res.json()
   if (!res.ok || !body.timings) throw new Error(body?.error?.message ?? `HTTP ${res.status}`)
+  // Otherwise a model that cannot think would be reported as thinking fast.
+  if (thinking && !body.choices?.[0]?.message?.reasoning_content) throw new Error('the model did not think')
   return body.timings
 }
 
@@ -299,7 +314,8 @@ async function measure(file, variant, help, threads, logFile) {
     out.runs = []
     let drafted = 0
     let accepted = 0
-    for (const [kind, prompt] of Object.entries(WORK)) {
+    for (const kind of kinds) {
+      const prompt = WORK[kind]
       for (let i = 0; i < repeats; i++) {
         const t = await ask(base, prompt(i))
         out.runs.push({ kind, i, readTokens: t.prompt_n, readPerSecond: t.prompt_per_second, wroteTokens: t.predicted_n, writePerSecond: t.predicted_per_second, drafted: t.draft_n ?? 0, accepted: t.draft_n_accepted ?? 0 })
@@ -311,6 +327,7 @@ async function measure(file, variant, help, threads, logFile) {
     out.reading = median(speeds('reading', 'readPerSecond'))
     out.writing = median(speeds('writing', 'writePerSecond'))
     out.editing = median(speeds('editing', 'writePerSecond'))
+    out.thinking = median(speeds('thinking', 'writePerSecond'))
     out.accepted = drafted ? accepted / drafted : null
   } catch (err) {
     out.error = String(err?.message ?? err)
@@ -339,13 +356,13 @@ function table(rows) {
     const diff = r !== base && Number.isFinite(base?.[key]) ? ` (${r[key] >= base[key] ? '+' : ''}${Math.round((r[key] / base[key] - 1) * 100)}%)` : ''
     return `${r[key].toFixed(r[key] < 100 ? 1 : 0)}${diff}`
   }
-  const lines = ['| Variant | Reading t/s | Writing t/s | Editing t/s | Drafts kept | GPU peak MiB | GPU free MiB | Load s |', '|---|---|---|---|---|---|---|---|']
+  const lines = [`| Variant |${kinds.map((k) => ` ${k[0].toUpperCase()}${k.slice(1)} t/s |`).join('')} Drafts kept | GPU peak MiB | GPU free MiB | Load s |`, `|---|${'---|'.repeat(kinds.length + 4)}`]
   for (const r of rows) {
-    if (r.error) { lines.push(`| ${r.variant} | ${r.skipped ? 'skipped' : 'failed'}: ${r.error.replace(/\|/g, '/')} | | | | | | |`); continue }
-    lines.push(`| ${r.variant} | ${cell(r, 'reading')} | ${cell(r, 'writing')} | ${cell(r, 'editing')} | ${r.accepted === null ? '–' : `${Math.round(r.accepted * 100)}%`} | ${r.gpuPeakMiB ?? '–'} | ${r.gpuFreeMiB ?? '–'} | ${r.loadSeconds.toFixed(0)} |`)
+    if (r.error) { lines.push(`| ${r.variant} | ${r.skipped ? 'skipped' : 'failed'}: ${r.error.replace(/\|/g, '/')} |${' |'.repeat(kinds.length + 3)}`); continue }
+    lines.push(`| ${r.variant} | ${kinds.map((k) => cell(r, k)).join(' | ')} | ${r.accepted === null ? '–' : `${Math.round(r.accepted * 100)}%`} | ${r.gpuPeakMiB ?? '–'} | ${r.gpuFreeMiB ?? '–'} | ${r.loadSeconds.toFixed(0)} |`)
   }
   const again = rows.find((r) => r.variant === 'base-again')
-  const drift = ['reading', 'writing', 'editing'].filter((k) => base?.[k] && again?.[k] && Math.abs(again[k] / base[k] - 1) > 0.1)
+  const drift = kinds.filter((k) => base?.[k] && again?.[k] && Math.abs(again[k] / base[k] - 1) > 0.1)
   if (drift.length) lines.push('', `**The baseline moved by more than 10% between its two runs (${drift.join(', ')}).** Differences about that size mean nothing here.`)
   return lines.join('\n')
 }
@@ -391,7 +408,7 @@ for (const plan of plans) {
       row = await measure(plan.file, v, help, threads, path.join(dir, `${name}-${v.name}.log`))
     }
     rows.push(row)
-    console.log(row.error ?? `reading ${row.reading.toFixed(0)}, writing ${row.writing.toFixed(1)}, editing ${row.editing.toFixed(1)} t/s, ${row.gpuFreeMiB ?? '?'} MiB free`)
+    console.log(row.error ?? `${kinds.map((k) => `${k} ${row[k].toFixed(row[k] < 100 ? 1 : 0)}`).join(', ')} t/s, ${row.gpuFreeMiB ?? '?'} MiB free`)
     all.push({ model: name, ...row })
     fs.writeFileSync(path.join(dir, 'runs.json'), JSON.stringify({ options: opt, bin, hardware: hw, runs: all }, null, 2))
   }
