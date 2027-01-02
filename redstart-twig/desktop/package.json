@@ -13,6 +13,6 @@
     "test": "node scripts/test-fs-tool.mjs && node scripts/test-twigd.mjs && node scripts/test-beacon-origin.mjs && node scripts/test-network-scan.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "2.12.4"
+    "@tauri-apps/cli": "2.13.1"
   }
 }
