@@ -9,8 +9,9 @@
 // same check as the browser's "Check fit" (hub-fit.mjs).
 //
 // THE ORDER is by what Redstart's own tests say (docs/model-testing.md), not by
-// speed. Qwen3.6 has the best result of these. Qwen4 has only been through the
-// speed bench, so it stands below it until its answers have been measured.
+// speed. Qwen3.6 and Qwen4 are not settled: Qwen4 passed 94% of the agent bench
+// (2027-01-01), but Qwen3.6's best, 21 of 24, is one run on an older, smaller
+// set. Qwen3.6 stays first, the smaller download, until both ran the same set.
 //
 // COMFORTABLE means one of:
 //   - all of it on the GPU, with room for tools (MIN_CTX)
@@ -31,8 +32,8 @@ const GiB = 1024 ** 3
  * tested, then smaller ones of the same model.
  */
 export const RECOMMENDED = Object.freeze([
-  { repoId: 'unsloth/Qwen3.6-35B-A3B-GGUF', label: 'Qwen3.6 35B', quants: ['UD-Q4_K_XL', 'UD-Q3_K_XL'], why: 'Scored highest in Redstart’s own tests, and it reads images.' },
-  { repoId: 'unsloth/Qwen4-35B-A3B-GGUF', label: 'Qwen4 35B', quants: ['UD-Q4_K_XL', 'UD-Q3_K_XL'], why: 'Newer than Qwen3.6, and a larger download. Redstart has measured its speed, not its answers.' },
+  { repoId: 'unsloth/Qwen3.6-35B-A3B-GGUF', label: 'Qwen3.6 35B', quants: ['UD-Q4_K_XL', 'UD-Q3_K_XL'], why: 'Did very well in Redstart’s own tests, and it reads images.' },
+  { repoId: 'unsloth/Qwen4-35B-A3B-GGUF', label: 'Qwen4 35B', quants: ['UD-Q4_K_XL', 'UD-Q3_K_XL'], why: 'Newer than Qwen3.6, and a larger download. Also did very well in Redstart’s own tests.' },
   { repoId: 'ornith-ai/Ornith-1.5-9B-GGUF', label: 'Ornith 1.5 9B', quants: ['Q6_K', 'Q4_K_M'], why: 'Good with tools for its size, and it reads images.' },
   { repoId: 'unsloth/Qwen3-4B-Instruct-2507-GGUF', label: 'Qwen3 4B', quants: ['UD-Q4_K_XL'], cpu: true, why: 'Small and quick. Best for simple chats.' },
 ])
