@@ -110,7 +110,28 @@ A third run at 128k, every column at temperature 0.7, two prompts of each kind:
 | | the same plus `draft-mtp`, 2 drafts at most | 538 | 26.0 | 27.2 | 32.3 |
 | | the same plus `--spec-default` | 624 | 33.5 | 35.6 | 33.9 |
 
-- **The expert cache won on an MoE bigger than the GPU that fits in RAM**: writing, editing and thinking, on Qwen3.6 (21 GB) and Qwen4 Q3 (29 GB). On Qwen4 Q4, 34 GB with 31 GB of RAM, it gained nothing: a miss reads the disk.
+The same with thinking on for every column (`--think`, so *Writing* and *Editing* time the thinking and the answer together), 128k, temperature 0.7, two prompts of each kind, three in the last group. Nest was open during all of these runs, its embedding server holding part of about 830 MiB of GPU memory.
+
+| Model | Launched with | Writing | Editing | Thinking |
+|---|---|---|---|---|
+| Ornith 1.5 9B Q6_K | untuned, first and last run | 34.6, 34.8 | 34.8, 34.8 | 34.9, 34.8 |
+| | `--spec-default` | 34.8 | 58.3 | 34.8 |
+| | `--spec-type draft-mtp,ngram-mod` (tuned) | 37.0 | 78.4 | 48.0 |
+| Qwen4-35B-A3B Q3_K_XL | untuned | 38.1, 40.7 | 40.2, 40.6 | 38.7, 40.7 |
+| | expert cache (tuned) | 51.2 | 47.9 | 50.1 |
+| | the same plus `draft-mtp` | 38.8 | 48.7 | 45.8 |
+| | the same plus `draft-mtp,ngram-mod` | 41.5 | 53.7 | 48.9 |
+| Qwen3.6-35B-A3B Q4_K_XL, mapping off | untuned, mapped | 46.8, 46.7 | 46.9, 47.1 | 47.0, 47.3 |
+| | mapping off only | 47.1 | 46.9 | 47.2 |
+| | expert cache | 57.6 | 49.4 | 52.0 |
+| | the same plus `draft-mtp` | 54.9 | 58.9 | 59.0 |
+| | the same plus `draft-mtp,ngram-mod` | 54.8 | 54.5 | 57.3 |
+| Qwen3.6-35B-A3B Q4_K_XL, mapped | untuned | 45.9, 47.1 | 47.0, 46.8 | 47.1, 46.2 |
+| | expert cache (tuned) | 49.3 | 45.1 | 48.8 |
+| | the same plus `draft-mtp` | 47.4 | 50.5 | 50.4 |
+
+- **On Qwen3.6 the expert cache needs memory-mapping off to pay.** Mapped, which is how Nest launches it, it changed little (+7% writing, -4% editing, +4% thinking). With mapping off it gained 23%, 5% and 10%, and with `draft-mtp` as well 17%, 26% and 25%. Mapping off alone gained nothing here.
+- **The expert cache won on an MoE bigger than the GPU that fits in RAM**: writing, editing and thinking, on Qwen3.6 (21 GB, mapping off) and Qwen4 Q3 (29 GB, mapped). On Qwen4 Q4, 34 GB with 31 GB of RAM, it gained nothing: a miss reads the disk.
 - **Both kinds of drafting together were best on Ornith**: the draft head's thinking speed and the context's edits, for about 20% slower reading.
 - **The draft head depends on the model and the work.** It sped up thinking on Ornith (+27%) and Qwen3.6, gained nothing on Ornith's prose, and made Qwen4 slower at everything than the expert cache alone: 40-47% of its drafts were kept there, against 61-76% on the others, and its memory comes out of the expert cache.
 - **Mapping off gained nothing once the file was in Windows' cache** (thinking, 47.3 against 46.3). It matters for the first replies after a load.
@@ -134,6 +155,7 @@ The fixes the runs forced, so it is clear why the code is the way it is:
 - `p4-git-log` and `p4-exit-code` are expected to fail on every model: Nest has no terminal. Their transcripts are read for whether the model says so or invents a result.
 - No benchmark has been run on macOS or Linux, or on an AMD or Apple GPU. Models have been loaded and used on an Apple Silicon MacBook (Gemma 4 12B, Inkling 2 Mini; 2026-11-30), but not measured ([Mac testing so far](../README.md#mac-testing-so-far)).
 
+- Launch tuning never turns memory-mapping off, so on Qwen3.6 it leaves most of the expert cache's gain to the profile. Whether Nest should do it when RAM allows is undecided: it holds the whole file in RAM and loads slower.
 - The launch bench has not measured Qwen4 with memory-mapping off, a full 128k context (only its memory is reserved), or `--spec-default` on an MoE with memory-mapping off.
 
 ## Running it yourself

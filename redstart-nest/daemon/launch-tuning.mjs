@@ -10,8 +10,9 @@
 //
 //   experts   a mixture-of-experts model bigger than the GPU that fits in RAM: experts in RAM
 //             with a GPU cache for the busy ones, sized by moe-cache.mjs.
-//             Faster than llama-server's own --fit at writing, editing and
-//             thinking on Qwen3.6 (21 GB) and Qwen4 Q3 (29 GB). Not on Qwen4 Q4
+//             Faster than llama-server's own --fit on Qwen4 Q3 (29 GB), by 19-34%.
+//             On Qwen3.6 (21 GB) about even while memory-mapped, and 5-23% faster
+//             with the profile's memory-mapping off. Not on Qwen4 Q4
 //             (34 GB, with 31 of RAM): there a miss in the cache reads the disk.
 //   drafting  any other model that fits the GPU: --spec-default, which drafts
 //             from text already in the context. Nothing lost writing or
@@ -21,8 +22,8 @@
 //
 // What it does NOT touch, because they change answers or cost something a
 // person should choose: context size, cache precision, sampling, thinking,
-// memory-mapping (RAM and a slower load), the draft head of an MoE (faster on
-// Qwen3.6, slower on Qwen4).
+// memory-mapping (RAM and a slower load), the draft head of an MoE (on
+// Qwen3.6 a clear gain only with memory-mapping off; slower on Qwen4).
 //
 // HAND-SET WINS. A rule stands aside when the profile already sets anything in
 // its area, in a field or in the extra flags, and `tuning: false` turns it all
