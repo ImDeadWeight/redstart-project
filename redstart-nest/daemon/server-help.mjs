@@ -66,6 +66,8 @@ export function parseTuningFlags(helpText) {
     // Both kinds in --spec-type's own list, which takes several at once.
     specMix: typeof helpText === 'string' && /^--spec-type (?=\S*\bdraft-mtp\b)(?=\S*\bngram-mod\b)/m.test(helpText),
     moeCache: listsFlag(helpText, '--moe-cache-mib'),
+    fitTarget: listsFlag(helpText, '--fit-target'),
+    cacheRam: listsFlag(helpText, '--cache-ram'),
   }
 }
 

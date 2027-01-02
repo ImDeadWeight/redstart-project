@@ -5,8 +5,10 @@
 // =============================================================================
 // Every model used to be launched the same way. This reads the model's GGUF
 // header and its size against the card, and adds the flags that measured
-// faster for that kind of model. Two rules, each from the launch bench on an
-// RTX 3060 (docs/model-testing.md, "Launch flags"):
+// faster for that kind of model. What sets a model's speed is where its weights
+// sit and how much has to move for each token, so the rules go by how it fits
+// this computer, not by its name. Two fits are handled, each from the launch
+// bench on an RTX 3060 (docs/model-testing.md, "Launch flags"):
 //
 //   experts   a mixture-of-experts model bigger than the GPU that fits in RAM: experts in RAM
 //             with a GPU cache for the busy ones, sized by moe-cache.mjs.
@@ -14,15 +16,20 @@
 //             On Qwen3.6 (21 GB) about even while memory-mapped, and 5-23% faster
 //             with the profile's memory-mapping off. Not on Qwen4 Q4
 //             (34 GB, with 31 of RAM): there a miss in the cache reads the disk.
-//   drafting  any other model that fits the GPU: --spec-default, which drafts
+//             Memory-mapping goes off too when RAM allows (planPinning): CUDA
+//             copies from pinned memory at the link's full speed, and mapped
+//             files cannot be pinned (llama.cpp's docs/moe-cache.md).
+//   fits      any other model that fits the GPU. First a smaller reserve:
+//             llama-server keeps 1 GB of the card free and moves layers to the
+//             CPU to get it. Ornith at 128k missed by 195 MiB, lost 2 layers of
+//             34, and wrote 27% slower for it. Then drafting: --spec-default,
 //             from text already in the context. Nothing lost writing or
 //             thinking, 2-5x when the answer repeats the prompt (an edit). A model
 //             with its own draft head uses both: on Ornith 9B that kept the
 //             edits (3.2x) and added 37% thinking, for 20% slower reading.
 //
 // What it does NOT touch, because they change answers or cost something a
-// person should choose: context size, cache precision, sampling, thinking,
-// memory-mapping (RAM and a slower load), the draft head of an MoE (on
+// person should choose: context size, cache precision, sampling, thinking, the draft head of an MoE (on
 // Qwen3.6 a clear gain only with memory-mapping off; slower on Qwen4).
 //
 // HAND-SET WINS. A rule stands aside when the profile already sets anything in
@@ -39,6 +46,7 @@ import * as os from 'os'
 import { readGgufGeneral } from './gguf-meta.mjs'
 import { splitExtraArgs } from './extra-args.mjs'
 import { MOE_CACHE_FLAG, AUTO } from './moe-cache.mjs'
+import { MMAP_OFF_ARGS } from './server-help.mjs'
 
 const MiB = 1024 ** 2
 
@@ -46,12 +54,22 @@ const MiB = 1024 ** 2
 export const FITS_SHARE = 0.9
 /** A smaller expert cache than this was never measured to beat --fit, so the rule is dropped. */
 export const MIN_TUNED_CACHE_MIB = 2048
+/** GPU memory left free beside a model that fits, in MiB (llama-server's own default is 1024). */
+export const RESERVE_MIB = 768
+/** RAM that must stay free after a model is pinned. Pinned memory cannot be paged out. */
+export const PINNED_SPARE_MIB = 4096
+/** llama-server's own limit for its cache of earlier prompts. */
+const PROMPT_CACHE_MIB = 8192
+/** Kept clear of it when pinned: about 1.4 GB more than the weights went at launch (Qwen3.6, 128k, vision), and room for other programs. */
+const PROMPT_CACHE_CLEAR_MIB = 3072
 
 const PLACEMENT_FLAGS = new Set([
   '-ngl', '--gpu-layers', '--n-gpu-layers', '-fit', '--fit', '-cmoe', '--cpu-moe', '-ncmoe', '--n-cpu-moe',
   MOE_CACHE_FLAG, '--moe-cache-cpu-share', '-ot', '--override-tensor', '-ts', '--tensor-split', '-sm', '--split-mode',
-  '-mg', '--main-gpu', '-dev', '--device', '-ncffn', '--n-cpu-ffn',
+  '-mg', '--main-gpu', '-dev', '--device', '-ncffn', '--n-cpu-ffn', '-fitt', '--fit-target',
 ])
+const LOAD_FLAGS = new Set(['-lm', '--load-mode', '--mmap', '--no-mmap', '--mlock', '-dio', '--direct-io', '--no-host'])
+const flagNames = (config) => splitExtraArgs(config?.additionalArgs).map((a) => a.split('=')[0])
 const isDraftFlag = (f) => /^--(spec|draft|model-draft)/.test(f) || f === '-md'
 
 /** Bytes of a model on disk, all its shards together, or null. */
@@ -71,9 +89,9 @@ export function modelBytes(file, { statSync = fs.statSync } = {}) {
  * @param {{
  *   config: object, meta: ReturnType<typeof readGgufGeneral>, bytes: number | null,
  *   gpuMiB: number[], ramBytes: number,
- *   help: { specDefault?: boolean, specMix?: boolean, moeCache?: boolean } | null,
+ *   help: { specDefault?: boolean, specMix?: boolean, moeCache?: boolean, fitTarget?: boolean } | null,
  * }} input gpuMiB: each NVIDIA card's total memory; ramBytes: the computer's
- * @returns {{ rule: 'experts' | 'drafting' | null, args: string[], why: string }}
+ * @returns {{ rule: 'experts' | 'fits' | null, args: string[], why: string }}
  */
 export function planTuning({ config, meta, bytes, gpuMiB, ramBytes, help }) {
   const none = (why) => ({ rule: null, args: [], why })
@@ -81,7 +99,9 @@ export function planTuning({ config, meta, bytes, gpuMiB, ramBytes, help }) {
   if (!meta?.architecture || !bytes) return none('the model file could not be read')
   if (gpuMiB.length !== 1) return none(gpuMiB.length ? 'only measured with one GPU' : 'only measured on NVIDIA GPUs')
 
-  const set = splitExtraArgs(config.additionalArgs).map((a) => a.split('=')[0])
+  const set = flagNames(config)
+  const given = (v) => v !== undefined && v !== null
+  const placed = given(config.gpuLayers) || given(config.nCpuMoe) || set.some((f) => PLACEMENT_FLAGS.has(f))
   const isMoe = (meta.geometry?.ints?.expert_count ?? 0) > 0
   const fits = bytes <= gpuMiB[0] * MiB * FITS_SHARE
 
@@ -89,8 +109,7 @@ export function planTuning({ config, meta, bytes, gpuMiB, ramBytes, help }) {
     if (fits) return none('a mixture-of-experts model that fits the GPU')
     if (bytes > ramBytes) return none('bigger than this computer\'s memory, where an expert cache did not help')
     if (!help?.moeCache) return none('this llama-server has no expert cache')
-    const placed = (v) => v !== undefined && v !== null
-    if (placed(config.gpuLayers) || placed(config.nCpuMoe) || set.some((f) => PLACEMENT_FLAGS.has(f))) return none('the profile places the model itself')
+    if (placed) return none('the profile places the model itself')
     // Qwen4's n-gram table is 11 GB of lookups: RAM, never the GPU.
     const table = meta.architecture.startsWith('qwen4') ? ['-ot', 'per_layer_token_embd=CPU'] : []
     return {
@@ -100,12 +119,48 @@ export function planTuning({ config, meta, bytes, gpuMiB, ramBytes, help }) {
     }
   }
   if (!fits) return none('bigger than the GPU, where nothing has been measured to help')
-  if (!help?.specDefault) return none('this llama-server cannot draft from the context')
-  if (set.some(isDraftFlag)) return none('the profile sets its own drafting')
-  if ((meta.geometry?.ints?.nextn_predict_layers ?? 0) > 0 && help.specMix) {
-    return { rule: 'drafting', args: ['--spec-type', 'draft-mtp,ngram-mod'], why: 'drafts with the model\'s own draft head and from text already in the chat' }
+  const args = []
+  const why = []
+  if (help?.fitTarget && !placed) {
+    args.push('--fit-target', String(RESERVE_MIB))
+    why.push('a smaller reserve keeps more of it on the GPU')
   }
-  return { rule: 'drafting', args: ['--spec-default'], why: 'drafts from text already in the chat, which speeds up edits' }
+  if (help?.specDefault && !set.some(isDraftFlag)) {
+    const ownHead = (meta.geometry?.ints?.nextn_predict_layers ?? 0) > 0 && help.specMix
+    args.push(...(ownHead ? ['--spec-type', 'draft-mtp,ngram-mod'] : ['--spec-default']))
+    why.push(ownHead ? 'drafts with its own draft head and from text already in the chat' : 'drafts from text already in the chat, which speeds up edits')
+  }
+  if (!args.length) return none('the profile sets these itself, or this llama-server has no such flags')
+  return { rule: 'fits', args, why: `fits the GPU: ${why.join('; ')}` }
+}
+
+/**
+ * Memory-mapping off for a launch whose experts are in RAM behind a GPU cache,
+ * when the RAM is there. Pure. Too little RAM leaves it mapped, which is slower
+ * but lets the system take the pages back.
+ *
+ * llama-server also keeps earlier prompts in RAM, up to 8 GB. Beside a pinned
+ * model that could use up the rest, so its limit comes down with what is left.
+ * The cost: a chat whose saved state is over the limit is not kept, and is read
+ * again in full after another request took its slot.
+ *
+ * @param {{ config: object, help: { mmapOffFlag?: string | null, cacheRam?: boolean } | null, hostMiB?: number | null, freeMiB: number }} input
+ *   hostMiB: the weights the launch keeps in RAM; freeMiB: RAM free now
+ * @returns {{ args: string[], logLine: string | null }}
+ */
+export function planPinning({ config, help, hostMiB, freeMiB }) {
+  const mapped = (why) => ({ args: [], logLine: why && `[redstart] tuning: memory-mapping left on (${why})` })
+  const set = flagNames(config)
+  if (config?.tuning === false || config?.noMmap || set.some((f) => LOAD_FLAGS.has(f))) return mapped(null)
+  if (!help?.mmapOffFlag || !Object.hasOwn(MMAP_OFF_ARGS, help.mmapOffFlag) || !(hostMiB > 0)) return mapped(null)
+  const gb = (mib) => (mib / 1024).toFixed(1)
+  const spare = Math.floor(freeMiB - hostMiB)
+  if (!Number.isFinite(spare)) return mapped(null)
+  if (spare < PINNED_SPARE_MIB) return mapped(`off is faster, but needs ${gb(hostMiB + PINNED_SPARE_MIB)} GB of free RAM and ${gb(freeMiB)} is free`)
+  const args = [...MMAP_OFF_ARGS[help.mmapOffFlag]]
+  const promptCache = spare - PROMPT_CACHE_CLEAR_MIB
+  if (help.cacheRam && promptCache < PROMPT_CACHE_MIB && !set.some((f) => f === '-cram' || f === '--cache-ram')) args.push('--cache-ram', String(promptCache))
+  return { args, logLine: `[redstart] tuning: ${args.join(' ')} (${gb(hostMiB)} GB of experts held in RAM for faster copies to the GPU, ${gb(spare)} GB left)` }
 }
 
 /** Each NVIDIA card's total memory in MiB; empty when there is none. */
@@ -117,19 +172,21 @@ async function nvidiaTotalMiB(execFileAsync) {
   } catch { return [] }
 }
 
-/** planTuning with its facts gathered. Never throws. */
+/** planTuning with its facts gathered, and whether this is the one-NVIDIA-GPU computer the rules were measured on. Never throws. */
 export async function tuneLaunch(config, { help, execFileAsync }) {
-  if (config?.tuning === false || !(help?.specDefault || help?.moeCache)) {
+  if (config?.tuning === false || !(help?.specDefault || help?.moeCache || help?.fitTarget)) {
     return planTuning({ config, meta: null, bytes: null, gpuMiB: [], ramBytes: 0, help })
   }
-  return planTuning({
+  const gpuMiB = await nvidiaTotalMiB(execFileAsync)
+  const plan = planTuning({
     config,
     meta: config?.modelPath ? readGgufGeneral(config.modelPath) : null,
     bytes: config?.modelPath ? modelBytes(config.modelPath) : null,
-    gpuMiB: await nvidiaTotalMiB(execFileAsync),
+    gpuMiB,
     ramBytes: os.totalmem(),
     help,
   })
+  return { ...plan, oneGpu: gpuMiB.length === 1 }
 }
 
 /** The run log's line. */

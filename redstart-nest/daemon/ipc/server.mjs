@@ -17,6 +17,7 @@
 // the window is one subscriber among others now, registered once from
 // index.mjs, rather than the only possible reader hard-coded at each site.
 import { spawn } from 'child_process'
+import * as os from 'os'
 import * as path from 'path'
 import { startGateway, stopGateway } from '../tools-gateway.mjs'
 import { startMcpServer, stopMcpServer } from '../mcp-server.mjs'
@@ -41,7 +42,7 @@ import { resolveProjector } from '../projector.mjs'
 import { resolveKvCache } from '../kv-cache.mjs'
 import { createRunDiagnostics } from '../server-diagnostics.mjs'
 import { applyMoeCache, resolveMoeCache } from '../moe-cache.mjs'
-import { MIN_TUNED_CACHE_MIB, sizedCacheMiB, tuneLaunch, tuningLogLine } from '../launch-tuning.mjs'
+import { MIN_TUNED_CACHE_MIB, planPinning, sizedCacheMiB, tuneLaunch, tuningLogLine } from '../launch-tuning.mjs'
 import { probeServerHelp, resolveMmap, resolveVerbosity } from '../server-help.mjs'
 import { getUpstreamPort, setUpstreamPort, beginModelSuspension, endModelSuspension, completionsInFlight } from '../completion-activity.mjs'
 
@@ -72,7 +73,7 @@ function rememberDiscovery(config, { readSettings, writeSettings }) {
 // binary the launch would run what it accepts (server-help.mjs), so a
 // TurboQuant+ binary previews its own flags and upstream llama.cpp its own.
 // The tuning's flags are shown as asked for: an expert cache reads `auto`, since
-// its size is measured at the launch.
+// its size is measured at the launch, and so is whether RAM allows pinning.
 export async function generateLlamaCommand(config, { buildArgs, resolveBinary, execFileAsync }) {
   let binaryPath = null
   try { binaryPath = resolveBinary?.() ?? null } catch { binaryPath = null }
@@ -194,7 +195,12 @@ async function sizeMoeCacheForLaunch(config, deps, binaryPath, help) {
   if (tuning.rule === 'experts' && (sizedCacheMiB(sized.args) ?? 0) < MIN_TUNED_CACHE_MIB) {
     return { args: spawnArgs, logLine: [...lines, '[redstart] tuning: dropped, the GPU has too little room for an expert cache'].join('\n') }
   }
-  return { args: sized.args, logLine: lines.filter(Boolean).join('\n') }
+  // A cache the profile asked for itself (`auto`) gains the same from pinned
+  // experts, so this goes by the cache, not by who asked for it.
+  const pinning = tuning.oneGpu && (sizedCacheMiB(sized.args) ?? 0) >= MIN_TUNED_CACHE_MIB
+    ? planPinning({ config, help, hostMiB: sized.hostMiB, freeMiB: (deps.freeRamBytes ?? os.freemem)() / 1024 ** 2 })
+    : { args: [], logLine: null }
+  return { args: [...sized.args, ...pinning.args], logLine: [...lines, pinning.logLine].filter(Boolean).join('\n') }
 }
 
 function spawnLlama(config, deps, binaryPath, help = null, moeCache = null) {

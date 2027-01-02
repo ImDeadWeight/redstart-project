@@ -251,7 +251,7 @@ export function ModelSection({
                 Disable memory-mapping
               </label>
               <label className="flex items-center gap-2.5 self-center pt-5 text-sm text-zinc-200"
-                title="Adds the flags that measured faster for this kind of model. Anything you set here yourself wins.">
+                title="Adds the flags that measured faster for the way this model fits your GPU and RAM. Anything you set here yourself wins.">
                 <input type="checkbox" checked={config.tuning !== false} onChange={e => set('tuning', e.target.checked ? undefined : false)} className="h-4 w-4" />
                 Tune speed for this model
               </label>
