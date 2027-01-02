@@ -300,6 +300,9 @@ jobs:
       - name: "Auto setup: a chosen model gets a context that fits, hand-set values stay"
         run: node scripts/test-auto-setup.mjs
 
+      - name: "Recommended models: the most capable that runs comfortably, never a flagged file"
+        run: node scripts/test-recommended-models.mjs
+
       - name: "Models drive: free space and SSD or hard disk, on every OS"
         run: node scripts/test-disk-info.mjs
 

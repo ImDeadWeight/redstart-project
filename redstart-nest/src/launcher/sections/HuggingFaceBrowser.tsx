@@ -18,10 +18,10 @@
 // than search further.
 // =============================================================================
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/redstart'
 import type { ModelCatalogHook } from '../hooks/useModelCatalog'
-import type { FitCheck, HardwareSpecs, ModelArtifact, ModelDetail } from '../types'
+import type { FitCheck, HardwareSpecs, LocalModelFile, ModelArtifact, ModelDetail, ModelPick } from '../types'
 import { btnCls } from '../components/ui'
 import {
   DownloadTray, FactChips, HubLayout, HubSearchBar, MemoryBar, MemoryScale, PaneMessage, ResultHeader, ResultRow,
@@ -54,13 +54,21 @@ function fitLine(fit: FitCheck): string {
 
 const params = (n: number | null) => !n ? null : n >= 1e9 ? `${(n / 1e9).toFixed(1)}B parameters` : `${(n / 1e6).toFixed(0)}M parameters`
 
-export function HuggingFaceBrowser({ catalog, hardware, onDone }: { catalog: ModelCatalogHook; hardware: HardwareSpecs | null; onDone: () => void }) {
+export function HuggingFaceBrowser({ catalog, hardware, onDone, inUse, onUse }: {
+  catalog: ModelCatalogHook
+  hardware: HardwareSpecs | null
+  onDone: () => void
+  /** The chosen model's path, '' when none. */
+  inUse: string
+  /** Choose a downloaded model and close. */
+  onUse: (path: string) => void
+}) {
   const {
     catalogEnabled, connectCatalog,
     publishers, publisher, setPublisher, query, setQuery, sort, setSort,
     models, searching, searchError, runSearch,
     detail, detailLoading, detailError, description, openModel, closeModel,
-    localNames,
+    localNames, localFiles, picks, picking,
     progress, downloading, downloadError, downloadLabel, download, cancelDownload,
   } = catalog
   const [seesImages, setSeesImages] = useState(false)
@@ -106,7 +114,7 @@ export function HuggingFaceBrowser({ catalog, hardware, onDone }: { catalog: Mod
   const back = () => { setOpenId(null); closeModel() }
 
   const sidebar = (<>
-    <SidebarHeading>Recommended</SidebarHeading>
+    <SidebarHeading>Publishers</SidebarHeading>
     {publishers.map(p => <SidebarItem key={p.id} label={p.label} note={p.note} active={publisher === p.id} onClick={() => pickSource(p.id)} />)}
     <SidebarHeading>Everywhere</SidebarHeading>
     <SidebarItem label="All of Hugging Face" active={!publisher} onClick={() => pickSource('')} />
@@ -114,7 +122,7 @@ export function HuggingFaceBrowser({ catalog, hardware, onDone }: { catalog: Mod
     <SidebarSwitch label="Models that see images" checked={seesImages} onChange={setSeesImages} />
     <SidebarSwitch label="Hide gated models" checked={hideGated} onChange={setHideGated} />
     <p className="mt-auto px-2.5 pt-3 text-[11.5px] leading-snug text-zinc-400">
-      Recommended publishers convert models carefully. A search of all of Hugging Face also finds abandoned and mislabeled repos.
+      These publishers convert models carefully. A search of all of Hugging Face also finds abandoned and mislabeled repos.
     </p>
   </>)
 
@@ -127,6 +135,11 @@ export function HuggingFaceBrowser({ catalog, hardware, onDone }: { catalog: Mod
       <ScopeSelect value={publisher} onChange={pickSource}
         options={[...publishers.map(p => ({ id: p.id, label: p.label })), { id: '', label: 'All of Hugging Face' }]} />
     </HubSearchBar>
+    {!query.trim() && (picking || picks) && (
+      <Recommended picks={picks} picking={picking} localFiles={localFiles} inUse={inUse} onUse={onUse} onOpen={open}
+        downloading={downloading} activeRepo={downloading ? progress?.repoId ?? null : null} error={openId ? null : downloadError}
+        onDownload={p => download(p.artifact, { repoId: p.repoId, revision: p.revision })} />
+    )}
     <div className="px-4 pb-2 text-[12.5px] text-zinc-400">{summary}</div>
     <ResultHeader second="Sizes offered" />
     <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
@@ -193,6 +206,7 @@ export function HuggingFaceBrowser({ catalog, hardware, onDone }: { catalog: Mod
         <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">
           {detail.artifacts.map(a => (
             <ArtifactRow key={a.id} artifact={a} hardware={hardware}
+              suggested={!!picks?.some(p => p.repoId === detail.repoId && p.artifact.id === a.id)}
               already={a.files.some(f => localNames.has((f.rfilename.split('/').pop() || '').toLowerCase()))}
               blocked={downloading || detail.gated || !a.complete || !!a.flagged || detail.compat?.usable === false}
               blockedTip={detail.gated ? 'Gated models need a Hugging Face account'
@@ -225,9 +239,62 @@ export function HuggingFaceBrowser({ catalog, hardware, onDone }: { catalog: Mod
   return <HubLayout sidebar={sidebar} results={results} detail={detailPane} detailOpen={!!openId} onBack={back} footer={footer} />
 }
 
-function ArtifactRow({ artifact, hardware, already, blocked, blockedTip, active, onDownload, fit, onCheckFit }: {
+/**
+ * The first thing in the browser: one model for someone who does not want to
+ * choose, from Download to Use this without opening anything. The others that
+ * suit the computer are a line below it.
+ */
+function Recommended({ picks, picking, localFiles, inUse, onUse, onOpen, downloading, activeRepo, error, onDownload }: {
+  picks: ModelPick[] | null
+  picking: boolean
+  localFiles: LocalModelFile[]
+  inUse: string
+  onUse: (path: string) => void
+  onOpen: (repoId: string) => void
+  downloading: boolean
+  activeRepo: string | null
+  /** The last download's failure, while no opened model shows it. */
+  error: string | null
+  onDownload: (pick: ModelPick) => void
+}) {
+  const box = 'mx-4 mb-3 rounded-xl border border-orange-900/70 bg-orange-950/30 px-4 py-3'
+  if (picking) return <div className={`${box} text-[13px] text-zinc-300`} role="status">Finding the best model for this computer…</div>
+  if (!picks) return null
+  const [first, ...others] = picks
+  if (!first) return <div className={`${box} text-[13px] text-zinc-300`}>None of the models Redstart has been tested with runs well on this computer. A small one (4B or less) is the best place to start.</div>
+  const names = new Set(first.artifact.files.map(f => (f.rfilename.split('/').pop() || '').toLowerCase()))
+  const here = localFiles.find(f => !f.partial && !f.extraShard && names.has(f.name.toLowerCase()))
+  const same = !!here && here.path.replace(/\\/g, '/').toLowerCase() === inUse.replace(/\\/g, '/').toLowerCase()
+  const size = first.artifact.totalBytes === null ? null : first.artifact.totalBytes + (first.artifact.projector?.size ?? 0)
+  return (
+    <section aria-label="Recommended for this PC" className={box}>
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-orange-300">{first.slow ? 'Runs on this PC, slowly' : 'Recommended for this PC'}</div>
+      <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="min-w-[14rem] flex-1">
+          <div className="text-[15px] font-semibold text-zinc-50">{first.label} <span className="ml-1 text-[12.5px] font-normal text-zinc-400">{first.artifact.quantLabel} · {fmtSize(size)}</span></div>
+          <p className="mt-0.5 text-[13px] leading-snug text-zinc-300">{first.why} <span className={VERDICT[first.fit.verdict].cls}>{VERDICT[first.fit.verdict].text}.</span></p>
+        </div>
+        <button type="button" onClick={() => onOpen(first.repoId)} className={btnCls.subtle}>Other sizes</button>
+        {same ? <span className="text-[13px] font-medium text-green-400">In use</span>
+          : here ? <button type="button" onClick={() => onUse(here.path)} className={btnCls.primary}>Use this</button>
+          : <button type="button" onClick={() => onDownload(first)} disabled={downloading} className={btnCls.primary}>{activeRepo === first.repoId ? 'Downloading…' : 'Download'}</button>}
+      </div>
+      {error && <p role="alert" className="mt-2 text-[12.5px] text-red-400">{error}</p>}
+      {others.length > 0 && (
+        <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-zinc-400">
+          Also good here:
+          {others.map(p => <button key={p.repoId} type="button" onClick={() => onOpen(p.repoId)} data-tip={p.why} className="text-orange-400 hover:text-orange-300">{p.label}</button>)}
+        </p>
+      )}
+    </section>
+  )
+}
+
+function ArtifactRow({ artifact, hardware, suggested, already, blocked, blockedTip, active, onDownload, fit, onCheckFit }: {
   artifact: ModelArtifact
   hardware: HardwareSpecs | null
+  /** The size recommended for this computer. */
+  suggested: boolean
   already: boolean
   blocked: boolean
   blockedTip?: string
@@ -236,6 +303,9 @@ function ArtifactRow({ artifact, hardware, already, blocked, blockedTip, active,
   fit?: FitState
   onCheckFit?: () => void
 }) {
+  // The sizes run from small to large, so the suggested one is often out of sight.
+  const row = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (suggested) row.current?.scrollIntoView({ block: 'center' }) }, [suggested])
   const checked = fit?.state === 'done' ? fit.fit : null
   const total = artifact.totalBytes === null ? null : artifact.totalBytes + (artifact.projector?.size ?? 0)
   const notes = [
@@ -246,7 +316,8 @@ function ArtifactRow({ artifact, hardware, already, blocked, blockedTip, active,
     artifact.projector && `+ vision ${fmtSize(artifact.projector.size)}`,
   ].filter(Boolean).join(' · ')
   return (
-    <div className={`rounded-lg px-2 py-2 ${active ? 'bg-orange-500/[0.08]' : ''}`}>
+    <div ref={row} className={`rounded-lg px-2 py-2 ${active || suggested ? 'bg-orange-500/[0.08]' : ''}`}>
+      {suggested && <div className="pb-1 text-[11.5px] font-medium text-orange-300">Best size for this PC</div>}
       <div className="flex items-center gap-2.5">
         <span className={`w-[5.5rem] shrink-0 truncate font-mono text-[13px] font-medium ${artifact.quantRecognized ? 'text-zinc-100' : 'text-zinc-400'}`}>{artifact.quantLabel}</span>
         <span className="w-16 shrink-0 text-[12.5px] text-zinc-300">{fmtSize(total)}</span>

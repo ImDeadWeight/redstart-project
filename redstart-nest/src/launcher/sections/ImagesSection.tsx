@@ -162,7 +162,7 @@ export function ImagesSection({ config, documentsConfigured, onNavigate, hardwar
           </>}
         </Card>
 
-        <Modal open={finding} title="Find image models on Hugging Face" onClose={() => setFinding(false)} size="2xl" flush
+        <Modal open={finding} title="Find image models on Hugging Face" onClose={() => setFinding(false)} size="full" flush
           subtitle={<HardwareFacts hardware={hardware} diskFreeBytes={diskFreeBytes} />}>
           <ImageModelBrowser status={status} hardware={hardware} progress={downloadProgress}
             onDownload={(req) => { void run(api.capabilities.downloadImageModel(req)) }}

@@ -83,6 +83,18 @@ export type FitCheck = {
   headerBytes: number
 }
 
+/** models:recommend (recommended-models.mjs): a model Redstart has been run on, in a size that suits this computer. */
+export type ModelPick = {
+  repoId: string
+  label: string
+  why: string
+  revision: string
+  artifact: ModelArtifact
+  fit: FitCheck
+  /** None of them runs at a comfortable speed here; this one runs. */
+  slow: boolean
+}
+
 /** model-compat.mjs classifyArchitecture(): will the bundled llama.cpp run it as a chat model? */
 export type ModelCompat = {
   architecture: string | null

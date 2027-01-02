@@ -39,6 +39,13 @@ is there to choose under **How it runs**.
 file beside this computer's GPU memory and RAM, checks that this Nest's llama.cpp supports the model,
 and shows Hugging Face's security scan. Nest contacts Hugging Face only when you open this.
 
+**Recommended for this PC**, at the top, is one model and size to start with. Nest has a short list of
+models Redstart was tested with (Qwen3.6 35B, Qwen4 35B, Ornith 1.5 9B, Qwen3 4B) and picks the most
+capable one that should run at a comfortable speed here: on the GPU, or shared with RAM when there is
+enough of it. Press **Download**, then **Use this**, which also sets the model up for this computer.
+Others from the list that suit the computer are named below it, and the size to take is marked when
+you open one. When none would be comfortable, it offers the smallest that runs and says it is slow.
+
 **Check fit** on a size reads that size's file headers from Hugging Face (a few MB, not the model)
 and says whether it will run on this computer, before you download it: in GPU memory, with some
 experts in RAM, partly on the CPU, or not at all, and at what context. The bar then shows what goes

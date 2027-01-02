@@ -31,6 +31,7 @@ import { EMBED_MODEL } from '../embed-model.mjs'
 import { isProjectorFile, readProjectorIndex, forgetProjectorPairing, projectorMismatch, recordProjector } from '../projector.mjs'
 import { findVisionFor, recordSource, forgetSource, readSources } from '../vision-finder.mjs'
 import { checkHubFit } from '../hub-fit.mjs'
+import { recommendModels } from '../recommended-models.mjs'
 import { cachedHardwareScan } from './hardware.mjs'
 
 // Shard 2..N of a split GGUF ("-00002-of-00003.gguf"). Only shard 1 is a
@@ -96,6 +97,22 @@ export async function checkModelFit(req, deps, { check = checkHubFit } = {}) {
     verdict: result.fit?.verdict ?? null,
     ms: Date.now() - started,
   })
+  return result
+}
+
+/** "Recommended for this PC" (recommended-models.mjs): a few MB of headers from Hugging Face. */
+export async function getRecommendedModels(deps) {
+  const started = Date.now()
+  let local = new Set()
+  try { local = new Set((await listLocalModels(deps)).files.filter((f) => !f.partial).map((f) => f.name.toLowerCase())) } catch { /* then nothing is counted as here */ }
+  const result = await recommendModels({
+    detail: getModelDetailById,
+    check: (req) => checkHubFit(req, { hardware: () => cachedHardwareScan(deps) }),
+    hardware: () => cachedHardwareScan(deps),
+    freeBytes: async () => (await getModelsDiskSpace(deps)).freeBytes ?? null,
+    isLocal: (a) => a.files.some((f) => local.has((f.rfilename.split('/').pop() || '').toLowerCase())),
+  })
+  logEvent('models', 'recommend', { ok: result.ok, pick: result.ok ? (result.picks[0]?.repoId ?? null) : null, ms: Date.now() - started })
   return result
 }
 
@@ -452,6 +469,7 @@ export function modelsHandlers(deps) {
     'models:detail': async (repoId) => getModelDetailById(repoId),
     'models:describe': async (repoId) => getModelDescriptionById(repoId),
     'models:check-fit': async (req) => checkModelFit(req, deps),
+    'models:recommend': async () => getRecommendedModels(deps),
 
     // --- Local storage ---
     'models:local': async () => listLocalModels(deps),

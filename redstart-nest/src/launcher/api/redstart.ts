@@ -11,7 +11,7 @@ import type {
   TlsStatus, TlsPatch,
   HardwareSpecs, WebFetchTool, CapabilityConfig, ToolGroup, ToolContextEstimate, RetrievalStatus,
   ExternalMcpServer, LlamaConfig, ClientApp, ControlPlaneState, StartupState, UpdateState, UpdateStatus,
-  CatalogModel, ModelDetail, ModelDescription, ModelArtifact, LocalModelFile, DownloadProgress, ImageGenerationStatus, ImageCatalogModel, ImageRepoDetail, ImageProgress, ImageTransferProgress, SearchSort, VisionLookup, FitCheck, LaunchFit, SetupSuggestion } from '../types'
+  CatalogModel, ModelDetail, ModelDescription, ModelArtifact, LocalModelFile, DownloadProgress, ImageGenerationStatus, ImageCatalogModel, ImageRepoDetail, ImageProgress, ImageTransferProgress, SearchSort, VisionLookup, FitCheck, LaunchFit, SetupSuggestion, ModelPick } from '../types'
 
 // browse:roots / browse:list shapes (daemon/admin/browse-routes.mjs).
 export type BrowseRoot = {
@@ -189,6 +189,7 @@ export type RedstartAPI = {
     detail: (repoId: string) => Promise<{ ok: boolean; detail?: ModelDetail; error?: string }>
     describe: (repoId: string) => Promise<{ ok: boolean; description?: ModelDescription | null; error?: string }>
     // Reads one quant's GGUF headers from Hugging Face (a few MB), so it runs only on a click.
+    recommend: () => Promise<{ ok: boolean; picks?: ModelPick[]; error?: string }>
     checkFit: (req: { repoId: string; revision: string; artifact: ModelArtifact })
       => Promise<{ ok: boolean; fit?: FitCheck; error?: string }>
     local: () => Promise<{ ok: boolean; dir: string; files: LocalModelFile[]; error?: string }>
