@@ -18,6 +18,9 @@
 //                          speculative win at the temperature you chat with
 //   --work <a,b>           just these kinds of work (default reading,writing,editing).
 //                          `thinking` is asked for by name
+//   --think                writing and editing with the model's thinking on, and room
+//                          for it (800 tokens). Speeds are then over the thinking and
+//                          the answer together, as a person waits for both
 //   --threads, --batch     default: Nest's rule, 512
 //   --kv <preset>          default balanced
 //   --no-vision            leave out the model's paired projector
@@ -82,6 +85,7 @@ const { values: opt } = parseArgs({
     repeat: { type: 'string', default: '3' },
     temperature: { type: 'string', default: '0' },
     work: { type: 'string', default: 'reading,writing,editing' },
+    think: { type: 'boolean', default: false },
     threads: { type: 'string' },
     batch: { type: 'string', default: '512' },
     kv: { type: 'string', default: 'balanced' },
@@ -234,6 +238,12 @@ const PUZZLES = [
   'How many three-digit numbers have digits that sum to 11 and no digit repeated?',
 ]
 WORK.thinking = (i) => ({ text: PUZZLES[i], tokens: 400, thinking: true })
+if (opt.think) {
+  for (const k of ['writing', 'editing']) {
+    const plain = WORK[k]
+    WORK[k] = (i) => ({ ...plain(i), tokens: 800, thinking: true })
+  }
+}
 const kinds = opt.work.split(',').map((k) => k.trim())
 for (const k of kinds) if (!WORK[k]) fail(`No such kind of work: ${k} (${Object.keys(WORK).join(', ')})`)
 
@@ -388,7 +398,7 @@ try { await fetch(`http://127.0.0.1:${Number(opt.port) + 1}/health`, { signal: A
 const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-')
 const dir = path.join(here, 'results', stamp)
 fs.mkdirSync(dir, { recursive: true })
-let report = `# Launch bench ${stamp}\n\n${hw.cpu.name}, ${threads} threads; ${hw.gpu.name}; ${Math.round(hw.memory.total)} GB RAM. Context ${opt.ctx}, batch ${opt.batch}, KV ${opt.kv}, temperature ${opt.temperature}, ${repeats} prompt(s) per kind (median).\n`
+let report = `# Launch bench ${stamp}\n\n${hw.cpu.name}, ${threads} threads; ${hw.gpu.name}; ${Math.round(hw.memory.total)} GB RAM. Context ${opt.ctx}, batch ${opt.batch}, KV ${opt.kv}, temperature ${opt.temperature}${opt.think ? ', thinking on' : ''}, ${repeats} prompt(s) per kind (median).\n`
 const all = []
 
 for (const plan of plans) {
