@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, getAPI } from '../api/redstart'
-import type { HardwareSpecs, LlamaConfig } from '../types'
+import { applySetup, takeSetup } from '../autoSetup'
+import type { HardwareSpecs, LlamaConfig, SetupSuggestion } from '../types'
 
 // Hardware scan, llama-server binary resolution/override, and model picking.
 //
@@ -13,6 +14,9 @@ export function useHardwareAndBinary(
 ) {
   const [hardware, setHardware] = useState<HardwareSpecs | null>(null)
   const [binaryPath, setBinaryPath] = useState<string | null>(null)
+  // What Nest worked out for the model last chosen here; null while it is working it out.
+  const [setup, setSetup] = useState<{ modelPath: string; suggestion: SetupSuggestion | null } | null>(null)
+  const asked = useRef(0)
 
   useEffect(() => {
     getAPI()?.settings.getResolvedBinary().then(setBinaryPath)
@@ -52,9 +56,25 @@ export function useHardwareAndBinary(
     setBinaryPath(resolved)
   }
 
-  function applyModelPath(p: string) {
+  // Choosing a model also sets its context and threads for this computer, where
+  // nobody set them (autoSetup.ts). Start waits for it: about a second.
+  async function applyModelPath(p: string, { inProfile, kvCache }: { inProfile: boolean; kvCache?: string }) {
+    const turn = ++asked.current
     setConfig(prev => ({ ...prev, modelPath: p }))
+    setSetup({ modelPath: p, suggestion: null })
+    void ensureHardware()
+    const s = await api().llama.suggestSetup({ modelPath: p, kvCache })
+      .catch((): SetupSuggestion => ({ ok: false, reason: 'unknown' }))
+    if (turn !== asked.current) return
+    setSetup({ modelPath: p, suggestion: s })
+    // Another profile may have been loaded meanwhile: its model is not this one.
+    if (s.ok) setConfig(prev => prev.modelPath === p ? applySetup(prev, s, inProfile) : prev)
   }
 
-  return { hardware, binaryPath, scanHardware, ensureHardware, applyBinaryPath, clearBinaryOverride, applyModelPath }
+  function takeSuggestedSetup() {
+    const s = setup?.suggestion
+    if (s?.ok) setConfig(prev => prev.modelPath === setup?.modelPath ? takeSetup(prev, s) : prev)
+  }
+
+  return { hardware, binaryPath, scanHardware, ensureHardware, applyBinaryPath, clearBinaryOverride, applyModelPath, setup, settingUp: !!setup && !setup.suggestion, takeSuggestedSetup }
 }

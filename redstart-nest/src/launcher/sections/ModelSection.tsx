@@ -20,6 +20,7 @@ import type { ModelCatalogHook } from '../hooks/useModelCatalog'
 import { Card, Modal, PageHeader, SectionTitle, btnCls, inputCls } from '../components/ui'
 import { FolderPicker } from '../components/FolderPicker'
 import { FitNote } from '../components/FitNote'
+import { setupLine } from '../autoSetup'
 import { ModelPickList } from '../components/ModelPickList'
 import { VisionControl } from '../components/VisionControl'
 import { HuggingFaceBrowser } from './HuggingFaceBrowser'
@@ -59,11 +60,13 @@ function Field({ label, children, hint, className = '' }: { label: string; child
 }
 
 export function ModelSection({
-  config, setConfig, networkMode, hw, catalog, isRunning,
+  config, setConfig, inProfile, networkMode, hw, catalog, isRunning,
   generatedCommand, onGenerateCommand,
 }: {
   config: LlamaConfig
   setConfig: React.Dispatch<React.SetStateAction<LlamaConfig>>
+  /** A saved profile is in use, so nothing in it is changed without asking. */
+  inProfile: boolean
   networkMode: boolean
   hw: ReturnType<typeof useHardwareAndBinary>
   catalog: ModelCatalogHook
@@ -71,7 +74,8 @@ export function ModelSection({
   generatedCommand: string
   onGenerateCommand: () => void
 }) {
-  const { hardware, scanHardware, ensureHardware, applyModelPath } = hw
+  const { hardware, scanHardware, ensureHardware, applyModelPath, setup, takeSuggestedSetup } = hw
+  const choose = (p: string) => void applyModelPath(p, { inProfile, kvCache: config.kvCache })
   const { modelsDir, localFiles, disk, changeFolder, deleteLocal, progress, refreshLocal } = catalog
   const [hfOpen, setHfOpen] = useState(false)
   const [advanced, setAdvanced] = useState(false)
@@ -88,6 +92,8 @@ export function ModelSection({
   const inUse = usable.find(f => modelPath && samePath(f.path, modelPath))
   const projectorFiles = localFiles.filter(f => f.projector && !f.partial).map(f => f.name)
   const set = <K extends keyof LlamaConfig>(k: K, v: LlamaConfig[K]) => setConfig(prev => ({ ...prev, [k]: v }))
+  const settingUp = !!setup && setup.modelPath === modelPath && !setup.suggestion
+  const setupNote = setup?.suggestion && setup.modelPath === modelPath ? setupLine(config, setup.suggestion) : null
   const ctxIsPreset = CONTEXT_PRESETS.some(p => p.value === config.ctxSize)
 
   const hwLine = hardware
@@ -118,6 +124,12 @@ export function ModelSection({
           </div>
           {isRunning && modelPath && <span className="text-[13px] text-zinc-500">Changes here apply the next time the model starts.</span>}
         </div>
+        {(settingUp || setupNote) && (
+          <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-zinc-300" role="status">
+            <span>{settingUp ? 'Working out the best settings for this computer…' : setupNote?.text}</span>
+            {setupNote?.offer && <button type="button" onClick={takeSuggestedSetup} className={btnCls.chip}>Use these</button>}
+          </div>
+        )}
         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-zinc-800 pt-4 text-[13px] text-zinc-400">
           <span>This computer: {hwLine ? <span className="text-zinc-200">{hwLine}</span> : 'not checked yet'}</span>
           <button type="button" onClick={scanHardware} className={btnCls.subtle}
@@ -146,7 +158,7 @@ export function ModelSection({
                 isActiveRunning={isRunning && !!modelPath && samePath(f.path, modelPath)} onChanged={refreshLocal} />
               {f.archWarning && <span className="block text-amber-300">{f.archWarning}</span>}</>,
             active: !!modelPath && samePath(f.path, modelPath),
-            onUse: () => applyModelPath(f.path),
+            onUse: () => choose(f.path),
             onDelete: () => setConfirmDelete(f),
           }))} />
 
@@ -170,7 +182,7 @@ export function ModelSection({
         <div className="mt-4 flex flex-wrap gap-2 border-t border-zinc-800 pt-4">
           <button type="button" onClick={() => { setHfOpen(true); void ensureHardware() }} className={btnCls.secondary}>Find models on Hugging Face</button>
           <FolderPicker mode="file" extensions={['gguf']} extensionLabel="GGUF models" title="Choose a .gguf file"
-            startPath={modelPath || (modelsDir ? `${modelsDir}${modelsDir.includes('\\') ? '\\' : '/'}` : undefined)} onPick={applyModelPath} className={btnCls.secondary}>
+            startPath={modelPath || (modelsDir ? `${modelsDir}${modelsDir.includes('\\') ? '\\' : '/'}` : undefined)} onPick={choose} className={btnCls.secondary}>
             Use a file from another folder…
           </FolderPicker>
         </div>

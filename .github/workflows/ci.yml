@@ -297,6 +297,9 @@ jobs:
       - name: "Launch tuning: speed flags by model, hand-set ones win"
         run: node scripts/test-launch-tuning.mjs
 
+      - name: "Auto setup: a chosen model gets a context that fits, hand-set values stay"
+        run: node scripts/test-auto-setup.mjs
+
       - name: "Models drive: free space and SSD or hard disk, on every OS"
         run: node scripts/test-disk-info.mjs
 

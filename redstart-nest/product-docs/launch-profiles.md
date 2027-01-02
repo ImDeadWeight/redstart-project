@@ -33,7 +33,7 @@ Your current settings are kept when Nest closes, whether or not a profile holds 
 | Memory saving (KV cache) | Model → How it runs | Compresses the conversation memory. Light and Balanced hold about twice as much with almost no loss (with the bundled llama.cpp they are the same); Maximum holds about 3.5 times as much. Nest keeps the two halves of the cache the same type, because NVIDIA and Apple GPUs slow down a lot when they differ. |
 | Batch size | Advanced settings | How much text is read in one step. Larger is faster at reading long prompts and uses more memory. 512 is the default; below that, long prompts are read more slowly. |
 | Reply limit | Advanced settings | The longest one reply may be. Blank is 16384 tokens; 0 is no limit. |
-| Threads | Advanced settings | How many CPU cores work on the model. Physical cores are best; more than about 12 rarely helps. **Check hardware** on the Model page sets this for you. |
+| Threads | Advanced settings | How many CPU cores work on the model. Physical cores are best; more than about 12 rarely helps. Choosing a model sets this for you, and so does **Check hardware** on the Model page. |
 | GPU layers | Advanced settings | How much of the model goes on the GPU. Blank lets llama-server decide, which is usually best. |
 | Experts on the CPU (N-CPU-MoE) | Advanced settings | MoE models only: how many expert layers stay on the CPU. Blank is automatic. |
 | Process priority | Advanced settings | High makes the model process take priority over other programs. |

@@ -383,6 +383,9 @@ export type LlamaConfig = {
   // Speed flags picked for the model at each launch (daemon/launch-tuning.mjs).
   // Unset or true: on. Anything set by hand above still wins.
   tuning?: boolean
+  // The context and threads Nest chose for the model itself (autoSetup.ts). A
+  // value that no longer matches was set by hand. Not read by the daemon.
+  autoSetup?: { ctxSize: number; threads: number }
   // Tokens one model reply may run to (llama-server -n). Unset: 16384. 0: no limit.
   maxReplyTokens?: number
   tools?: ProfileTools
@@ -392,6 +395,11 @@ export type LlamaConfig = {
   // side effect, which put a network-exposure change behind a dropdown whose
   // label promised a model configuration. See ControlPlaneState.
 }
+
+// What Nest works out for a model just chosen (daemon/auto-setup.mjs).
+export type SetupSuggestion =
+  | { ok: true; ctxSize: number; threads: number; verdict: 'comfortable' | 'tight' | 'experts-offload' | 'partial-offload' | 'cpu' }
+  | { ok: false; reason: 'wont-fit' | 'unknown' }
 
 export type ServerState = 'stopped' | 'starting' | 'running' | 'stopping'
 

@@ -62,6 +62,7 @@ import { cachedHardwareScan, lastHardwareScan } from './ipc/hardware.mjs'
 import { listLocalModels } from './ipc/models.mjs'
 import { initInstallationState } from './installation-state.mjs'
 import { initLaunchProfileTool } from './launch-profile-tool.mjs'
+import { initAutoSetup } from './auto-setup.mjs'
 import { fitReaders } from './fit-probe.mjs'
 import { parseEvalTokensPerSec } from './eval-speed.mjs'
 import { modelsDiskInfo } from './disk-info.mjs'
@@ -485,7 +486,7 @@ function setupAdminApi() {
   // propose_launch_profile (redstart-info piece 4): reads the same, and
   // writes profiles.json through the launcher's own writer. Hardware from the
   // last scan only, so the card and the save compute from the same figures.
-  initLaunchProfileTool({
+  const fitFrom = {
     modelsDir: resolveModelsDir,
     readProfiles,
     writeProfiles,
@@ -494,7 +495,10 @@ function setupAdminApi() {
     // llama.cpp's own memory plan, from the planner beside the llama-server
     // this daemon runs (bundled or the admin's own build).
     ...fitReaders({ serverBin: resolveBinary, probeHelp: (bin) => probeServerHelp(bin, { execFileAsync }) }),
-  })
+  }
+  initLaunchProfileTool(fitFrom)
+  // The launcher's set-up of a model just chosen, from the same figures.
+  initAutoSetup(fitFrom)
   initGpuLease({
     suspend: (opts) => suspendModel(deps, opts),
     resume: () => resumeModel(deps),
