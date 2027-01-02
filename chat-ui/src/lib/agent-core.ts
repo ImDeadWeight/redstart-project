@@ -71,6 +71,7 @@ export {
 	approvalRequired,
 	callToolTarget
 } from '../../../shared/agent-core/approval.mjs';
+export { NEXT_MESSAGE_STAND_IN } from '../../../shared/agent-core/loop-note.mjs';
 export { attachedImageTokens } from '../../../shared/agent-core/image-tokens.mjs';
 export {
 	TRIGGER_RATIO,

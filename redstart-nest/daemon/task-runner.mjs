@@ -54,7 +54,7 @@ import * as ledger from './approval-ledger.mjs'
 import { completionsInFlight, getUpstreamPort } from './completion-activity.mjs'
 import { logEvent } from './logger.mjs'
 import {
-  GENERATION_KEYS, TaskEnded, isModelGoneError, sleep, preview, createPass, buildPorts, buildCallbacks,
+  GENERATION_KEYS, TaskEnded, isModelGoneError, sleep, preview, createPass, buildPorts, buildCallbacks, prefillNextTurn,
 } from './task-ports.mjs'
 import { finishedBeforeRestart, resumeOpenCalls } from './task-resume.mjs'
 import { cleanClientTools, cleanToolLimits, MAX_CLIENT_RESULT_CHARS } from './client-tools.mjs'
@@ -153,6 +153,7 @@ export function _setTestSeams(overrides) {
  *   clientSinks: { id: number, send: (event: object) => void }[],
  *   clientWaits: Map<string, { sinkId: number, resolve: (r: any) => void }>,
  *   clientGoneSince: number | null,
+ *   pass?: any,
  * }} Live
  */
 /** @type {Map<string, Live>} */
@@ -167,6 +168,8 @@ function pickGeneration(gen) {
   if (typeof gen.excludeReasoning === 'boolean') out.excludeReasoning = gen.excludeReasoning
   // chat-ui's "context compaction" setting (D32): off means the task never folds history.
   if (typeof gen.contextCompaction === 'boolean') out.contextCompaction = gen.contextCompaction
+  // chat-ui's "Pre-fill KV cache after response" (prefillNextTurn).
+  if (typeof gen.preEncode === 'boolean') out.preEncode = gen.preEncode
   // Run state off (agent-memory plan D9): the bench's A/B against the same build.
   if (typeof gen.runState === 'boolean') out.runState = gen.runState
   // The compaction summary's sections off (agent-memory Phase 4): the bench's before row.
@@ -496,7 +499,12 @@ function finish(task, status, error) {
   // the user pressed it read as the model still going (2026-11-25). The
   // messages stay unreviewed, so the next run that ends reviews them.
   if (status === 'cancelled') return
-  const p = reviewEndedTask(task).catch((err) => logEvent('memory', 'review_failed', { reason: preview(err?.message ?? String(err)), task: true }))
+  // The pre-fill first: it reads only what the reply added, and the review
+  // that follows may run for minutes.
+  const prefill = status === 'done' && task.origin === 'chat' && l?.pass?.generation.preEncode === true
+    ? prefillNextTurn(l.pass).then((outcome) => logEvent('task', 'prefill', { outcome }))
+    : Promise.resolve()
+  const p = prefill.then(() => reviewEndedTask(task)).catch((err) => logEvent('memory', 'review_failed', { reason: preview(err?.message ?? String(err)), task: true }))
   reviewRuns.add(p)
   p.finally(() => reviewRuns.delete(p))
 }
@@ -601,6 +609,7 @@ async function run(id, l, { recovered }) {
  */
 async function runOnce(task, l, conv, generation, { resume }) {
   const pass = createPass({ task, l, conv, generation, seams })
+  l.pass = pass
   if (resume === 'restart' && finishedBeforeRestart(pass)) return 'done'
   const ports = buildPorts(pass)
   const callbacks = buildCallbacks(pass)

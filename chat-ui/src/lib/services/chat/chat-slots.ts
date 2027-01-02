@@ -6,6 +6,7 @@
  */
 
 import { getJsonHeaders } from '$lib/utils/api-headers';
+import { NEXT_MESSAGE_STAND_IN } from '$lib/agent-core';
 import { resolveApiPath } from '$lib/utils/api-fetch';
 import { isAbortError } from '$lib/utils/abort';
 import { MessageRole } from '$lib/enums';
@@ -66,15 +67,6 @@ export async function stopReasoning(completionId: string, model?: string | null)
 		return false;
 	}
 }
-
-/**
- * Stands in for the next message, which is not written yet. Many templates
- * (Qwen's among them) write an answer differently once a user message follows
- * it, so a prompt that ends at the answer is not how the next turn starts.
- * Opens as the agent loop's own notes do (agent-core loop-note.mjs), so Nest
- * does not take it for something the person said and recall memories for it.
- */
-export const NEXT_MESSAGE_STAND_IN = '[Automatic note, not from the user]';
 
 /**
  * Reads a conversation into the server's KV cache without generating anything,

@@ -19,6 +19,16 @@ Rolling, human-readable log of changes to the Redstart Nest / Redstart Twig code
 - **"Pre-fill KV cache after response" sends the prompt the next turn will.** It left out the tools, which come first in the prompt, so nothing it read was reused; it also replaced a multi-step reply with its last text, and ended at the answer, which Qwen's template writes differently once a message follows. On b13002 with the Qwen3.5 template (toy model), the next turn re-read 122 tokens with or without the old pre-fill, and 9 with this one. The body now comes from `ChatService.buildRequestBody`, which `sendMessage` uses too. Still only for replies the browser runs with tools: a chat run on the server (the default) is not pre-filled, and the setting now says so.
 - Tests: `test-llama-args`, `test-model-compat`, `test-hardware-scan`, and new `tests/unit/pre-encode.test.ts`.
 
+**Six open gaps closed.**
+
+- **A vision projector made for another model is refused** (`daemon/projector.mjs` `projectorMismatch`). Pairing checked only that the name said "mmproj", and llama-server will not load a model at all beside a projector of another width: Qwen3-4B had been paired with Qwen3.6's and could not start with vision on. Pairing now compares the two headers; a launch turns vision off and says why. Only headers with `general.type = mmproj` are judged, because older converters left unrelated widths there.
+- **"Failed to parse tool call" says what to do** (`readableServerError` in `shared/agent-core/chat-stream.mjs`). llama-server quotes the whole reply in that error, so the dialog showed the person's own document back at them.
+- **`web_fetch` is closed to DNS rebinding in whitelist-off mode.** The check and the connection each looked the name up. The socket's own lookup now refuses private addresses (`publicOnlyLookup`), over `node-fetch-transport.mjs`, since global fetch cannot be given one.
+- **Pictures count toward the context** (new `shared/agent-core/image-tokens.mjs`). `/tokenize` sees text only, so a chat with several pictures overflowed without being compacted. Each is estimated from its size by the Qwen models' rule; models with a fixed, smaller count compact a little early. Cutting a long message no longer drops its pictures.
+- **Pre-fill after response covers chats run on the server**, the default (`prefillNextTurn` in `daemon/task-ports.mjs`). It sends the turn's own request plus the reply, generates nothing, and stops when any completion begins. It runs before the memory review.
+- **Dependencies are audited automatically**: `tooling/audit-deps.mjs`, the `Dependency audit` workflow (on lockfile changes, and weekly) and Dependabot. Lockfiles updated; `linkedom` now gets `htmlparser2` 12, clear of `domutils`' CPU-exhaustion advisories. CI can also be started by hand.
+- Tests: `test-projector`, `test-agent-core`, `test-web-fetch-ssrf`, `test-task-runtime`, and new `tests/unit/chat-errors.test.ts`.
+
 ## 2026-12-15
 
 **Three containment fixes from a review of the codebase.**

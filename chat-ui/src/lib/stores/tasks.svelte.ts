@@ -56,6 +56,7 @@ export function taskGeneration(): Record<string, unknown> {
 	if (options.excludeReasoningFromContext) out.excludeReasoning = true;
 	const compaction = config().contextCompaction;
 	if (typeof compaction === 'boolean') out.contextCompaction = compaction;
+	if (config().preEncodeConversation) out.preEncode = true;
 	return out;
 }
 
