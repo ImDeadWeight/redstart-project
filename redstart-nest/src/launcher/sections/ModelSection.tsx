@@ -6,11 +6,11 @@
 // settings). Two settings stay up front in plain words; the llama.cpp flags
 // sit behind "Advanced settings", one click away.
 //
-// Model sizes are shown as FACTS beside the machine's VRAM/RAM, never as a
-// "fits / doesn't fit" verdict: that would need a memory estimator that
-// llama-server's own --fit already does better at load time, and it would be
-// confidently wrong on MoE offload and on non-NVIDIA GPUs (where the VRAM
-// figure is capped at 4 GB by a Windows API quirk).
+// Model sizes in the list are shown as FACTS beside the machine's VRAM/RAM,
+// never as a "fits / doesn't fit" verdict: a file's size does not say. The one
+// verdict is FitNote's, for the chosen model at the chosen settings, and it is
+// llama.cpp's own planner's; without that (or without one NVIDIA GPU) it says
+// nothing.
 // =============================================================================
 
 import { useEffect, useState } from 'react'
@@ -19,6 +19,7 @@ import type { useHardwareAndBinary } from '../hooks/useHardwareAndBinary'
 import type { ModelCatalogHook } from '../hooks/useModelCatalog'
 import { Card, Modal, PageHeader, SectionTitle, btnCls, inputCls } from '../components/ui'
 import { FolderPicker } from '../components/FolderPicker'
+import { FitNote } from '../components/FitNote'
 import { ModelPickList } from '../components/ModelPickList'
 import { VisionControl } from '../components/VisionControl'
 import { HuggingFaceBrowser } from './HuggingFaceBrowser'
@@ -194,6 +195,7 @@ export function ModelSection({
             </select>
           </Field>
         </div>
+        <FitNote config={config} isRunning={isRunning} onUseContext={tokens => set('ctxSize', tokens)} />
         {config.ctxSize < 8192 && (
           <p className="mt-3 rounded-lg bg-amber-950/50 px-3 py-2 text-[13px] text-amber-200">
             With less than 8K tokens, a single web page or document can fill the whole conversation. Tools work better with 16K or more.

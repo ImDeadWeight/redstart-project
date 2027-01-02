@@ -48,7 +48,20 @@ Apple Silicon, the GPU shares the computer's memory, so it shows "up to N GB of 
 
 ## Will it fit?
 
-The Model page shows sizes as facts, not a verdict. A rough guide:
+With one NVIDIA GPU, **Model → How it runs** says how the chosen model fits this computer at its
+current settings, measured with llama.cpp's own planner:
+
+- **Fits your GPU**: all of it runs on the GPU.
+- **A little too big for your GPU at this length**: part of it runs on the processor. When a shorter
+  conversation memory would fit whole, a button beside it sets that. Nest never shortens it itself.
+- **Shared between your GPU and memory**: a mixture-of-experts model with its experts in RAM and the
+  busy ones on the GPU.
+- **Would run faster with more free memory**: the same kind of model, without enough free RAM to run
+  that way now. It says how much to free by closing other programs; then press **Check again**.
+- **Too big for your GPU**: part of it runs on the processor.
+- **Placed by this profile**: GPU layers or related flags are set by hand, so Nest leaves them alone.
+
+The list of models shows only file sizes. A rough guide for those, and for other computers:
 
 - **Fits in GPU memory** (file size plus a few GB for context): fast.
 - **Bigger than GPU memory but fits in RAM**: runs, with part of the model on the CPU; slower.
@@ -75,9 +88,10 @@ Two settings sit up front on the Model page:
   longer conversation fit, with little or no loss in quality.
 
 **Tune speed for this model** (Advanced settings, on by default) picks speed options by model, on a
-computer with one NVIDIA GPU. A mixture-of-experts model too big for the GPU, but not for the
-computer's memory, keeps its experts there, with the busy ones cached on the GPU. Any other model that fits the GPU reuses text
-already in the chat to write faster, mostly when editing. Answers, context and thinking are not
+computer with one NVIDIA GPU. A mixture-of-experts model too big for the GPU keeps its
+experts in RAM, with the busy ones cached on the GPU and memory-mapping off, when at least 4 GB of
+RAM would stay free; it then takes about a minute to load. Any other model that fits the GPU, or
+nearly does, reuses text already in the chat to write faster, mostly when editing. Answers, context and thinking are not
 changed, and GPU layers, experts or related flags set by hand win. The run log's
 `[redstart] tuning` line says what was added.
 

@@ -278,3 +278,30 @@ export function readLocalSplit(paths, geo, { statSync = nodeFs.statSync, fsImpl 
   localSplits.set(key, split)
   return split
 }
+
+/** Every file of a model on disk, part 1 first: one path, or a split model's parts. */
+export function modelParts(file) {
+  const m = /^(.*-)\d{5}(-of-(\d{5})\.gguf)$/i.exec(file)
+  if (!m) return [file]
+  return Array.from({ length: Number(m[3]) }, (_, i) => `${m[1]}${String(i + 1).padStart(5, '0')}${m[2]}`)
+}
+
+/** llama.cpp's own limit (--lazy-mode auto): a smaller table is loaded whole. */
+export const ON_DEMAND_MIN_BYTES = 4 * 1024 * MiB
+
+/**
+ * Bytes of a model's engram (n-gram) table that llama.cpp reads from the file a
+ * few rows at a time, so they need no RAM. It does so whatever the load mode:
+ * --load-mode none leaves this one tensor mapped. 0 when there is none, or the
+ * files cannot be read.
+ */
+export function onDemandTableBytes(file) {
+  let total = 0
+  for (const p of modelParts(file)) {
+    const read = readFileLayout(p)
+    let sizes = null
+    try { sizes = read && tensorSizes(read.layout, nodeFs.statSync(p).size) } catch { /* gone */ }
+    for (const t of sizes ?? []) if (t.name === 'per_layer_token_embd.weight' && t.bytes > ON_DEMAND_MIN_BYTES) total += t.bytes
+  }
+  return total
+}

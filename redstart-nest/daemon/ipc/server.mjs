@@ -17,7 +17,6 @@
 // the window is one subscriber among others now, registered once from
 // index.mjs, rather than the only possible reader hard-coded at each site.
 import { spawn } from 'child_process'
-import * as os from 'os'
 import * as path from 'path'
 import { startGateway, stopGateway } from '../tools-gateway.mjs'
 import { startMcpServer, stopMcpServer } from '../mcp-server.mjs'
@@ -42,7 +41,7 @@ import { resolveProjector } from '../projector.mjs'
 import { resolveKvCache } from '../kv-cache.mjs'
 import { createRunDiagnostics } from '../server-diagnostics.mjs'
 import { applyMoeCache, resolveMoeCache } from '../moe-cache.mjs'
-import { MIN_TUNED_CACHE_MIB, planPinning, fitLogLine, sizedCacheMiB, tuneLaunch, tuningLogLine } from '../launch-tuning.mjs'
+import { describeFit, prepareLaunch, tuneLaunch } from '../launch-tuning.mjs'
 import { probeServerHelp, resolveMmap, resolveVerbosity } from '../server-help.mjs'
 import { getUpstreamPort, setUpstreamPort, beginModelSuspension, endModelSuspension, completionsInFlight } from '../completion-activity.mjs'
 
@@ -186,22 +185,21 @@ function launchSteps(config, help, buildArgs) {
  * a config comes from a client, and these would pass buildArgs' checks.
  */
 async function sizeMoeCacheForLaunch(config, deps, binaryPath, help) {
-  const { execFileAsync } = deps
   const { spawnArgs } = launchSteps(config, help, deps.buildArgs)
-  const tuning = await tuneLaunch(config, { help, execFileAsync, args: spawnArgs, binaryPath })
-  const sized = await resolveMoeCache([...spawnArgs, ...tuning.args], { binaryPath, execFileAsync })
-  const lines = [fitLogLine(tuning.fit), tuningLogLine(tuning), sized.logLine].filter(Boolean)
-  // Experts in RAM without a real cache in front of them is slower than
-  // leaving the split to llama-server, so then neither.
-  if (tuning.rule === 'experts' && (sizedCacheMiB(sized.args) ?? 0) < MIN_TUNED_CACHE_MIB) {
-    return { args: spawnArgs, logLine: [...lines, '[redstart] tuning: dropped, the GPU has too little room for an expert cache'].join('\n') }
-  }
-  // A cache the profile asked for itself (`auto`) gains the same from pinned
-  // experts, so this goes by the cache, not by who asked for it.
-  const pinning = tuning.oneGpu && (sizedCacheMiB(sized.args) ?? 0) >= MIN_TUNED_CACHE_MIB
-    ? planPinning({ config, help, hostMiB: sized.hostMiB, freeMiB: (deps.freeRamBytes ?? os.freemem)() / 1024 ** 2 })
-    : { args: [], logLine: null }
-  return { args: [...sized.args, ...pinning.args], logLine: [...lines, pinning.logLine].filter(Boolean).join('\n') }
+  const { args, lines } = await prepareLaunch(config, {
+    args: spawnArgs, help, binaryPath, execFileAsync: deps.execFileAsync, freeRamBytes: deps.freeRamBytes,
+  })
+  return { args, logLine: lines.join('\n') }
+}
+
+/** How this config's model fits the computer, for the launcher (launch-tuning.mjs describeFit). */
+export async function getFit(config, deps) {
+  const { serverState, resolveBinary, buildArgs, execFileAsync, freeRamBytes } = deps
+  let binaryPath = null
+  try { binaryPath = resolveBinary?.() ?? null } catch { /* none found: nothing to ask */ }
+  const help = await probeServerHelp(binaryPath, { execFileAsync })
+  const { spawnArgs } = launchSteps(config, help, buildArgs)
+  return describeFit(config, { running: !!serverState?.process, args: spawnArgs, help, binaryPath, execFileAsync, freeRamBytes })
 }
 
 function spawnLlama(config, deps, binaryPath, help = null, moeCache = null) {
@@ -737,6 +735,7 @@ export function serverHandlers(deps) {
   const { getLocalIp } = deps
   return {
     'llama:generate-command': (config) => generateLlamaCommand(config, deps),
+    'llama:fit': (config) => getFit(config, deps),
     'llama:launch': async (config) => launchServer(config, deps),
     'server:stop': async () => stopServer(deps),
     'server:status': async (config) => getServerStatus(config, deps),

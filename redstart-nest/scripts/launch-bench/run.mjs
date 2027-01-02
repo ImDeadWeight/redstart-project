@@ -62,6 +62,7 @@ import { fileURLToPath } from 'node:url'
 import { initPaths } from '../../daemon/platform-paths.mjs'
 import { buildArgs } from '../../daemon/llama-args.mjs'
 import { readGgufGeneral } from '../../daemon/gguf-meta.mjs'
+import { onDemandTableBytes } from '../../daemon/gguf-tensors.mjs'
 import { chooseChatTemplate } from '../../daemon/chat-template-choice.mjs'
 import { resolveProjector } from '../../daemon/projector.mjs'
 import { resolveKvCache } from '../../daemon/kv-cache.mjs'
@@ -137,9 +138,7 @@ function variantsFor(file, gpuBytes) {
   ]
   if (mtp) list.push({ name: 'mtp', flags: '--spec-type draft-mtp' })
   if (bigMoe) {
-    // Qwen4's n-gram table is 11 GB of lookups: RAM, never the GPU.
-    const ple = /^qwen4/.test(meta.architecture) ? ' -ot per_layer_token_embd=CPU' : ''
-    const cache = `--fit off -ngl 99 --cpu-moe --moe-cache-mib auto${ple}`
+    const cache = '--fit off -ngl 99 --cpu-moe --moe-cache-mib auto'
     list.push({ name: 'base-ram', flags: '', noMmap: true })
     list.push({ name: 'moe-cache', flags: cache })
     list.push({ name: 'moe-cache-ram', flags: cache, noMmap: true })
@@ -410,10 +409,12 @@ for (const plan of plans) {
     const freeRam = os.freemem()
     let row
     const inRam = v.noMmap || /--no-mmap|(?:--load-mode|-lm)[ =]none/.test(v.flags)
-    if (inRam && plan.bytes + GiB > freeRam) {
+    const ramBytes = inRam ? plan.bytes - onDemandTableBytes(plan.file) + GiB : 0
+    if (ramBytes > freeRam) {
       // The whole file is counted though some of it goes to the GPU: that is margin.
+      // An engram table is not: it stays in the file.
       // Past free RAM the system pages, which measures the disk and can hang the computer.
-      row = { variant: v.name, flags: v.flags, skipped: true, error: `needs ${((plan.bytes + GiB) / GiB).toFixed(0)} GiB of free RAM, ${(freeRam / GiB).toFixed(0)} free` }
+      row = { variant: v.name, flags: v.flags, skipped: true, error: `needs ${(ramBytes / GiB).toFixed(1)} GiB of free RAM, ${(freeRam / GiB).toFixed(1)} free` }
     } else {
       row = await measure(plan.file, v, help, threads, path.join(dir, `${name}-${v.name}.log`))
     }
